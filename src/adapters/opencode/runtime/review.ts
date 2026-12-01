@@ -8,8 +8,9 @@ function obj(x: unknown): Record<string, unknown> | undefined {
   return x !== null && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : undefined
 }
 
-// OpenCode 2.3.0 added the description attribute; it is the task's own text, written without escaping.
-const SUBAGENT_MESSAGE = /<subagent sessionID="([^"]+)" state="completed"(?: description="[^\n]*")?>\n([\s\S]*)\n<\/subagent>\s*$/
+// OpenCode 2.3.0 added the description attribute; it is the task's own text, written without escaping. OpenCode 2.4
+// renamed the element to `<background-result kind="subagent">` (same attributes, same metadata on the message).
+const SUBAGENT_MESSAGE = /<(?:subagent|background-result kind="subagent") sessionID="([^"]+)" state="completed"(?: description="[^\n]*")?>\n([\s\S]*)\n<\/(?:subagent|background-result)>\s*$/
 
 function textOf(content: unknown): string {
   return typeof content === 'string' ? content
@@ -18,7 +19,7 @@ function textOf(content: unknown): string {
 
 /**
  * OpenCode 2.3.0 and later run every subagent in the background: the tool result only says it started, and the
- * report reaches the parent as a `<subagent>` user message whose metadata names the agent. This adds the H19 note
+ * report reaches the parent as a `<subagent>` (2.4: `<background-result kind="subagent">`) user message whose metadata names the agent. This adds the H19 note
  * to each invalid review report among `messages`, the same note on every call, and returns the agents it noted.
  */
 export function noteReviewMessages(messages: unknown, subject: readonly string[] = []): string[] {

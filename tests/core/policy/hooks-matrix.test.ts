@@ -59,7 +59,7 @@ describe('canonical/hooks.yaml', () => {
     expect(String(binding(by['H24'] as HookSpec, 'codex')?.matcher).split('|')).toEqual(expect.arrayContaining(['Bash', 'apply_patch', 'mcp__.+']))
     expect(events('H24', 'opencode')).toContain('session.skill.activated')
     expect(events('H25', 'claude')).toEqual(['command.run', 'tool.call', 'classic.UserPromptExpansion', 'classic.PostToolUse'])
-    expect(binding(by['H25'] as HookSpec, 'claude')?.also?.find(a => a.event === 'classic.UserPromptExpansion')).toEqual({ event: 'classic.UserPromptExpansion', matcher: '^buracle:', timeoutMs: 5000 })
+    expect(binding(by['H25'] as HookSpec, 'claude')?.also?.find(a => a.event === 'classic.UserPromptExpansion')).toEqual({ event: 'classic.UserPromptExpansion', matcher: '^buracle:', timeoutMs: 10000 })
     expect(binding(by['H25'] as HookSpec, 'codex')).toEqual({ event: 'UserPromptSubmit', timeoutMs: 5000, also: [{ event: 'SessionStart', matcher: 'resume' }, { event: 'PreToolUse', matcher: 'Bash', timeoutMs: 5000 }] })
     expect(binding(by['H25'] as HookSpec, 'opencode')).toEqual({ event: 'session.prompt', also: [{ event: 'tool.execute.before', matcher: 'skill' }, { event: 'session.skill.activated' }] })
     for (const id of ['H10', 'H25']) expect({ id, events: events(id, 'omp') }).toEqual({ id, events: expect.arrayContaining(['input', 'before_agent_start']) })
@@ -112,7 +112,7 @@ describe('canonical/hooks.yaml', () => {
     const all = RAW.hooks.flatMap(claude)
     expect([...new Set(all.filter(e => e.startsWith('classic.')))].sort()).toEqual(['PostCompact', 'PostToolUse', 'PostToolUseFailure', 'PreCompact', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'UserPromptExpansion', 'UserPromptSubmit'].map(e => `classic.${e}`))
     const h24 = RAW.hooks.find(h => h.id === 'H24') as HookSpec
-    expect(binding(h24, 'claude')?.also).toContainEqual({ event: 'classic.PostToolUseFailure', matcher: 'mcp__plugin_buracle_.*', timeoutMs: 5000 })
+    expect(binding(h24, 'claude')?.also).toContainEqual({ event: 'classic.PostToolUseFailure', matcher: 'mcp__plugin_buracle_.*', timeoutMs: 10000 })
     expect([...new Set(all.filter(e => !e.startsWith('classic.')))].sort()).toEqual(['command.run', 'session.compact', 'session.measure', 'tool.call', 'tool.describe'])
     expect(RAW.hooks.flatMap(h => hookFallbacks(h.bindings.claude))).toEqual([])
   })
@@ -179,7 +179,7 @@ describe('canonical/hooks.yaml', () => {
     expect(by['H19']?.blocking).toBe('none')
     expect(by['H19']?.description).toContain('subagent tool')
     expect(by['H19']?.description).toContain('yield')
-    expect(by['H21']?.bindings.claude).toEqual({ event: 'classic.SessionStart', timeoutMs: 10000, also: [{ event: 'classic.SubagentStart', timeoutMs: 5000 }] })
+    expect(by['H21']?.bindings.claude).toEqual({ event: 'classic.SessionStart', timeoutMs: 10000, also: [{ event: 'classic.SubagentStart', timeoutMs: 10000 }] })
     expect(by['H21']?.bindings.opencode).toEqual({ event: 'setup', also: [{ event: 'session.created' }] })
   })
 

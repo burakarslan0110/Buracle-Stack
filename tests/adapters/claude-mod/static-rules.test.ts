@@ -145,6 +145,27 @@ describe('register.tsx source rules', () => {
     expect(REGS.some(r => r.event === 'ui.render' && /PromptHint|SessionMode/.test(r.matcher))).toBe(false)
   })
 
+  test('the status line and agent rows: one drawing each, which falls back to next(e) on any error and never writes $.state', () => {
+    for (const component of ['StatusLine', 'AgentRow']) {
+      const regs = REGS.filter(r => r.event === 'ui.render' && r.matcher.includes(`'${component}'`))
+      expect(regs, component).toHaveLength(1)
+      const body = regs[0]?.hook?.getText(FILE) ?? ''
+      expect(body.trimStart().startsWith('async ($, e, next) => {\n    try {'), component).toBe(true)
+      expect(body.slice(body.lastIndexOf('} catch (err) {')), component).toMatch(/^\} catch \(err\) \{\n\s+debug\(\$, `[^`]*`\)\n\s+return next\(e\)\n\s+\}\n\s*\}$/)
+      for (const call of nodes(regs[0]?.hook).filter(ts.isCallExpression)) {
+        expect(dollarCallee(call) === 'state.set' || (ts.isIdentifier(call.expression) && call.expression.text === 'update'), `${component} line ${line(call)}`).toBe(false)
+      }
+    }
+    const status = REGS.find(r => r.event === 'ui.render' && r.matcher.includes("'StatusLine'"))?.hook?.getText(FILE) ?? ''
+    expect(status).toContain('Core.stackStatusText(e.props.text, ours, e.props.maxRows)')
+    const row = REGS.find(r => r.event === 'ui.render' && r.matcher.includes("'AgentRow'"))?.hook?.getText(FILE) ?? ''
+    expect(row).toContain('e.props.body !== undefined')
+    expect(row).toContain('Core.agentRowText(')
+    const refresh = FILE.statements.filter(ts.isFunctionDeclaration).find(f => f.name?.text === 'refreshStatus')?.getText(FILE) ?? ''
+    expect(refresh).toContain('timeoutMs: STATUS_TIMEOUT_MS')
+    expect(FILE.getText()).toMatch(/const STATUS_TIMEOUT_MS = 1_500\b/)
+  })
+
   test('an unreadable runtime config never makes a guard throw: runtime() has no strict mode', () => {
     const runtime = FILE.statements.filter(ts.isFunctionDeclaration).find(f => f.name?.text === 'runtime')
     expect(runtime?.parameters.map(p => p.name.getText(FILE))).toEqual(['$', 'S'])

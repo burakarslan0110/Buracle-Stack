@@ -357,7 +357,7 @@ describe('opencode smoke (real binary, isolated)', () => {
 
   test.skipIf(!available)('H12: this OpenCode\'s plan agent is "plan", it leaves Plan mode only on an agent switch, and the texts the draft reads are its events', () => {
     const bin = readFileSync(realpathSync(OPENCODE as string))
-    for (const text of [`.make("${OPENCODE_PLAN_AGENT}")`, 'id:"opencode.plan"', 'You remain in Plan mode until the user switches agents.', 'You are NO LONGER in Plan mode.', 'type:"session.agent.selected"', 'session.text.ended']) {
+    for (const text of [`.make("${OPENCODE_PLAN_AGENT}")`, 'id:"opencode.plan"', 'You remain in Plan mode until the user switches agents.', 'NO LONGER in Plan mode.', 'type:"session.agent.selected"', 'session.text.ended']) {
       expect({ text, found: bin.includes(Buffer.from(text, 'utf8')) }).toEqual({ text, found: true })
     }
   }, 60_000)

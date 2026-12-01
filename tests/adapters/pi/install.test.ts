@@ -113,7 +113,8 @@ describe('the Pi install', () => {
 
   test('PI_CODING_AGENT_DIR moves the folder', () => withSandbox(async ({ root }) => {
     const elsewhere = join(root, 'pi-agent')
-    await withEnv({ PI_CODING_AGENT_DIR: elsewhere }, async () => {
+    // No `omp` on PATH: with both hosts installed the shared folder goes to one of them (src/adapters/shared/agent-dir.ts).
+    await withEnv({ PI_CODING_AGENT_DIR: elsewhere, PATH: narrowPath() }, async () => {
       await applyPlans([await adapter.installPlan(ctx())])
       expect(existsSync(join(elsewhere, EXTENSION_PATH))).toBe(true)
     })

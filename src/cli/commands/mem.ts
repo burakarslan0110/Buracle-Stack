@@ -409,13 +409,19 @@ async function captureCommand(p: Parsed, io: CommandIO, json: boolean): Promise<
   const lines: string[] = []
   let code = 0
   const results: unknown[] = []
+  // The user asked now, so an owed session counts at once (afterMs 0), as the doctor that names this command counts it.
+  const pendingNow = (skip?: { h: Harness, sid: string }) => fin.capturePending({ ...opts, afterMs: 0, ...(skip !== undefined ? { skip } : {}), ...(limit !== undefined ? { max: limit } : {}) })
   if (target !== undefined) {
-    const r = await fin.finalize(target.h, target.sid, { ...opts, pending: wantPending ? limit ?? undefined : false })
+    const r = await fin.finalize(target.h, target.sid, { ...opts, pending: false })
+    if (wantPending) {
+      const done = await pendingNow(target)
+      if (done.length > 0) r.pending = done
+    }
     results.push(r)
     lines.push(finalizeText(r))
     if (r.skipped === 'invalid-session' || r.skipped === 'unknown-session') code = 2
   } else {
-    const done = await fin.capturePending({ ...opts, ...(limit !== undefined ? { max: limit } : {}) })
+    const done = await pendingNow()
     results.push(done)
     lines.push(done.length === 0 ? 'no stale session waits for its capture' : done.map(x => `stale session ${x.harness}-${x.sid} (${x.why}): ${finalizeText(x.result)}`).join('\n'))
   }

@@ -175,6 +175,8 @@ describe('buracle mcp run codegraph: start gate', () => {
         if (t === 1_500) {
           mkdirSync(join(repo, '.codegraph'), { recursive: true })
           writeFileSync(join(repo, '.codegraph', 'codegraph.db'), '')
+          // codegraph is done: the run records that it moved on to semble, still holding the lock.
+          writeFileSync(indexLockFile(repo), JSON.stringify({ pid: process.pid, at: 0, phase: 'semble' }))
         }
       }
       expect(await codegraphGate(repo, { cfg: INDEX_SETTINGS, nowMs: () => t, sleep, argv: undefined })).toEqual({ root: repo, outcome: 'ready', waitedMs: 1_500 })

@@ -10,6 +10,8 @@ import { yamlParse } from '../../../src/engine/merge'
 import { applyPlans, listLedgerKey, readJournal, readLedger, txnTestHooks, type Plan } from '../../../src/engine/txn'
 import { run as procRun } from '../../../src/engine/proc'
 import { renderPathRules } from '../../../src/engine/update/compose'
+import { readUpdatesCache, writeUpdatesCache } from '../../../src/engine/update/updates-cache'
+import { emptyToolchainState } from '../../../src/engine/toolchain/state'
 import { agentsSkillsPlan, bunPath, readInstallRecord, shellQuote, shimContent, shimPlanOps, writeInstallRecord } from '../../../src/engine/update/install-core'
 import { parseShimText } from '../../../src/engine/update/runtime'
 import * as paths from '../../../src/engine/paths'
@@ -722,4 +724,64 @@ describe('buracle install', () => {
     expect(parseShimText(`#!/bin/sh\nexec '/b/bun' '/r e/po/src/cli/main.ts' "$@"\n`)).toEqual({ mode: 'legacy', bun: '/b/bun', main: '/r e/po/src/cli/main.ts', checkout: resolve('/r e/po') })
     expect(lstatSync(REAL_REPO).isDirectory()).toBe(true)
   })
+})
+
+describe('buracle install: tool updates', () => {
+  // The menu counts the items of the updates cache; the install refreshes its tools kind with the check `buracle update` runs.
+  const OUTDATED = JSON.stringify({ formulae: [
+    { name: 'ripgrep', installed_versions: ['14.1.0'], current_version: '14.1.1', pinned: false },
+    { name: 'gh', installed_versions: ['2.60.0'], current_version: '2.61.0', pinned: false },
+    { name: 'wget', installed_versions: ['1'], current_version: '2' },
+  ], casks: [] })
+  const toolchainOn = { BURACLE_NO_TOOLCHAIN: undefined }
+  const noToolchainWork = async () => ({ items: [], state: emptyToolchainState(), changed: false })
+
+  test('brew reports 2 outdated tools: the install names them and the updates cache the menu reads counts 2', () => withSandbox(async ({ root }) => {
+    const repo = makeRepo(root)
+    const bin = join(root, 'bin')
+    fakeExe(join(bin, 'brew'), `if (argv[0] === 'outdated') console.log(${JSON.stringify(OUTDATED)})`)
+    await withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli, runToolchain: noToolchainWork, fetch: noNetwork }, async () => {
+      await withEnv({ ...toolchainOn, PATH: narrowPath(bin) }, async () => {
+        const io = memoryIO()
+        expect(await installRun(['--yes'], io)).toBe(0)
+        expect(io.out()).toContain('2 tool updates available: gh, rg — run `buracle update tools`')
+      })
+    })
+    expect(readUpdatesCache()?.items.length).toBe(2)
+    expect(readUpdatesCache()?.items.map(i => `${i.kind}:${i.id}`)).toEqual(['tools:gh', 'tools:rg'])
+    const styled = renderInstallStyled({ code: 0, ok: true, dryRun: false, txn: '', txns: [], run: '', applied: 0, unchanged: 0, pruned: 0, retried: false, conflicts: [], kept: [], adopted: [], recovered: [], harnesses: [], plans: [], errors: [], warnings: [], steps: [], toolUpdates: ['gh', 'rg'] }, makeStyle(0), 100, false)
+    expect(styled).toContain('▲ 2 tool updates available: gh, rg — run `buracle update tools`')
+  }))
+
+  test('no outdated tool: an earlier cache with tool items is cleared, other kinds stay', () => withSandbox(async ({ root }) => {
+    const repo = makeRepo(root)
+    const bin = join(root, 'bin')
+    fakeExe(join(bin, 'brew'), `if (argv[0] === 'outdated') console.log('{"formulae":[],"casks":[]}')`)
+    writeUpdatesCache({ checked_at: '2026-10-01T00:00:00.000Z', kinds: ['self', 'tools'], items: [
+      { kind: 'self', id: 'buracle', current: 'a', latest: 'b', action: 'ff-merge', risk: 'low' },
+      { kind: 'tools', id: 'jq', current: '1.7', latest: '1.8', action: 'brew-upgrade', risk: 'medium' },
+      { kind: 'tools', id: 'uv', current: '0.1', latest: '0.2', action: 'brew-upgrade', risk: 'medium' },
+    ], held: [], errors: [] })
+    await withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli, runToolchain: noToolchainWork, fetch: noNetwork }, async () => {
+      await withEnv({ ...toolchainOn, PATH: narrowPath(bin) }, async () => {
+        const io = memoryIO()
+        expect(await installRun(['--yes'], io)).toBe(0)
+        expect(io.out()).not.toContain('tool update')
+      })
+    })
+    expect(readUpdatesCache()?.items.map(i => `${i.kind}:${i.id}`)).toEqual(['self:buracle'])
+  }))
+
+  test('a failing brew check never fails the install and keeps the cached tool items', () => withSandbox(async ({ root }) => {
+    const repo = makeRepo(root)
+    const bin = join(root, 'bin')
+    fakeExe(join(bin, 'brew'), `process.exit(1)`)
+    writeUpdatesCache({ checked_at: '2026-10-01T00:00:00.000Z', kinds: ['tools'], items: [{ kind: 'tools', id: 'jq', current: '1.7', latest: '1.8', action: 'brew-upgrade', risk: 'medium' }], held: [], errors: [] })
+    await withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli, runToolchain: noToolchainWork, fetch: noNetwork }, async () => {
+      await withEnv({ ...toolchainOn, PATH: narrowPath(bin) }, async () => {
+        expect(await installRun(['--yes'], memoryIO())).toBe(0)
+      })
+    })
+    expect(readUpdatesCache()?.items.map(i => `${i.kind}:${i.id}`)).toEqual(['tools:jq'])
+  }))
 })

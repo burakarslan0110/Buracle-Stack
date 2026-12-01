@@ -40,6 +40,21 @@ describe('mem doctor', () => {
     })
   })
 
+  test('the fix the warning names, `buracle mem capture --pending`, takes the owed session at once (no 3-hour wait)', async () => {
+    await withBrain(async ({ repo }) => {
+      const sid = '0199a213-81c0-7800-8aa1-bbab2a035a92'
+      await sessionStart('codex', sid, repo)
+      appendSpool('codex', sid, [{ ts: Date.now(), ev: 'prompt' }, { ts: Date.now() + 1, ev: 'stop', excerpt: 'Done.' }])
+      await finalize('codex', sid, { pending: false, runner: async () => ({ ok: false, text: '', error: 'codex: not logged in' }) })
+      expect(captureChecks(Date.now())[0]).toMatchObject({ level: 'warn', check: 'capture' })
+      const { main } = await import('../../src/cli/router')
+      let out = ''
+      const io = { stdout: { write: (s: string) => { out += s } }, stderr: { write: () => undefined }, stdin: { isTTY: false, text: async () => '' } }
+      expect(await main(['mem', 'capture', '--pending', '--cwd', repo], io)).toBe(0)
+      expect(out).toContain(`stale session codex-${sid} (retry)`)
+    })
+  })
+
   test('a session whose files were written in the same millisecond as the check still counts as waiting', async () => {
     await withBrain(async ({ repo }) => {
       const sid = '0199a213-81c0-7800-8aa1-bbab2a035a91'

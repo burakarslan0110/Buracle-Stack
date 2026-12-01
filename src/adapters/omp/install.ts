@@ -52,9 +52,13 @@ export function ompConfigKeys(ctx: OmpKeyContext, opts: { userPreset?: string, p
     if (s.showHookStatus !== undefined) set['statusLine.showHookStatus'] = s.showHookStatus
   }
   set['tools.approvalMode'] = ctx.config?.permissions.bypass === false ? 'write' : 'yolo'
+  // MCP and other rarely used tools stay top-level tools: `tools.xdev` up to omp 19.0 (no `xd://` devices), its rename
+  // `tools.commands` from 19.1 on (no bash-mounted tool commands). Each omp ignores the key it does not know.
   set['tools.xdev'] = false
+  set['tools.commands'] = false
   set['memory.backend'] = 'off'
   set[LSP_ON_EDIT_KEY] = true
+  // No configuration of other agents: read as a setting up to omp 19.2, from 19.3 only by the first-launch import offer.
   set['enabledProviders'] = []
   if (ctx.config?.agents.teams !== false) set[TEAMS_EAGER_KEY] = 'preferred'
   if (opts.planStaging !== undefined) {

@@ -19,6 +19,9 @@ const MASK_MAX_CHARS = 400_000
 const BAND = atom({ plugin: 'buracle', key: 'band' } as const, Core.emptyBand())
 const BAND_POLL_MS = 15_000
 const BAND_BUTTONS = 14
+const STATUS_TIMEOUT_MS = 1_500
+const STATUS_FRESH_MS = 8_000
+const STATUS_SETTINGS_MS = 10_000
 const CHECK_SUGGESTION = 'run the checks for the files changed in the last turn (tests, typecheck, lint) and show the results'
 
 interface Runtime {
@@ -45,6 +48,9 @@ interface ModState {
   seen: string
   fold?: { at: number; timer: Timer }
   suggest?: { text: string; until: number }
+  line?: { text: string; at: number; working: boolean; cols: number }
+  lineBusy?: boolean
+  lineOwn?: { at: number; own: boolean }
 }
 
 function newState(): ModState {
@@ -221,6 +227,31 @@ export const register: Register = on => {
     })
     const below = await next(e)
     return <Box key="band" flexDirection="column">{drawn}{below}</Box>
+  })
+
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    try {
+      if (e.props.isManaged || e.props.maxRows <= 0) return next(e)
+      const ours = await statusText($, S, e.props.isWorking, e.props.columns)
+      if (ours === undefined || ours === '') return next(e)
+      const text = Core.stackStatusText(e.props.text, ours, e.props.maxRows)
+      return text === (e.props.text ?? '') ? next(e) : next({ ...e, props: { ...e.props, text } })
+    } catch (err) {
+      debug($, `status line: ${errText(err)}`)
+      return next(e)
+    }
+  })
+
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    try {
+      if (e.props.isHidden || e.props.body !== undefined) return next(e)
+      const rt = await runtime($, S)
+      const body = Core.agentRowText(e.props, Core.DEFAULT_STATUS_THRESHOLDS, e.props.columns ?? 120, rt.cfg.statusline.emoji)
+      return body === '' ? next(e) : next({ ...e, props: { ...e.props, body } })
+    } catch (err) {
+      debug($, `agent row: ${errText(err)}`)
+      return next(e)
+    }
   })
 
   on('ui.render', { component: 'Pane', requestId: [MEMORY_PANE, PLAN_PANE] }, async ($, e) => {
@@ -630,6 +661,86 @@ async function openPane($: EngineInterface, id: string, close = false): Promise<
 
 function lineStyle(line: Core.FlowPaneLine): { color?: string; dimColor?: boolean; bold?: boolean } {
   return { ...(line.color !== undefined ? { color: line.color } : {}), ...(line.dim === true ? { dimColor: true } : {}), ...(line.bold === true ? { bold: true } : {}) }
+}
+
+/**
+ * Buracle Stack's status line rows for the StatusLine site, or undefined where the settings already run
+ * `buracle statusline claude` (no double line). The last rows stand for STATUS_FRESH_MS and while the turn state and
+ * width hold; a stale answer is drawn while a refresh runs in the background, which then redraws.
+ */
+async function statusText($: EngineInterface, S: ModState, working: boolean, cols: number): Promise<string | undefined> {
+  const now = await nowMs($)
+  if (await settingsRunOwnLine($, S, now)) return undefined
+  const last = S.line
+  if (last !== undefined && now - last.at < STATUS_FRESH_MS && last.working === working && last.cols === cols) return last.text
+  if (last === undefined) return refreshStatus($, S, working, cols, now)
+  if (S.lineBusy !== true) {
+    void refreshStatus($, S, working, cols, now).then(text => {
+      if (text !== undefined && text !== last.text) $.ui.invalidate('ui.render')
+    }, () => undefined)
+  }
+  return last.text
+}
+
+async function refreshStatus($: EngineInterface, S: ModState, working: boolean, cols: number, now: number): Promise<string | undefined> {
+  if (S.lineBusy === true) return S.line?.text
+  S.lineBusy = true
+  try {
+    const rt = await runtime($, S)
+    if (rt.shim === '') return undefined
+    const [sid, cwd, root, model, usage, version] = await Promise.all([
+      sessionId($, S),
+      $.session.cwd().catch(() => undefined),
+      $.session.root().catch(() => undefined),
+      $.session.model().catch(() => undefined),
+      $.session.usage().catch(() => undefined),
+      $.session.version().catch(() => undefined),
+    ])
+    const facts: Core.ModSessionFacts = {}
+    if (sid !== '') facts.sessionId = sid
+    if (cwd !== undefined) facts.cwd = cwd
+    if (root !== undefined && root !== cwd) facts.projectDir = root
+    if (model !== undefined) facts.model = model
+    if (version !== undefined) facts.version = version.version
+    if (usage !== undefined) {
+      facts.context = usage.context
+      facts.rateLimits = usage.rateLimits
+      if (usage.cost !== undefined) facts.costUsd = usage.cost.usd
+    }
+    const argv = [...rt.cli, 'statusline', 'claude', '--format', 'ansi', '--width', String(Math.max(20, cols - 1))]
+    const ran = await $.process.run(argv, { stdin: JSON.stringify(Core.claudeStatusPayload(facts)), timeoutMs: STATUS_TIMEOUT_MS, ...(cwd !== undefined ? { cwd } : {}) })
+    if (ran.exitCode !== 0) {
+      debug($, `status line exited ${ran.exitCode}: ${firstLine(ran.stderr)}`)
+      return S.line?.text
+    }
+    const text = ran.stdout.replace(/\n+$/, '')
+    S.line = { text, at: now, working, cols }
+    return text
+  } catch (err) {
+    debug($, `status line: ${errText(err)}`)
+    return S.line?.text
+  } finally {
+    S.lineBusy = false
+  }
+}
+
+/** Whether the settings' statusLine command (local over project over user) is Buracle Stack's own, read again every STATUS_SETTINGS_MS. */
+async function settingsRunOwnLine($: EngineInterface, S: ModState, now: number): Promise<boolean> {
+  const known = S.lineOwn
+  if (known !== undefined && now - known.at < STATUS_SETTINGS_MS) return known.own
+  const rt = await runtime($, S)
+  const configDir = str(await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))
+  const claudeDir = configDir !== undefined ? trimSlash(expandHome(configDir, rt.home)) : rt.home !== '' ? `${rt.home}/.claude` : ''
+  const root = await $.session.root().catch(() => undefined)
+  const texts = await Promise.all([
+    claudeDir !== '' ? readText($, `${claudeDir}/settings.json`) : Promise.resolve(undefined),
+    root !== undefined ? readText($, `${root}/.claude/settings.json`) : Promise.resolve(undefined),
+    root !== undefined ? readText($, `${root}/.claude/settings.local.json`) : Promise.resolve(undefined),
+  ])
+  const cmd = Core.effectiveStatusCommand(texts)
+  const own = cmd !== undefined && Core.isBuracleStatusCommand(cmd)
+  S.lineOwn = { at: now, own }
+  return own
 }
 
 async function runtime($: EngineInterface, S: ModState): Promise<Runtime> {

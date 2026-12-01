@@ -34,6 +34,15 @@ export function failClosedOutcome(harness: string, event: string, detail: string
   return isGuardEvent(harness, event) ? { stdout: denyJsonFor(harness, failClosedReason(detail)), exitCode: 0 } : undefined
 }
 
+/**
+ * The answer of a hook that failed open. Empty for most hosts; AGY's contract wants a JSON object on stdout for every
+ * event and a `decision` at Stop, so a failed Stop hook there answers `stop` (let the turn end) and any other event `{}`.
+ */
+export function failOpenOutcome(harness: string, event: string): { stdout: string, exitCode: number } {
+  if (!DECISION_DENY_HOSTS.includes(harness)) return { stdout: '', exitCode: 0 }
+  return { stdout: event === 'Stop' ? '{"decision":"stop"}\n' : '{}\n', exitCode: 0 }
+}
+
 export function isFailClosedReason(reason: unknown): boolean {
   return typeof reason === 'string' && reason.startsWith('Buracle Stack blocked this tool call: ')
 }

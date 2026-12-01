@@ -94,8 +94,8 @@ must be inside `<root>`; only then repeat it without `--dry-run`.
 - **Isolate:** `HOME=<arm>/home`, `XDG_CONFIG_HOME=<arm>/home/.config`,
   `XDG_DATA_HOME=<arm>/home/.local/share`. OpenCode also reads `~/.claude/skills` and
   `~/.agents/skills`; the moved `HOME` covers both.
-- **Place the variant:** `<arm>/home/.config/opencode/skills/<id>/`, where Buracle Stack installs it
-  for OpenCode.
+- **Place the variant:** `<arm>/home/.agents/skills/<id>/`, where Buracle Stack installs it and
+  OpenCode reads it.
 - **Always `opencode run --standalone`:** without it the run attaches to the background service,
   which carries the user's real configuration.
 - **Credentials:** provider API key variables, or, with consent, a copy of the OpenCode auth file
@@ -108,8 +108,8 @@ must be inside `<root>`; only then repeat it without `--dry-run`.
 
 - **Isolate:** `HOME=<arm>/home` and `PI_CODING_AGENT_DIR=<arm>/home/.omp/agent`. omp reads
   `~/.agents` (skills and rules) by default, so the moved `HOME` matters.
-- **Place the variant:** `<arm>/home/.omp/agent/skills/<id>/`, where Buracle Stack installs it for
-  omp; project rules in the fixture's
+- **Place the variant:** `<arm>/home/.agents/skills/<id>/`, where Buracle Stack installs it and omp
+  reads it; project rules in the fixture's
   `.agents/rules/` or `.omp/rules/` (omp does not read `.claude/rules/`).
 - **Flags** (profile): `omp -p --mode json --no-session --cwd {work} "{prompt}"`. A without-arm
   can use `--append-arg --no-skills` or `--append-arg --skills=<glob>`.

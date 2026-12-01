@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { hookStep, NO_SESSION_ID, runFrame, workspaceReaders, type FrameSpec } from '../../../../src/adapters/shared/command-host/index'
-import { QUIET, out } from '../../../../src/adapters/shared/claude-dialect'
+import { out } from '../../../../src/adapters/shared/claude-dialect'
 import { withEnv } from '../../../helpers/sandbox'
 
 function spec(calls: string[]): FrameSpec {
   return {
-    harness: 'qwen', label: 'test', quiet: out({ quiet: true }), sessionIdOf: p => p['session_id'], cwdOf: p => (typeof p['cwd'] === 'string' ? p['cwd'] : '/cwd'),
+    harness: 'qwen', label: 'test', quiet: ev => out({ quiet: ev }), sessionIdOf: p => p['session_id'], cwdOf: p => (typeof p['cwd'] === 'string' ? p['cwd'] : '/cwd'),
     runnerSkips: ['SessionStart'],
     guards: async (_p, sid) => { calls.push(`guards:${sid}`); return out({ guards: true }) },
     event: async (ev, _p, sid, cwd) => { calls.push(`event:${ev}:${sid}:${cwd}`); return out({ ev }) },
@@ -13,10 +13,10 @@ function spec(calls: string[]): FrameSpec {
 }
 
 describe('runFrame', () => {
-  test('a payload that is not a JSON object is answered quietly', async () => {
+  test("a payload that is not a JSON object gets the host's quiet answer for that event", async () => {
     const calls: string[] = []
-    expect(await runFrame(spec(calls), 'Stop', '[1]')).toEqual(QUIET)
-    expect(await runFrame(spec(calls), 'Stop', 'nope')).toEqual(QUIET)
+    expect(JSON.parse((await runFrame(spec(calls), 'Stop', '[1]')).stdout)).toEqual({ quiet: 'Stop' })
+    expect(JSON.parse((await runFrame(spec(calls), 'PreToolUse', 'nope')).stdout)).toEqual({ quiet: 'PreToolUse' })
     expect(calls).toEqual([])
   })
 
@@ -31,14 +31,14 @@ describe('runFrame', () => {
     const calls: string[] = []
     const bad = JSON.stringify({ session_id: '../x' })
     expect(JSON.parse((await runFrame(spec(calls), 'PreToolUse', bad)).stdout)).toEqual({ guards: true })
-    expect(await runFrame(spec(calls), 'Stop', bad)).toEqual(QUIET)
+    expect(JSON.parse((await runFrame(spec(calls), 'Stop', bad)).stdout)).toEqual({ quiet: 'Stop' })
     expect(calls).toEqual([`guards:${NO_SESSION_ID}`])
   })
 
   test("the memory runner's child gets the host's quiet answer at the skipped events only", async () => {
     const calls: string[] = []
     await withEnv({ BURACLE_MEMORY_RUNNER: '1' }, async () => {
-      expect(JSON.parse((await runFrame(spec(calls), 'SessionStart', JSON.stringify({ session_id: 'abc' }))).stdout)).toEqual({ quiet: true })
+      expect(JSON.parse((await runFrame(spec(calls), 'SessionStart', JSON.stringify({ session_id: 'abc' }))).stdout)).toEqual({ quiet: 'SessionStart' })
       expect(JSON.parse((await runFrame(spec(calls), 'Stop', JSON.stringify({ session_id: 'abc' }))).stdout)).toEqual({ ev: 'Stop' })
     })
     expect(calls).toEqual(['event:Stop:abc:/cwd'])

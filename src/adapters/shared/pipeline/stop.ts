@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import type { StopDecision, StopInput } from '../../../core/events'
 import type { PlanDoc, SessionState, StopGuardResult, StopWhy } from '../../../core/plan/state'
+import { orchestratedSession } from '../../../core/policy/orchestrator'
 import { readTextSync } from '../../../engine/fsx'
 import { loadLedger, updateLedger } from '../../../workflow/ledger'
 import { loadState, updateState } from '../../../workflow/session-store'
@@ -62,7 +63,9 @@ async function guard(input: StopInput, d: PipelineDeps & StopPorts): Promise<Gua
 
 /**
  * stop: the project's link run (H28), the stop guard (H08, H11) and, for a stop it lets through, the turn audit
- * (H23). A guard that fails lets the stop through.
+ * (H23). A guard that fails lets the stop through. The audit never forces a round when the host already continues
+ * the turn (`hookActive`) or an orchestrator runs the session as a worker (`orchestratedSession`): such a host
+ * takes the end of the turn as the worker's signal.
  */
 export async function stop(input: StopInput, d: PipelineDeps & StopPorts): Promise<StopResult> {
   const { sessionId: sid, now } = input
@@ -75,7 +78,8 @@ export async function stop(input: StopInput, d: PipelineDeps & StopPorts): Promi
   if (g.why !== undefined) out.why = g.why
   const notice = g.result !== undefined && g.before !== undefined ? await d.stopNotice?.(g.result, g.before) : undefined
   if (notice !== undefined) out.notice = notice
-  if (!sub && d.core.routeAuditAllowed(g.why, d.ctx.config.routing.strictness)) {
+  const leaveTurnEnd = input.hookActive === true || orchestratedSession(d.hostEnv ?? d.env) !== undefined
+  if (!sub && !leaveTurnEnd && d.core.routeAuditAllowed(g.why, d.ctx.config.routing.strictness)) {
     const reason = await d.step('H23 route.audit', undefined as string | undefined, () => turnAuditReason(d, sid))
     if (reason !== undefined) { out.decision = { action: 'block', reason, hook: 'H23' }; out.blockedBy = 'audit' }
   }

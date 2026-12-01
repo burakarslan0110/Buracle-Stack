@@ -188,20 +188,25 @@ export async function finalize(h: Harness, sid: string, opts: FinalizeOptions = 
 export interface PendingCaptureOptions extends FinalizeOptions {
   skip?: { h: Harness, sid: string }
   max?: number
+  /**
+   * How long a session must be quiet before it counts as owed. A session end waits the budget's time; the user's own
+   * `buracle mem capture --pending` passes 0, the same as the doctor that names the command, so its warning clears.
+   */
+  afterMs?: number
 }
 
 /** Captures the stale sessions whose capture is still owed (`why` says what is missing), oldest first, within the deadline. */
 export async function capturePending(opts: PendingCaptureOptions = {}): Promise<NonNullable<FinalizeResult['pending']>> {
   const now = opts.nowMs ?? Date.now()
   const deadline = opts.deadlineMs ?? now + FINALIZE_BUDGET_MS
-  const pending = pendingSessions(now, { ...(opts.skip !== undefined ? { skip: opts.skip } : {}), ...(opts.max !== undefined ? { max: opts.max } : {}) })
+  const pending = pendingSessions(now, { ...(opts.skip !== undefined ? { skip: opts.skip } : {}), ...(opts.max !== undefined ? { max: opts.max } : {}), ...(opts.afterMs !== undefined ? { afterMs: opts.afterMs } : {}) })
   logPending(pending)
   const done: NonNullable<FinalizeResult['pending']> = []
   for (const p of pending) {
     if (Date.now() >= deadline) break
     if (lockHeld(join(locksDir(), `finalize-${p.h}-${p.sid}.lock`), 5 * 60_000)) continue
     try {
-      const { skip: _skip, max: _max, ...rest } = opts
+      const { skip: _skip, max: _max, afterMs: _afterMs, ...rest } = opts
       const result = await finalize(p.h, p.sid, { ...rest, graceMs: 0, settleMs: 0, pending: false, force: p.why === 'retry', deadlineMs: deadline })
       done.push({ harness: p.h, sid: p.sid, why: p.why, result })
     } catch (e) { log('warn', 'memory: a stale session was not captured', { h: p.h, sid: p.sid, error: e }) }

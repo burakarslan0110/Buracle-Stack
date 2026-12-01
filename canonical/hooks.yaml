@@ -220,7 +220,7 @@ hooks:
         matcher: Bash|Monitor|WebSearch|WebFetch|mcp__.*
         async: true
         timeoutMs: 5000
-        also: [{ event: classic.Stop, timeoutMs: 15000 }, { event: classic.PostCompact, timeoutMs: 5000 }, { event: classic.SessionEnd, timeoutMs: 3000 }]
+        also: [{ event: classic.Stop, timeoutMs: 15000 }, { event: classic.PostCompact, timeoutMs: 10000 }, { event: classic.SessionEnd, timeoutMs: 10000 }]
       codex:
         event: Stop
         timeoutMs: 15000
@@ -256,7 +256,7 @@ hooks:
     failure: open
     contract_test: tests/workflow/session-maint.test.ts
     bindings:
-      claude: { event: classic.SessionEnd, timeoutMs: 3000 }
+      claude: { event: classic.SessionEnd, timeoutMs: 10000 }
       codex: { event: SessionStart, matcher: startup, async: true, timeoutMs: 30000 }
       opencode: { event: setup, async: true }
       omp: { event: session_start, async: true }
@@ -333,7 +333,7 @@ hooks:
     failure: open
     contract_test: tests/workflow/workspace.test.ts
     bindings:
-      claude: { event: classic.SessionStart, timeoutMs: 10000, also: [{ event: classic.SubagentStart, timeoutMs: 5000 }] }
+      claude: { event: classic.SessionStart, timeoutMs: 10000, also: [{ event: classic.SubagentStart, timeoutMs: 10000 }] }
       codex: { event: SessionStart, matcher: startup|resume|clear|compact, timeoutMs: 10000, also: [{ event: SubagentStart, timeoutMs: 10000 }] }
       opencode: { event: setup, also: [{ event: session.created }] }
       omp: { event: session_start }
@@ -384,7 +384,7 @@ hooks:
         timeoutMs: 10000
         also:
           - { event: classic.PostToolUse, matcher: Read, async: true, timeoutMs: 5000 }
-          - { event: classic.PostToolUseFailure, matcher: mcp__plugin_buracle_.*, timeoutMs: 5000 }
+          - { event: classic.PostToolUseFailure, matcher: mcp__plugin_buracle_.*, timeoutMs: 10000 }
       codex: { event: PreToolUse, matcher: Bash|apply_patch|mcp__.+, timeoutMs: 5000 }
       opencode: { event: tool.execute.before, also: [{ event: tool.execute.after }, { event: session.skill.activated }] }
       omp: { event: tool_call, also: [{ event: tool_result }] }
@@ -404,7 +404,7 @@ hooks:
         matcher: { command: "^buracle:" }
         also:
           - { event: tool.call, matcher: { tool: Skill } }
-          - { event: classic.UserPromptExpansion, matcher: "^buracle:", timeoutMs: 5000 }
+          - { event: classic.UserPromptExpansion, matcher: "^buracle:", timeoutMs: 10000 }
           - { event: classic.PostToolUse, matcher: Skill, async: true, timeoutMs: 5000 }
       codex:
         event: UserPromptSubmit

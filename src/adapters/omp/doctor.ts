@@ -12,6 +12,7 @@ import { BUN_MIN_VERSION, OMP_MIN_VERSION, PACKAGE_NAME, ompCommandSkills } from
 import { AGENTS_BLOCK_ID, APPROVAL_KEY, ompConfigKeysFor, ompConfigPath, PLAN_AUTOSAVE_DIR_KEY, PLAN_AUTOSAVE_KEY, SHARED_AGENTS_IMPORT } from './install'
 import { EXTENSION_PATH } from './build'
 import { realPath } from '../../engine/fsx'
+import { ompProfile } from '../../core/harness/omp'
 
 export type DoctorFinding = { level: 'ok' | 'warn' | 'error', check: string, detail: string }
 
@@ -176,7 +177,11 @@ export async function doctor(ctx: AdapterContext, deps: DoctorDeps = {}): Promis
   else if (realOr(used) !== realOr(agentDir)) out.push({ level: 'warn', check: 'omp agent dir', detail: `omp uses ${used} but Buracle Stack installs into ${agentDir} (PI_CODING_AGENT_DIR or OMP_PROFILE differs); rerun \`buracle install omp\` in the same environment` })
   else out.push({ level: 'ok', check: 'omp agent dir', detail: agentDir })
 
-  const skillsDir = join(agentDir, 'skills')
+  // install writes the skills once to ~/.agents/skills, which omp reads (profile readsAgentsDir), or links them
+  // into the profile's link folder for a host that does not read it.
+  const skillsDir = ompProfile.skills.readsAgentsDir
+    ? join(ctx.paths.agentsDir(), 'skills')
+    : join(agentDir, ompProfile.skills.linkDir ?? 'skills')
   const missingSkills = ompCommandSkills(ctx.canonical).filter(id => !existsSync(join(skillsDir, id, 'SKILL.md')))
   out.push(missingSkills.length === 0
     ? { level: 'ok', check: 'omp skills', detail: `workflow skills present in ${skillsDir}` }

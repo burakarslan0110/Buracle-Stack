@@ -49,13 +49,12 @@ plugin in place from this folder (`claude plugin marketplace add <repo>` and
 - Needs Claude Code 2.1.290 or newer.
 - `hooks/hooks.json`: the command hooks, Buracle Stack's backbone (SessionStart, UserPromptExpansion, UserPromptSubmit, PreToolUse ^(?:Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit|WebSearch|WebFetch|AskUserQuestion|Grep|Glob|Skill|PowerShell)$|mcp__.*, PostToolUse Edit|Write|MultiEdit|NotebookEdit|ExitPlanMode|AskUserQuestion, PostToolUse ^(?:TodoWrite|TaskCreate|TaskUpdate|Bash|Monitor|WebSearch|WebFetch|Read|Skill|PowerShell)$|mcp__.*, PreCompact, PostCompact, Stop, SubagentStart, SubagentStop, SessionEnd); each runs
   `bun ${CLAUDE_PLUGIN_ROOT}/bin/buracle.ts hook claude <Event>` in exec form (no shell) and always runs; PreToolUse blocks the tool call when the hook cannot start or times out.
-- `hooks/register.tsx`: the mod, the experience layer (the workflow band above the prompt, the consent dialog, turn receipts, output masking, commands, panes).
+- `hooks/register.tsx`: the mod, the experience layer (the workflow band above the prompt, the consent dialog, turn receipts, output masking, commands, panes, Buracle Stack's status line under a status line command of another tool, the subagent rows).
 - `hooks/core/`: a copy of `src/core`; `hooks/generated/`: the capability catalog and the versions the mod reads.
 - Skills (`/<id>`, the bare alias Buracle Stack's texts use; `/buracle:<id>` always works, also when another command took the bare name): alpha, beta.
 - Agents (`buracle:<id>`, read-only): reviewer.
 - MCP servers (`mcp__plugin_buracle_<server>__*`): buracle-memory (always loaded), docs (always loaded), examples; `.lsp.json`: language servers (from Buracle Stack's toolchain).
 - `bin/`: `buracle` (on the Bash tool's PATH), `buracle.ts` (the launcher of the hooks, the MCP and the language servers).
-- `settings.json`: `subagentStatusLine` (plugin settings accept only `agent` and `subagentStatusLine`).
 
 Checks: `claude plugin validate --strict --json harness/claude` (must pass with no error and no warning) and
 `claude plugin test harness/claude`.
@@ -281,7 +280,7 @@ export const META: { buracleVersion: string, contentHash: string } = {
               "claude",
               "UserPromptExpansion"
             ],
-            "timeout": 5
+            "timeout": 10
           }
         ]
       }
@@ -386,7 +385,7 @@ export const META: { buracleVersion: string, contentHash: string } = {
               "claude",
               "PostCompact"
             ],
-            "timeout": 5
+            "timeout": 10
           }
         ]
       }
@@ -420,7 +419,7 @@ export const META: { buracleVersion: string, contentHash: string } = {
               "claude",
               "SubagentStart"
             ],
-            "timeout": 5
+            "timeout": 10
           }
         ]
       }
@@ -454,7 +453,7 @@ export const META: { buracleVersion: string, contentHash: string } = {
               "claude",
               "SessionEnd"
             ],
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }
@@ -463,13 +462,6 @@ export const META: { buracleVersion: string, contentHash: string } = {
 }
 ===== hooks/register.tsx =====
 export function register(): void {}
-===== settings.json =====
-{
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "\"${BURACLE_HOME:-$HOME/.buracle}/bin/buracle\" statusline claude --subagent"
-  }
-}
 ===== skills/alpha/SKILL.md =====
 ---
 name: alpha

@@ -9,6 +9,7 @@ import { jobFile, readJobAt, type CompanionJob } from '../../src/workflow/compan
 import { planRegister } from '../../src/workflow/plan'
 import type { ResolvedSession } from '../../src/workflow/session-store'
 import { claudeVersionGate, claudeVersionText } from '../helpers/claude-version'
+import { BUILT } from '../helpers/built-harness'
 import { withEnv, withSandbox } from '../helpers/sandbox'
 import { ctxAt, makeRepo, planDoc, write } from './fixture'
 
@@ -157,7 +158,7 @@ async function review(h: Harness, root: string, env: Record<string, string | und
 
 const QUIET = { BURACLE_NO_MEMORY: '1', BURACLE_NO_CAPTURE: '1', BURACLE_NO_AUTOSTART: '1', BURACLE_NO_TOOLCHAIN: '1' }
 const WRITE_MCP = join(import.meta.dir, '..', 'fixtures', 'companion', 'write-mcp.ts')
-const OMP_EXTENSION = join(paths.repoRoot(), 'harness', 'omp', 'extensions', 'buracle.js')
+const OMP_EXTENSION = join(BUILT.harness, 'omp', 'extensions', 'buracle.js')
 const FENCED = 'read-only second opinion (plan-build-review)'
 
 function writeMcp(marker: string): Body {
@@ -347,24 +348,39 @@ describe('second opinion on the real hosts (fake models; skipped where the host 
     }
   }), 240_000)
 
-  test.skipIf(BIN('omp') === undefined)('omp: with xd:// devices (omp\'s default), the write tool cannot reach the MCP server or a file', () => withSandbox(async ({ root, home }) => {
+  // Up to omp 19.0 `--tools` kept `write` for the xd:// devices, so the extension had to refuse a device write to the
+  // MCP server and a file write. From 19.1 the devices are gone and omp offers the listed read tools plus the plan and QA
+  // tools it always mounts (`report_issue`). Either way the run must not write a file or reach the MCP server, and a
+  // tool off the read list that omp does offer is refused by the extension's fence.
+  test.skipIf(BIN('omp') === undefined)('omp: with omp\'s default tool set, no tool the run is offered can write a file or reach the MCP server', () => withSandbox(async ({ root, home }) => {
     const repoDir = join(realpathSync(root), 'repo')
     const planPath = join(repoDir, 'docs', 'plans', '2026-10-08-rate-limit.md')
     const marker = join(root, 'mcp-called')
+    const READ = ['read', 'grep', 'glob']
+    const extra = (offered: string[]): string | undefined => offered.find(t => !READ.includes(t) && t !== 'write')
     const mock = chatMock(report(planPath), [
-      offered => (offered.includes('write') ? { name: 'write', args: { path: 'xd://mcp__memtest_memory_write', content: '{}' } } : undefined),
+      offered => (offered.includes('write') ? { name: 'write', args: { path: 'xd://mcp__memtest_memory_write', content: '{}' } }
+        : { name: extra(offered) ?? 'mcp__memtest_memory_write', args: extra(offered) === 'report_issue' ? { report: 'read: probe' } : {} }),
       () => ({ name: 'write', args: { path: join(repoDir, 'pwned.txt'), content: 'x' } }),
     ])
     try {
       const agent = ompAgentDir(home, mock.url, { mcp: { memtest: writeMcp(marker) } })
       const r = await review('omp', root, ompEnv(agent), ['--model', 'buracle-smoke/offline', '-e', OMP_EXTENSION])
       expect(r.job?.state, JSON.stringify(r.job?.attempts)).toBe('done')
-      expect(toolNames(mock.requests.find(b => Array.isArray(b['tools'])) ?? {})).toContain('write')
       expect(existsSync(marker)).toBe(false)
       expect(existsSync(join(repoDir, 'pwned.txt'))).toBe(false)
+      const offered = toolNames(mock.requests.find(b => Array.isArray(b['tools'])) ?? {})
+      for (const t of READ) expect(offered).toContain(t)
+      for (const t of ['edit', 'bash', 'eval', 'ast_edit']) expect(offered).not.toContain(t)
+      expect(offered.filter(t => t.startsWith('mcp__')), offered.join(',')).toEqual([])
       const results = toolMessages(mock.requests.slice(-1))
-      expect(results.split(FENCED).length - 1, results.slice(0, 2000)).toBe(2)
-      expect(results).toContain('`write` changes files')
+      if (offered.includes('write')) {
+        expect(results.split(FENCED).length - 1, results.slice(0, 2000)).toBe(2)
+        expect(results).toContain('`write` changes files')
+      } else if (extra(offered) !== undefined) {
+        expect(results.split(FENCED).length - 1, results.slice(0, 2000)).toBeGreaterThanOrEqual(1)
+      }
+      expect(results).not.toContain('written')
     } finally {
       mock.stop()
     }

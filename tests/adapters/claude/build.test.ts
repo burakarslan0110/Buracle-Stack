@@ -190,7 +190,7 @@ describe('classic fallback hooks from canonical/hooks.yaml', () => {
       { event: 'PostToolUse', matcher: 'mcp__.*', timeout: 5, async: true },
       { event: 'PreCompact', timeout: 10 },
       { event: 'Stop', timeout: 15 },
-      { event: 'SessionEnd', timeout: 3 },
+      { event: 'SessionEnd', timeout: 10 },
     ])
   })
 
@@ -211,7 +211,7 @@ describe('classic fallback hooks from canonical/hooks.yaml', () => {
     ])
     const [upe, pre] = classicHooks(c)
     expect(pre).toEqual({ event: 'PreToolUse', matcher: '^(?:Bash|Write|Skill|Monitor|PowerShell)$|mcp__plugin_buracle_.*', timeout: 10 })
-    expect(upe).toEqual({ event: 'UserPromptExpansion', matcher: '^buracle:(?:spec|build)$', timeout: 5 })
+    expect(upe).toEqual({ event: 'UserPromptExpansion', matcher: '^buracle:(?:spec|build)$', timeout: 10 })
     const fires = (m: string, name: string) => new RegExp(m).test(name)
     for (const name of ['Bash', 'Monitor', 'Write', 'Skill', 'mcp__plugin_buracle_semble__search']) expect(fires(pre?.matcher as string, name), name).toBe(true)
     for (const name of ['TodoWrite', 'NotebookEdit', 'BashOutput', 'mcp__other__x']) expect(fires(pre?.matcher as string, name), name).toBe(false)
@@ -274,7 +274,7 @@ describe('real repository build', () => {
     }
   })
 
-  test('plugin manifest, hooks, settings, MCP servers and bin shims', async () => {
+  test('plugin manifest, hooks, no settings.json, MCP servers and bin shims', async () => {
     const files = first.length > 0 ? first : await buildClaude(ctx)
     const manifest = JSON.parse(file(files, '.claude-plugin/plugin.json').content) as Record<string, unknown>
     expect(manifest['name']).toBe(PLUGIN_NAME)
@@ -286,7 +286,7 @@ describe('real repository build', () => {
     const hooks = JSON.parse(file(files, 'hooks/hooks.json').content) as { modules?: string[], hooks: Record<string, Array<{ matcher?: string, hooks: Array<Record<string, unknown>> }>> }
     const classic = classicHooks(ctx.canonical)
     expect(classic.map(h => h.event)).toEqual(['SessionStart', 'UserPromptExpansion', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUse', 'PreCompact', 'PostCompact', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd', 'PostToolUseFailure'])
-    expect(classic.find(h => h.event === 'SubagentStart')).toEqual({ event: 'SubagentStart', timeout: 5 })
+    expect(classic.find(h => h.event === 'SubagentStart')).toEqual({ event: 'SubagentStart', timeout: 10 })
     const fires = (m: string | undefined, name: string): boolean => m === undefined || (/^[A-Za-z0-9_ ,|-]+$/.test(m) ? m.split(/[|,]/).map(x => x.trim()).includes(name) : new RegExp(m).test(name))
     const pre = classic.find(h => h.event === 'PreToolUse')?.matcher
     for (const t of ['Bash', 'Monitor', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebSearch', 'WebFetch', 'AskUserQuestion', 'Skill', 'Grep', 'Glob', 'mcp__plugin_buracle_codegraph__codegraph_explore', 'mcp__plugin_buracle_semble__search']) expect(fires(pre, t), `PreToolUse ${t}`).toBe(true)
@@ -300,7 +300,7 @@ describe('real repository build', () => {
     for (const t of ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'Bash', 'Monitor', 'WebSearch', 'WebFetch', 'Read', 'Skill', 'mcp__plugin_buracle_context7__query-docs']) expect(fires(async_, t), `async PostToolUse ${t}`).toBe(true)
     for (const t of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'ExitPlanMode', 'AskUserQuestion', 'ReadMcpResourceTool', 'Glob', 'Grep', 'EnterPlanMode', 'Agent', 'EnterWorktree']) expect(fires(async_, t), `async PostToolUse ${t}`).toBe(false)
     const failure = classic.find(h => h.event === 'PostToolUseFailure')
-    expect(failure).toEqual({ event: 'PostToolUseFailure', matcher: 'mcp__plugin_buracle_.*', timeout: 5 })
+    expect(failure).toEqual({ event: 'PostToolUseFailure', matcher: 'mcp__plugin_buracle_.*', timeout: 10 })
     for (const t of ['mcp__plugin_buracle_web-search__search', 'mcp__plugin_buracle_web-fetch__fetch_url']) expect(fires(failure?.matcher, t), `PostToolUseFailure ${t}`).toBe(true)
     for (const t of ['Bash', 'WebSearch', 'mcp__claude_ai_Gmail__search_threads']) expect(fires(failure?.matcher, t), `PostToolUseFailure ${t}`).toBe(false)
     expect(classic.filter(h => h.event === 'PostToolUseFailure')).toHaveLength(1)
@@ -318,11 +318,14 @@ describe('real repository build', () => {
       if (h.async === true) handler['async'] = true
       expect(group?.hooks).toEqual([handler])
       expect(h.timeout).toBeGreaterThanOrEqual(1)
+      // A cold bun start plus git and workspace scans takes longer than 5 s on a slow machine.
+      if (h.async !== true) expect(h.timeout, `${h.event} ${h.matcher ?? ''}`).toBeGreaterThanOrEqual(10)
     }
     if (files.some(f => f.path === 'hooks/register.tsx')) expect(hooks.modules).toEqual(['./register.tsx'])
 
-    const settings = JSON.parse(file(files, 'settings.json').content) as Record<string, unknown>
-    for (const k of Object.keys(settings)) expect(['agent', 'subagentStatusLine']).toContain(k)
+    // subagentStatusLine is deprecated in favor of mods: the mod draws the agent rows, so the plugin ships no settings.json.
+    expect(files.some(f => f.path === 'settings.json')).toBe(false)
+    for (const f of files.filter(x => !x.path.startsWith('hooks/core/'))) expect(f.content.includes('subagentStatusLine'), f.path).toBe(false)
 
     const mcp = JSON.parse(file(files, '.mcp.json').content) as { mcpServers: Record<string, Record<string, unknown>> }
     const expected = Object.keys(ctx.canonical.mcp.servers).filter(id => ctx.canonical.mcp.servers[id]?.harnesses.includes('claude')).sort()

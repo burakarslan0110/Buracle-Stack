@@ -254,13 +254,21 @@ export function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as { code?: string }).code === 'EPERM' }
 }
 
-export function indexLockHolder(root: string, nowMs: number): { pid: number, at: number } | undefined {
+/** The live holder of a project's index lock; `phase` names the step its run is on (`semble` once codegraph is done). */
+export function indexLockHolder(root: string, nowMs: number): { pid: number, at: number, phase?: string } | undefined {
   let held: unknown
   try { held = JSON.parse(readFileSync(indexLockFile(root), 'utf8')) } catch { return undefined }
   if (held === null || typeof held !== 'object') return undefined
-  const { pid, at } = held as { pid?: unknown, at?: unknown }
+  const { pid, at, phase } = held as { pid?: unknown, at?: unknown, phase?: unknown }
   if (typeof pid !== 'number' || typeof at !== 'number' || nowMs - at > INDEX_LOCK_STALE_MS) return undefined
-  return pidAlive(pid) ? { pid, at } : undefined
+  if (!pidAlive(pid)) return undefined
+  return typeof phase === 'string' ? { pid, at, phase } : { pid, at }
+}
+
+/** Whether Buracle Stack's index run may still be writing the codegraph database: it holds the lock and has not moved on. */
+export function codegraphWriting(root: string, nowMs: number): boolean {
+  const h = indexLockHolder(root, nowMs)
+  return h !== undefined && h.phase !== 'semble'
 }
 
 export function codegraphDataDir(_root: string, env: Readonly<Record<string, string | undefined>> = process.env): string {

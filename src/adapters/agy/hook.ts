@@ -7,7 +7,7 @@ import type { AdapterContext } from '../registry'
 import {
   afterTool, commandDeps, guardTool, knownServers, promptContext, runFrame, startContext, stopReason, trackSkillLoad, trackSlashWorkflow, type FrameSpec,
 } from '../shared/command-host/index'
-import { isObj, QUIET, str, out, type HookOutcome } from '../shared/claude-dialect'
+import { isObj, str, out, type HookOutcome } from '../shared/claude-dialect'
 import { claudeChanges, type FileChange } from '../shared/write-content'
 import { clipBytes, CONTEXT_BUDGET_BYTES, fitParts, type PipelineDeps } from '../shared/pipeline/index'
 
@@ -23,9 +23,21 @@ function injectOut(parts: readonly string[]): HookOutcome {
   return text === '' ? out({}) : out({ injectSteps: [{ systemMessage: { systemMessage: clipBytes(text, CONTEXT_BUDGET_BYTES) } }] })
 }
 
-/** The answer of PreToolUse that stops the call; an allowing call stays silent (`{}`), so AGY's own permission rules decide. */
+/**
+ * The answers of PreToolUse and Stop. AGY's hook contract makes `decision` required on both: AGY CLI 1.5.21 denies a
+ * tool call whose PreToolUse hook answers `{}` ("tool call denied by pre-tool hook: " with no reason). A shell command
+ * the guards let through is answered `ask`, so AGY's own command approval (request-review) still decides, and a
+ * hook's `allow` never grants what the user did not; `-p` runs and `--dangerously-skip-permissions` (how Orca starts
+ * AGY) approve it without a prompt. Every other call is answered `allow`, the no-objection AGY gives a hook: it does
+ * not lift AGY's admin review, the terminal sandbox or an "always ask" file-access policy (AGY changelog).
+ */
+const allowOut = (): HookOutcome => out({ decision: 'allow' })
+const askOut = (): HookOutcome => out({ decision: 'ask' })
 const denyOut = (reason: string): HookOutcome => out({ decision: 'deny', reason })
 const blockOut = (reason: string): HookOutcome => out({ decision: 'continue', reason })
+const stopOut = (): HookOutcome => out({ decision: 'stop' })
+/** The answer that changes nothing, as AGY's contract words it for each event. */
+const quietOut = (event: string): HookOutcome => (event === 'PreToolUse' ? allowOut() : event === 'Stop' ? stopOut() : out({}))
 
 /** A tool argument may arrive JSON-quoted (`"\"npm test\""`). */
 function unquote(v: unknown): unknown {
@@ -101,7 +113,7 @@ const wsPath = (p: Record<string, unknown>): string | undefined => str((p['works
 export async function handleAgyHook(event: string, stdin: string, ctx: AdapterContext): Promise<HookOutcome> {
   const d = commandDeps(H, H, ctx)
   const spec: FrameSpec = {
-    harness: H, label: H, quiet: out({}), sessionIdOf: p => p['conversationId'], cwdOf: p => str(p['cwd']) ?? wsPath(p) ?? process.cwd(),
+    harness: H, label: H, quiet: quietOut, sessionIdOf: p => p['conversationId'], cwdOf: p => str(p['cwd']) ?? wsPath(p) ?? process.cwd(),
     // The memory runner's own child gets an empty answer at the two events that load context.
     runnerSkips: ['SessionStart', 'PreInvocation'],
     guards: (p, sid) => preToolUse(d, p, sid, true),
@@ -120,7 +132,7 @@ async function run(d: PipelineDeps, event: string, p: Record<string, unknown>, s
     case 'PreToolUse': return preToolUse(d, p, sid, false)
     case 'PostToolUse': return postToolUse(d, p, sid, cwd, now)
     case 'Stop': return stopHook(d, p, sid, cwd, now)
-    default: return QUIET
+    default: return quietOut(event)
   }
 }
 
@@ -145,12 +157,12 @@ async function preInvocation(d: PipelineDeps, p: Record<string, unknown>, sid: s
 
 async function preToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: string, guardsOnly: boolean): Promise<HookOutcome> {
   const call = decodeCall(p, sid, d.ctx)
-  if (guardsOnly && call.kind === 'other') return out({})
-  if (call.kind === 'bash' && call.command === undefined) return out({})
+  if (guardsOnly && call.kind === 'other') return allowOut()
+  if (call.kind === 'bash' && call.command === undefined) return askOut()
   const r = await guardTool(d, { call, now: Date.now(), subagent: false, guardsOnly, changes: changesOf })
   if (r.action === 'deny') return denyOut(r.reason)
   later(d.ctx, sid, r.context)
-  return out({})
+  return call.kind === 'bash' ? askOut() : allowOut()
 }
 
 async function postToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
@@ -169,7 +181,7 @@ async function postToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: str
  */
 async function stopHook(d: PipelineDeps, p: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
   const reason = str(p['terminationReason'])
-  if (reason !== undefined && reason !== 'NO_TOOL_CALL') return out({})
+  if (reason !== undefined && reason !== 'NO_TOOL_CALL') return stopOut()
   const why = await stopReason(d, { sid, cwd, now, hookActive: p['continuationActive'] === true, backgroundWait: p['fullyIdle'] === false, readOnly: false, spoolTurn: true })
-  return why !== undefined ? blockOut(why) : out({})
+  return why !== undefined ? blockOut(why) : stopOut()
 }

@@ -8,6 +8,7 @@ import { emptyToolchainState } from '../../../src/engine/toolchain/state'
 import * as paths from '../../../src/engine/paths'
 import type { Plan } from '../../../src/engine/txn'
 
+import { fakeExe, narrowPath } from '../../helpers/fake-exe'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
 import { fakeAdapter, fakeCli, makeRepo, memoryIO, withDeps } from './helpers'
 
@@ -81,7 +82,10 @@ describe('buracle install --script', () => {
       { id: 'tool:node', group: 'runtime', label: 'node', required: true, status: 'failed', detail: 'node 26.13.0: sha256 aaa does not match the pinned bbb' },
       { id: 'tool:gopls', group: 'lsp', label: 'gopls', required: false, status: 'missing', detail: 'not found; gopls needs go on PATH; install it first, then run `buracle install`' },
     ]
-    await withEnv({ BURACLE_NO_TOOLCHAIN: undefined }, () => withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli, runToolchain: async () => ({ items, state: emptyToolchainState(), changed: false }) }, () => withScript({}, async () => {
+    // The tool update check after the toolchain runs this brew, never the machine's.
+    const bin = join(root, 'bin')
+    fakeExe(join(bin, 'brew'), `if (argv[0] === 'outdated') console.log('{"formulae":[],"casks":[]}')`)
+    await withEnv({ BURACLE_NO_TOOLCHAIN: undefined, PATH: narrowPath(bin) }, () => withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli, runToolchain: async () => ({ items, state: emptyToolchainState(), changed: false }) }, () => withScript({}, async () => {
       const io = memoryIO()
       await installRun(args(join(root, 'i.log'), ['--yes']), io)
       const out = lines(io.out())

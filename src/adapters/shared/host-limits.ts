@@ -26,16 +26,21 @@ export interface HostLimit {
 const OPENCODE_TRIGGERS = String.raw`\.trigger\("([a-z]+)","([a-zA-Z.]+)"`
 const OPENCODE_SLASH = String.raw`slash:\{name:"([a-z][a-z0-9-]*)"`
 const OPENCODE_CORE_TRIGGERS = ['permission.evaluate', 'tool.execute.after', 'tool.execute.before']
-// The plugin detail Codex reports (its serde field run): `shareUrl`, `description`, the manifest parts, `scheduledTasks`.
-// 0.162.1 had `marketplaceNamemarketplacePathsummary` right before `shareUrl`; 0.166.0 moved them, so the run is read from `shareUrl` on.
-const CODEX_PLUGIN_DETAIL = String.raw`shareUrldescription([a-zA-Z]+?)scheduledTasks`
-const CODEX_PLUGIN_PARTS = ['skills', 'onboardingSkill', 'hooks', 'apps', 'appTemplates', 'mcpServers']
+// The parts a Codex plugin carries, read from a serde field run of the binary. Up to 0.166.0 it is the plugin detail
+// Codex reports (`shareUrl`, `description`, the parts, `scheduledTasks`; 0.162.1 had `marketplaceNamemarketplacePathsummary`
+// right before `shareUrl`). 0.172.0 shares those field names with other structs, so that run lost `skills` and `hooks`;
+// there the run is the plugin manifest itself (`name`, `version`, `description`, the parts, `interface`, `extensions`).
+// A `commands` part would show up in either run.
+const CODEX_PLUGIN_DETAIL = String.raw`(?:shareUrldescription|nameversiondescription)([a-zA-Z]+?)(?:scheduledTasks|interfaceextensions)`
+const CODEX_PLUGIN_PARTS = ['skills', 'hooks', 'mcpServers']
 // The `[tui]` key run of the Codex config, read from `right_click_paste` up to the `theme` or `pet` key. A new
 // `status_line_command` or `status_line_script` key splits off as `_command` or `_script` after the known `status_line`.
 const CODEX_TUI_KEYS = String.raw`right_click_paste(status_line[a-z_]*?)(?:theme|pet)`
 const CODEX_TUI_STATUS_KEYS = ['status_line', 'status_line_use_colors', 'terminal_title']
 // The hook event enum of Codex (HookEventsToml), read up to `Interrupt`. A failure event next to PostToolUse would split off as a `Failure` or `Error` fragment.
-const CODEX_HOOK_EVENTS = String.raw`HookEventsToml((?:[A-Z][a-z]+)+?Interrupt)`
+// In 0.172.0 every run after `HookEventsToml` is a shorter copy (no PostModelRequest, UserPromptSubmit or Stop); the full
+// run follows `HookHandlerConfig`.
+const CODEX_HOOK_EVENTS = String.raw`(?:HookEventsToml|HookHandlerConfig)((?:[A-Z][a-z]+)+?Interrupt)`
 const CODEX_HOOK_EVENT_NAMES = ['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt']
 const CODEX_HOOKS_DOC = 'https://developers.openai.com/codex/hooks'
 const CHECKED = 'checked 2026-11-04'
@@ -60,10 +65,10 @@ export const HOST_LIMITS: readonly HostLimit[] = [
     recheck: `codex-rs/hooks/src/schema.rs StopCommandOutputWire (continue, stopReason, suppressOutput, systemMessage, a block decision with its reason; no additionalContext); ${CHECKED}`,
   },
   {
-    id: 'codex.commands-without-turn', harness: 'codex', feature: 'commandsWithoutTurn', kind: 'limit', checkedOn: '0.166.0',
+    id: 'codex.commands-without-turn', harness: 'codex', feature: 'commandsWithoutTurn', kind: 'limit', checkedOn: '0.172.0',
     reason: 'Codex has no custom slash commands: a plugin\'s `commands` are migrated into skills, which run inside a turn, and a plugin otherwise carries skills, MCP servers, apps and hooks', fallback: '`$memory`, the CLI twins (`buracle mem ...`, `buracle plan status`) and Codex\'s own `/side`',
     probe: { kind: 'binary-run', pattern: CODEX_PLUGIN_DETAIL, closedBy: '[cC]ommands', expect: CODEX_PLUGIN_PARTS },
-    recheck: `codex-rs/core-plugins/src/manifest.rs (name, version, description, keywords, skills, mcpServers, apps, hooks, interface, extensions) and loader.rs, which migrates a legacy commands section into skills; ${CHECKED}`,
+    recheck: `codex-rs/core-plugins/src/manifest.rs (name, version, description, keywords, skills, mcpServers, apps, hooks, interface, extensions) and loader.rs, which migrates a legacy commands section into skills; the manifest field run of the 0.172.0 binary is name, version, description, skills, mcpServers, hooks, interface, extensions; checked 2026-12-01`,
   },
   {
     id: 'codex.live-exec-mask', harness: 'codex', feature: 'liveExecMask', kind: 'limit', checkedOn: '0.162.1',
@@ -71,7 +76,7 @@ export const HOST_LIMITS: readonly HostLimit[] = [
     recheck: `the Tool coverage table of ${CODEX_HOOKS_DOC} (write_stdin polls skip PreToolUse and may deliver the original command's PostToolUse); ${CHECKED}`,
   },
   {
-    id: 'codex.failed-mcp-mask', harness: 'codex', feature: 'failedMcpMask', kind: 'limit', checkedOn: '0.166.0',
+    id: 'codex.failed-mcp-mask', harness: 'codex', feature: 'failedMcpMask', kind: 'limit', checkedOn: '0.172.0',
     reason: 'Codex runs PostToolUse only for a call that succeeded (`core/src/tools/registry.rs` passes no payload otherwise), so the output of a failed MCP call reaches the model unmasked', fallback: 'the masking of every successful shell and MCP result',
     probe: { kind: 'binary-run', pattern: CODEX_HOOK_EVENTS, closedBy: '[fF]ail|[eE]rror', expect: CODEX_HOOK_EVENT_NAMES },
     recheck: `codex-rs/core/src/tools/registry.rs (post_tool_use_payload = if success { … } else { None }) and the PostToolUse section of ${CODEX_HOOKS_DOC} (a non-zero exit fires PostToolUse for Bash only); the probe sees a failure hook event, not a change of that success check; ${CHECKED}`,
@@ -130,7 +135,7 @@ export const HOST_LIMITS: readonly HostLimit[] = [
   },
   {
     id: 'opencode.subagent-stop-hold', harness: 'opencode', feature: 'subagentStopHold', kind: 'limit', checkedOn: '2.3.0',
-    reason: 'no subagent-stop hook; a reviewer\'s final message is seen only in the parent: as the `<subagent>` message in its `session.context` (2.3.0 and later run every subagent in the background), before that in the `tool.execute.after` of the `subagent` tool', fallback: 'an invalid review report gets a note asking the agent to continue that reviewer once',
+    reason: 'no subagent-stop hook; a reviewer\'s final message is seen only in the parent: as the `<subagent>` message (2.4: `<background-result kind="subagent">`) in its `session.context` (2.3.0 and later run every subagent in the background), before that in the `tool.execute.after` of the `subagent` tool', fallback: 'an invalid review report gets a note asking the agent to continue that reviewer once',
     probe: { kind: 'binary-names', pattern: OPENCODE_TRIGGERS, closedBy: String.raw`subagent|agent\.(?:stop|end)`, expect: OPENCODE_CORE_TRIGGERS },
     recheck: OPENCODE_PLUGIN_HOOKS,
   },

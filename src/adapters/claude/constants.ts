@@ -15,17 +15,17 @@ export const OWNER = 'claude'
 
 export const CLASSIC_HOOKS: ReadonlyArray<{ event: string, matcher?: string, timeout: number, async?: boolean }> = [
   { event: 'SessionStart', timeout: 10 },
-  { event: 'UserPromptExpansion', timeout: 5 },
+  { event: 'UserPromptExpansion', timeout: 10 },
   { event: 'UserPromptSubmit', timeout: 10 },
   { event: 'PreToolUse', matcher: 'Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit|WebSearch|WebFetch|AskUserQuestion|Grep|Glob|Skill|mcp__.*', timeout: 10 },
   { event: 'PostToolUse', matcher: 'Edit|Write|MultiEdit|NotebookEdit|ExitPlanMode|AskUserQuestion', timeout: 30 },
   { event: 'PostToolUse', matcher: 'TodoWrite|TaskCreate|TaskUpdate|Bash|Monitor|WebSearch|WebFetch|mcp__.*|Read|Skill', timeout: 5, async: true },
   { event: 'PreCompact', timeout: 15 },
-  { event: 'PostCompact', timeout: 5 },
+  { event: 'PostCompact', timeout: 10 },
   { event: 'Stop', timeout: 15 },
-  { event: 'SubagentStart', timeout: 5 },
+  { event: 'SubagentStart', timeout: 10 },
   { event: 'SubagentStop', timeout: 10 },
-  { event: 'SessionEnd', timeout: 3 },
+  { event: 'SessionEnd', timeout: 10 },
 ]
 
 export const SHELL_TOOLS: readonly string[] = ['Bash', 'Monitor', 'PowerShell']

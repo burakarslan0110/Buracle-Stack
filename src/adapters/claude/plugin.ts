@@ -241,6 +241,9 @@ export function splitAlternatives(matcher: string): string[] {
   return out.map(x => x.trim()).filter(x => x !== '')
 }
 
+/** A synchronous hook waits for a cold bun start plus git and workspace scans; under 10 s Claude Code reports it failed. */
+export const MIN_SYNC_TIMEOUT_MS = 10_000
+
 export function classicHooks(c: CanonicalBundle): ClassicHook[] {
   const fromMatrix = c.hooks.hooks.flatMap(h => commandBindings(h.id, (h.bindings as Record<string, unknown> | undefined)?.['claude']))
   const raw: RawHook[] = fromMatrix.length > 0 ? fromMatrix : CLASSIC_HOOKS.map(h => {
@@ -256,7 +259,7 @@ export function classicHooks(c: CanonicalBundle): ClassicHook[] {
     if (g === undefined) { g = { event: r.event, async: r.async === true, matchers: [], timeoutMs: 0 }; groups.set(key, g) }
     if (r.matcher === undefined) g.matchers = null
     else if (g.matchers !== null) for (const part of splitAlternatives(r.matcher)) if (!g.matchers.includes(part)) g.matchers.push(part)
-    g.timeoutMs = Math.max(g.timeoutMs, r.timeoutMs ?? 10_000)
+    g.timeoutMs = Math.max(g.timeoutMs, r.timeoutMs ?? MIN_SYNC_TIMEOUT_MS, g.async ? 0 : MIN_SYNC_TIMEOUT_MS)
   }
   const rank = (e: string) => { const i = LIFECYCLE.indexOf(e); return i < 0 ? LIFECYCLE.length : i }
   const out = [...groups.values()].map((g): ClassicHook => {
@@ -360,10 +363,6 @@ export function pluginJson(withTypes: boolean, version: string): Record<string, 
   }
   if (withTypes) out['types'] = './types/index.d.ts'
   return out
-}
-
-export const SETTINGS_JSON = {
-  subagentStatusLine: { type: 'command', command: `"${SHIM_SH}" statusline claude --subagent` },
 }
 
 export const LAUNCHER_DENY = denyJson('Buracle Stack blocked this tool call: the buracle shim (~/.buracle/bin/buracle) and bun are both missing, so its guards (H01, H02, H20) cannot run. Ask the user to install bun and run `bun src/cli/main.ts install` in the Buracle Stack checkout, or to remove Buracle Stack\'s plugin with `claude plugin uninstall buracle@buracle`.').trimEnd()
@@ -483,13 +482,12 @@ plugin in place from this folder (\`claude plugin marketplace add <repo>\` and
 - Needs Claude Code ${MIN_CLAUDE} or newer.
 - \`hooks/hooks.json\`: the command hooks, Buracle Stack's backbone (${fallbacks}); each runs
   \`bun \${CLAUDE_PLUGIN_ROOT}/bin/buracle.ts hook claude <Event>\` in exec form (no shell) and always runs; PreToolUse blocks the tool call when the hook cannot start or times out.
-- \`hooks/register.tsx\`: the mod, the experience layer (the workflow band above the prompt, the consent dialog, turn receipts, output masking, commands, panes)${hasTemplate ? '' : '; there is no template yet, so this build loads no mod'}.
+- \`hooks/register.tsx\`: the mod, the experience layer (the workflow band above the prompt, the consent dialog, turn receipts, output masking, commands, panes, Buracle Stack's status line under a status line command of another tool, the subagent rows)${hasTemplate ? '' : '; there is no template yet, so this build loads no mod'}.
 - \`hooks/core/\`: a copy of \`src/core\`; \`hooks/generated/\`: the capability catalog and the versions the mod reads.
 - Skills (\`/<id>\`, the bare alias Buracle Stack's texts use; \`/buracle:<id>\` always works, also when another command took the bare name): ${skills.join(', ')}.
 - Agents (\`buracle:<id>\`, read-only): ${agents.join(', ')}.
 - MCP servers (\`mcp__plugin_buracle_<server>__*\`): ${servers.join(', ')}; \`.lsp.json\`: language servers (from Buracle Stack's toolchain).
 - \`bin/\`: \`buracle\` (on the Bash tool's PATH), \`buracle.ts\` (the launcher of the hooks, the MCP and the language servers).
-- \`settings.json\`: \`subagentStatusLine\` (plugin settings accept only \`agent\` and \`subagentStatusLine\`).
 
 Checks: \`claude plugin validate --strict --json harness/claude\` (must pass with no error and no warning) and
 \`claude plugin test harness/claude\`.
@@ -524,7 +522,6 @@ export function generatePlugin(input: PluginInput): GenFile[] {
   if (Object.keys(lsp).length > 0) files.push({ path: '.lsp.json', content: json(lsp) })
   files.push({ path: 'bin/buracle', content: BIN_BURACLE, mode: EXEC })
   files.push({ path: 'bin/buracle.ts', content: BIN_BURACLE_TS, mode: EXEC })
-  files.push({ path: 'settings.json', content: json(SETTINGS_JSON) })
   if (!template.has('README.md')) files.push({ path: 'README.md', content: readme(c, hasModule) })
 
   const taken = new Map(files.map(f => [f.path, 'generated']))

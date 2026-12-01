@@ -193,6 +193,7 @@ export function scriptSession(io: CommandIO, opts: ScriptOptions): ScriptSession
     }
     for (const s of r.steps) log(`next ${s}`)
     for (const w of r.warnings) log(`warn ${w}`)
+    if ((r.toolUpdates ?? []).length > 0) log(`tool updates available: ${(r.toolUpdates ?? []).join(', ')}`)
     for (const e of r.errors) log(`FAIL ${e.source}: ${e.error}`)
     const sections: SectionResult[] = [harnessSection(r, opts.interactive, declined), toolsSection(r.toolchain)]
 
@@ -295,6 +296,9 @@ function resultSection(r: InstallFlowResult, o: { declined: ReadonlySet<Declined
   // reader to the log to learn what broke, and one name can stand in two sections (codegraph is a tool and an MCP
   // server). The full detail and the warnings stay in the log.
   const failedItems: SectionItem[] = o.failed.map(c => ({ status: 'fail', name: c.check, detail: `${c.section} · ${doctorLine(tildeText(c.detail))}` }))
+  // The tools Homebrew has a newer release of, the ones the menu counts too: an upgrade is the user's call.
+  const tools = r.toolUpdates ?? []
+  if (tools.length > 0) items.push({ status: 'info', name: 'tools', detail: `${tools.length} ${tools.length === 1 ? 'update' : 'updates'} available: ${tools.join(', ')} · buracle update tools` })
   if (o.path !== undefined) items.push({ status: 'info', name: 'PATH', detail: `${tilde(paths.localBinDir())} ${o.path} · open a new terminal` })
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   // Without a terminal nobody answered the install's questions: each case it would have asked is listed with its command.

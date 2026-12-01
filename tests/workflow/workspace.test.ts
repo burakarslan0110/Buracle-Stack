@@ -6,7 +6,7 @@ import { INDEX_SETTINGS, type IndexSettings } from '../../src/core/workspace'
 import { updateToolchainState } from '../../src/engine/toolchain/state'
 import { prepareWorkspace } from '../../src/adapters/shared/workspace-start'
 import {
-  caseInsensitivePaths, codegraphDataDir, excludedReason, excludedRoot, indexDue, indexLockFile, indexLockHolder, indexRecordFile, indexTag,
+  caseInsensitivePaths, codegraphDataDir, codegraphWriting, excludedReason, excludedRoot, indexDue, indexLockFile, indexLockHolder, indexRecordFile, indexTag,
   projectIndex, projectRootFor, pruneIndexStates, readIndexRecord, refreshWorkspaceInfo, resolveWorkspace, spawnIndexIfDue, startIndexRun, workspaceInfo,
   workspaceOptions,
 } from '../../src/workflow/workspace'
@@ -343,6 +343,42 @@ describe('ensureIndexes', () => {
     })
   })
 
+  test('the index run marks the lock with the semble phase once codegraph is done, so the start gate stops waiting', async () => {
+    await withSandbox(async ({ root }) => {
+      fakeTools(root)
+      const repo = join(root, 'repo')
+      await gitInit(repo)
+      writeDb(repo)
+      const seen: Array<{ tool: string, phase: string | undefined, writing: boolean }> = []
+      const r = fakeRunner(c => {
+        seen.push({ tool: c.tool, phase: indexLockHolder(repo, 5_000)?.phase, writing: codegraphWriting(repo, 5_000) })
+        return undefined
+      })
+      await ensureIndexes(repo, { codegraph: true, semble: true, runner: r.runner, liveWriter: () => undefined }, () => 5_000)
+      expect(seen.find(s => s.tool === 'codegraph')).toEqual({ tool: 'codegraph', phase: undefined, writing: true })
+      expect(seen.filter(s => s.tool === 'semble').every(s => s.phase === 'semble' && !s.writing)).toBe(true)
+      expect(indexLockHolder(repo, 6_000)).toBeUndefined()
+    })
+  })
+
+  test('a live server does not hold back a rebuild codegraph recommends: it runs, and a lock skips it', async () => {
+    await withSandbox(async ({ root }) => {
+      fakeTools(root)
+      const repo = join(root, 'repo')
+      await gitInit(repo)
+      writeDb(repo)
+      const stale = { stdout: `${JSON.stringify({ initialized: true, index: { state: 'complete', pendingRefs: 0, reindexRecommended: true } })}\n` }
+      const live = () => ({ pid: 4242, mode: 'daemon' })
+      const rebuilt = fakeRunner(c => (c.args[0] === 'status' ? stale : undefined))
+      const r = await ensureIndexes(repo, { codegraph: true, semble: false, runner: rebuilt.runner, liveWriter: live }, () => 5_000)
+      expect(rebuilt.calls.map(c => c.args.slice(0, 2))).toEqual([['status', '--json'], ['index', '-q']])
+      expect(r.codegraph).toMatchObject({ ok: true, mode: 'sync', note: 'rebuilt: codegraph recommends a rebuild' })
+      const locked = fakeRunner(c => (c.args[0] === 'status' ? stale : c.args[0] === 'index' ? { code: 1, stderr: 'Failed: store worker: database is locked' } : undefined))
+      const l = await ensureIndexes(repo, { codegraph: true, semble: false, runner: locked.runner, liveWriter: live }, () => 6_000)
+      expect(l.codegraph).toMatchObject({ ok: true, mode: 'sync', note: 'rebuild (codegraph recommends a rebuild) skipped: another codegraph process was writing the index (database is locked)' })
+    })
+  })
+
   test('a sync that finds the database locked by another process is skipped, and a failure reads without the progress frame', async () => {
     await withSandbox(async ({ root }) => {
       fakeTools(root)
@@ -357,6 +393,40 @@ describe('ensureIndexes', () => {
       const failed = fakeRunner(c => (c.args[0] === 'sync' ? { code: 1, stderr: '┌  CodeGraph sync\n│\n■  Failed: store worker: disk I/O error\n' } : undefined))
       const f = await ensureIndexes(repo, { codegraph: true, semble: false, runner: failed.runner, liveWriter: () => undefined }, () => 6_000 + 24 * 60 * MIN)
       expect(f.codegraph).toMatchObject({ ok: false, error: 'CodeGraph sync / Failed: store worker: disk I/O error' })
+    })
+  })
+
+  test('a lock error or a live writer on init, on a forced index or on the health rebuild is skipped, not a failure', async () => {
+    await withSandbox(async ({ root }) => {
+      fakeTools(root)
+      const repo = join(root, 'repo')
+      await gitInit(repo)
+      const lockedErr = { code: 1, stderr: '┌  CodeGraph init\n│\n■  Failed: store worker: database is locked\n' }
+      // The first build: `codegraph init` meets the MCP server's writer.
+      const init = fakeRunner(c => (c.args[0] === 'init' ? lockedErr : undefined))
+      const i = await ensureIndexes(repo, { codegraph: true, semble: false, runner: init.runner, liveWriter: () => undefined }, () => 5_000)
+      expect(i.codegraph).toMatchObject({ ok: true, mode: 'init', note: 'skipped: another codegraph process was writing the index (database is locked)' })
+      expect(i.codegraph?.error).toBeUndefined()
+      expect(i.codegraph?.failures).toBeUndefined()
+      expect(readIndexRecord(repo)?.codegraph).toMatchObject({ ok: true, mode: 'init' })
+      expect(init.calls.map(c => c.args[0])).toEqual(['init'])
+      const eperm = fakeRunner(c => (c.args[0] === 'init' ? { code: 1, stderr: `EPERM: operation not permitted, open '${join(repo, '.codegraph', 'codegraph.db')}'` } : undefined))
+      const e = await ensureIndexes(repo, { codegraph: true, semble: false, runner: eperm.runner, liveWriter: () => undefined }, () => 5_500)
+      expect(e.codegraph).toMatchObject({ ok: true, mode: 'init' })
+      expect(e.codegraph?.note).toStartWith('skipped: ')
+      const raced = fakeRunner(c => (c.args[0] === 'init' ? { code: 1 } : undefined))
+      const rr = await ensureIndexes(repo, { codegraph: true, semble: false, runner: raced.runner, liveWriter: () => ({ pid: 77, mode: 'daemon' }) }, () => 5_800)
+      expect(rr.codegraph).toMatchObject({ ok: true, mode: 'init', note: 'skipped: left to the running server (pid 77)' })
+      writeDb(repo)
+      const forced = fakeRunner(c => (c.args[0] === 'index' ? lockedErr : undefined))
+      const f = await ensureIndexes(repo, { codegraph: true, semble: false, force: true, runner: forced.runner, liveWriter: () => undefined }, () => 6_000)
+      expect(f.codegraph).toMatchObject({ ok: true, mode: 'rebuild', note: 'skipped: another codegraph process was writing the index (database is locked)' })
+      expect(forced.calls.map(c => c.args[0])).toEqual(['index'])
+      const status = { stdout: `${JSON.stringify({ initialized: true, index: { state: 'complete', pendingRefs: 0, reindexRecommended: true } })}\n` }
+      const health = fakeRunner(c => (c.args[0] === 'status' ? status : c.args[0] === 'index' ? lockedErr : undefined))
+      const h = await ensureIndexes(repo, { codegraph: true, semble: false, runner: health.runner, liveWriter: () => undefined }, () => 7_000)
+      expect(h.codegraph).toMatchObject({ ok: true, mode: 'sync' })
+      expect(h.codegraph?.note).toContain('skipped: another codegraph process was writing the index (database is locked)')
     })
   })
 
@@ -776,7 +846,7 @@ describe('codegraph MCP start gate', () => {
     })
   })
 
-  test('starts the server as soon as the codegraph index exists, while the run still warms semble', async () => {
+  test('waits for the index lock even after codegraph.db appears: `codegraph init` creates the db before it is done', async () => {
     await withSandbox(async ({ root }) => {
       const repo = join(root, 'repo')
       await gitInit(repo)
@@ -786,10 +856,31 @@ describe('codegraph MCP start gate', () => {
       const sleep = async (ms: number) => {
         t += ms
         if (++polls === 3) writeDb(repo)
+        if (polls === 6) rmSync(indexLockFile(repo))
       }
       const r = await codegraphStartGate(repo, { cfg: INDEX_SETTINGS, nowMs: () => t, sleep, argv: undefined })
-      expect(r).toEqual({ root: repo, outcome: 'ready', waitedMs: 3 * 250 })
-      expect(indexLockHolder(repo, t)).toEqual({ pid: process.pid, at: 10_000 })
+      expect(r).toEqual({ root: repo, outcome: 'ready', waitedMs: 6 * 250 })
+    })
+  })
+
+  test('a db that exists while a Buracle Stack run holds the index lock is not ready until the lock is released', async () => {
+    await withSandbox(async ({ root }) => {
+      const repo = join(root, 'repo')
+      await gitInit(repo)
+      writeDb(repo)
+      let t = 10_000
+      holdLock(repo, process.pid, t)
+      let polls = 0
+      const sleep = async (ms: number) => {
+        t += ms
+        if (++polls === 4) rmSync(indexLockFile(repo))
+      }
+      const r = await codegraphStartGate(repo, { cfg: INDEX_SETTINGS, nowMs: () => t, sleep, argv: undefined })
+      expect(r).toEqual({ root: repo, outcome: 'ready', waitedMs: 4 * 250 })
+      t = 20_000
+      holdLock(repo, process.pid, t)
+      const stuck = await codegraphStartGate(repo, { cfg: INDEX_SETTINGS, nowMs: () => t, sleep: async ms => { t += ms }, argv: undefined })
+      expect(stuck).toEqual({ root: repo, outcome: 'timeout', waitedMs: 4_000 })
     })
   })
 

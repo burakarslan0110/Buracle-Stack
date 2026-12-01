@@ -4,8 +4,8 @@ import type { Harness } from '../../core/events'
 import { isHarness } from '../../core/events'
 import { harnessProfile, HARNESSES } from '../../core/harness'
 import { FOLD_AFTER_SEC } from '../../core/flow/state'
-import { formatPct, formatTokens, gauge, sanitizeText, stripEmoji, textWidth, truncateToWidth } from '../../core/status/format'
-import type { BarModel, Segment, StatusLayout } from '../../core/status/model'
+import { subagentRows } from '../../core/status/agents'
+import type { BarModel, Segment } from '../../core/status/model'
 import { renderAnsi, renderAnsiLines, renderPlain, renderPlainLines, rows } from '../../core/status/render'
 import { barLines } from '../../core/status/bar'
 import { barInfo } from '../../usage/bar-info'
@@ -93,44 +93,6 @@ export function parseStatuslineArgs(argv: string[]): StatuslineArgs | { error: s
   }
   if (a.harness === undefined) return { error: 'missing <harness>' }
   return a
-}
-
-export function subagentRows(input: unknown, layout: StatusLayout, fallbackWidth: number, emoji: boolean): Array<{ id: string, content: string }> {
-  const o = input !== null && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const cols = typeof o['columns'] === 'number' && o['columns'] > 0 ? Math.floor(o['columns']) : fallbackWidth
-  const tasks = Array.isArray(o['tasks']) ? o['tasks'] : []
-  const out: Array<{ id: string, content: string }> = []
-  for (const raw of tasks) {
-    const t = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-    const id = typeof t['id'] === 'string' ? t['id'] : undefined
-    if (id === undefined) continue
-    const str = (k: string) => (typeof t[k] === 'string' && (t[k] as string).trim() !== '' ? (t[k] as string).trim() : undefined)
-    const segs: Segment[] = []
-    const name = str('label') ?? str('name') ?? str('type')
-    if (name !== undefined) segs.push({ id: 'agent', text: name, color: 'cyan' })
-    const model = str('model')?.replace(/^claude-/u, '')
-    const effort = typeof t['effort'] === 'string' ? t['effort'] : typeof t['effort'] === 'number' ? `${formatTokens(t['effort'])} think` : undefined
-    if (model !== undefined) segs.push({ id: 'model', text: effort !== undefined ? `${model} · ${effort}` : model })
-    const tokens = typeof t['tokenCount'] === 'number' ? t['tokenCount'] : undefined
-    const window = typeof t['contextWindowSize'] === 'number' && t['contextWindowSize'] > 0 ? t['contextWindowSize'] : undefined
-    if (tokens !== undefined && window !== undefined) {
-      const pct = (tokens / window) * 100
-      const color = pct >= layout.thresholds.ctxCrit ? 'red' : pct >= layout.thresholds.ctxWarn ? 'yellow' : 'green'
-      segs.push({ id: 'ctx', text: `ctx ${gauge(pct)} ${formatPct(pct)}% (${formatTokens(tokens)}/${formatTokens(window)})`, color })
-    } else if (tokens !== undefined) segs.push({ id: 'ctx', text: `${formatTokens(tokens)} tok` })
-    const status = str('status')
-    if (status !== undefined && status !== 'running') segs.push({ id: 'status', text: status, color: status === 'failed' || status === 'error' ? 'red' : 'gray' })
-    const clean = segs.map(s => ({ ...s, text: emoji ? sanitizeText(s.text) : stripEmoji(sanitizeText(s.text)) }))
-    const width = (l: Segment[]) => l.reduce((n, s) => n + textWidth(s.text), 0) + 3 * Math.max(0, l.length - 1)
-    const desc = str('description')
-    const room = cols - width(clean) - 3
-    if (desc !== undefined && room >= 8) clean.push({ id: 'desc', text: truncateToWidth(sanitizeText(desc), room), dim: true })
-    while (clean.length > 1 && width(clean) > cols) clean.pop()
-    const first = clean[0]
-    if (first !== undefined && clean.length === 1 && width(clean) > cols) clean[0] = { ...first, text: truncateToWidth(first.text, cols) }
-    out.push({ id, content: renderAnsi([clean]) })
-  }
-  return out
 }
 
 export interface StatuslineResult {

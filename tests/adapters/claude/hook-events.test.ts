@@ -683,7 +683,7 @@ describe('Stop: H23 route.audit once per prompt, after the stop guard', () => {
         saveState('claude', SID, { ...freshState(), plan, guard: { blocksForPlan: 3, blocksInChain: 2 } })
         await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: '$plan-build add rate limiting' }), ctx(), deps())
         const release: HookDeps['core']['stopGuardVerdict'] = s => ({ decision: { action: 'allow' }, next: { ...s, guard: { ...s.guard, blocksInChain: 0 } }, why })
-        const out = (await claudeHook('Stop', payload('Stop', { stop_hook_active: true }), ctx(), deps({ core: { ...defaultHookDeps.core, stopGuardVerdict: release } }))).stdout
+        const out = (await claudeHook('Stop', payload('Stop', { stop_hook_active: false }), ctx(), deps({ core: { ...defaultHookDeps.core, stopGuardVerdict: release } }))).stdout
         return out === '' ? {} : json(out)
       }
       for (const why of ['paused', 'awaiting-approval', 'question'] as StopWhy[]) expect({ why, out: await after(why) }).toEqual({ why, out: {} })

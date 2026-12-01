@@ -14,24 +14,42 @@ import { packageKey, readToolchainState } from '../engine/toolchain/state'
 import { buracleArgv } from '../usage/bar-info'
 import { git, updateExclude } from './gitx'
 import {
-  codegraphDataDir, codegraphIndexPresent, corruptDir, INDEX_ENV, INDEX_LOCK_STALE_MS, indexLockFile, indexLockHolder,
+  codegraphDataDir, codegraphIndexPresent, codegraphWriting, corruptDir, INDEX_ENV, INDEX_LOCK_STALE_MS, indexLockFile, indexLockHolder,
   indexRecordFile, indexTag, pidAlive, projectRootFor, pruneCorruptCopies, readIndexRecord, spawnIndexIfDue, startIndexRun, workspaceInfo,
   type IndexRecord, type IndexSpawner, type IndexToolRecord, type WorkspaceTarget,
 } from './workspace'
 
-function takeLock(root: string, nowMs: number): (() => void) | undefined {
+interface IndexLock {
+  release(): void
+  /** Records the step the run is on, so the codegraph start gate stops waiting once codegraph is done. */
+  phase(name: 'semble'): void
+}
+
+function takeLock(root: string, nowMs: number): IndexLock | undefined {
   const file = indexLockFile(root)
   mkdirSync(paths.indexStateDir(), { recursive: true })
   for (let i = 0; i < 3; i++) {
-    const text = JSON.stringify({ pid: process.pid, at: nowMs, token: lockToken() })
+    const token = lockToken()
+    let text = JSON.stringify({ pid: process.pid, at: nowMs, token })
     try {
       const fd = openSync(file, 'wx', 0o600)
       try { writeSync(fd, text) } finally { closeSync(fd) }
       let released = false
-      return () => {
-        if (released) return
-        released = true
-        releaseLockFile(file, text)
+      return {
+        release: () => {
+          if (released) return
+          released = true
+          releaseLockFile(file, text)
+        },
+        phase: name => {
+          if (released) return
+          try {
+            if (readFileSync(file, 'utf8') !== text) return
+            const next = JSON.stringify({ pid: process.pid, at: nowMs, token, phase: name })
+            atomicWriteSync(file, next)
+            text = next
+          } catch (e) { log('warn', 'index: could not record the run phase in the lock', { root, error: e }) }
+        },
       }
     } catch (e) {
       if ((e as { code?: string }).code !== 'EEXIST') return undefined
@@ -98,6 +116,26 @@ function lockedByAnother(r: RunResult): boolean {
   return /database is locked|SQLITE_BUSY/i.test(`${r.stderr}\n${r.stdout}`)
 }
 
+// EPERM on the index database: the OS (macOS privacy controls, a file another process holds) refused the open for now.
+function permissionDenied(r: RunResult, root: string): boolean {
+  const text = `${r.stderr}\n${r.stdout}`
+  return /\bEPERM\b|operation not permitted/i.test(text) && text.includes(join(codegraphDataDir(root), 'codegraph.db'))
+}
+
+/**
+ * Why a failed codegraph write is someone else's business, or undefined when it is a real failure: a live writer
+ * (the MCP server's daemon) keeps the index itself, and a lock or permission error passes once the other writer is
+ * done. The caller records it as ok and skipped, so the next due run retries without a failure count. A forced run
+ * (`buracle index rebuild --force`) overrides the live writer, so only a lock or permission error skips it.
+ */
+function writeSkipReason(root: string, r: RunResult, o: ToolRun, force = false): string | undefined {
+  const writer = force ? undefined : o.live(root)
+  if (writer !== undefined) return `skipped: left to the running server (pid ${writer.pid})`
+  if (lockedByAnother(r)) return 'skipped: another codegraph process was writing the index (database is locked)'
+  if (permissionDenied(r, root)) return `skipped: the index database could not be opened (${errLine(r)})`
+  return undefined
+}
+
 function lastJson(text: string): Record<string, unknown> | undefined {
   const lines = text.trim().split('\n').reverse()
   for (const l of lines) {
@@ -142,15 +180,26 @@ async function codegraphHealth(root: string, o: ToolRun): Promise<{ note?: strin
     const r = await o.exec(['sync', '-q', root])
     notes.push(r.code === 0 ? `resolved ${pending} pending references` : `${pending} references still pending (${errLine(r)})`)
   }
+  const rebuilt = await rebuildIfStale(root, idx, o)
+  if (rebuilt.error !== undefined) return { error: rebuilt.error }
+  if (rebuilt.note !== undefined) notes.push(rebuilt.note)
+  return notes.length > 0 ? { note: notes.join('; ') } : {}
+}
+
+/**
+ * A full rebuild when the index is truncated or codegraph recommends one (an index an older extraction engine built).
+ * A live codegraph server does not hold it back: the server's own watcher only syncs changed files, never a rebuild, so
+ * the index would stay stale for as long as the server runs. A lock or permission error skips it until the next run.
+ */
+async function rebuildIfStale(root: string, idx: Record<string, unknown>, o: ToolRun): Promise<{ note?: string, error?: string }> {
   const truncated = idx['state'] === 'indexing'
   const stale = idx['reindexRecommended'] === true
-  if ((truncated || stale) && o.live(root) === undefined) {
-    const r = await o.exec(['index', '-q', root])
-    const why = truncated ? 'an interrupted run left it truncated' : 'codegraph recommends a rebuild'
-    if (r.code !== 0) return { error: `rebuild (${why}) failed: ${errLine(r)}` }
-    notes.push(`rebuilt: ${why}`)
-  }
-  return notes.length > 0 ? { note: notes.join('; ') } : {}
+  if (!truncated && !stale) return {}
+  const r = await o.exec(['index', '-q', root])
+  const why = truncated ? 'an interrupted run left it truncated' : 'codegraph recommends a rebuild'
+  if (r.code === 0) return { note: `rebuilt: ${why}` }
+  const skip = writeSkipReason(root, r, o, true)
+  return skip !== undefined ? { note: `rebuild (${why}) ${skip}` } : { error: `rebuild (${why}) failed: ${errLine(r)}` }
 }
 
 const SQLITE_MAGIC = 'SQLite format 3\u0000'
@@ -218,12 +267,17 @@ async function ensureCodegraph(root: string, force: boolean, o: ToolRun): Promis
   if (force && present) {
     const r = await o.exec(['index', '-q', root])
     if (r.code === 0) return okRecord(t0, o, 'rebuild')
+    const skip = writeSkipReason(root, r, o, true)
+    if (skip !== undefined) return okRecord(t0, o, 'rebuild', skip)
     const why = await brokenIndex(root, r, o)
     return why !== undefined ? recoverIndex(root, why, true, t0, o) : failRecord(t0, o, 'rebuild', errLine(r))
   }
   if (!present) {
     const r = await o.exec(['init', '-y', root])
-    if (r.code !== 0) return failRecord(t0, o, 'init', errLine(r))
+    if (r.code !== 0) {
+      const skip = writeSkipReason(root, r, o)
+      return skip !== undefined ? okRecord(t0, o, 'init', skip) : failRecord(t0, o, 'init', errLine(r))
+    }
     await excludeLocally(root, `/${dataDir}/`)
     const h = await codegraphHealth(root, o)
     return h.error !== undefined ? failRecord(t0, o, 'init', h.error) : okRecord(t0, o, 'init', h.note)
@@ -233,13 +287,18 @@ async function ensureCodegraph(root: string, force: boolean, o: ToolRun): Promis
     if (foreignDb(db)) return recoverIndex(root, 'not a SQLite database', false, t0, o)
     const st = await o.exec(['status', '--json', root], STATUS_TIMEOUT_MS)
     if (st.code !== 0 && isCorruptIndexError(`${st.stderr}\n${st.stdout}`)) return recoverIndex(root, 'corrupt', false, t0, o)
-    return okRecord(t0, o, 'sync', `skipped: a live codegraph server (pid ${writer.pid}) keeps the index fresh`)
+    const j = st.code === 0 ? lastJson(st.stdout) : undefined
+    const idx = j !== undefined && j['index'] !== null && typeof j['index'] === 'object' ? j['index'] as Record<string, unknown> : undefined
+    const rebuilt = idx !== undefined ? await rebuildIfStale(root, idx, o) : {}
+    if (rebuilt.error !== undefined) return failRecord(t0, o, 'sync', rebuilt.error)
+    return okRecord(t0, o, 'sync', rebuilt.note ?? `skipped: a live codegraph server (pid ${writer.pid}) keeps the index fresh`)
   }
   const r = await o.exec(['sync', '-q', root])
   if (r.code !== 0) {
     const late = o.live(root)
     if (late !== undefined) return okRecord(t0, o, 'sync', `skipped: a codegraph server (pid ${late.pid}) took the index over`)
-    if (lockedByAnother(r)) return okRecord(t0, o, 'sync', 'skipped: another codegraph process was writing the index (database is locked)')
+    const skip = writeSkipReason(root, r, o)
+    if (skip !== undefined) return okRecord(t0, o, 'sync', skip)
     const why = await brokenIndex(root, r, o)
     return why !== undefined ? recoverIndex(root, why, false, t0, o) : failRecord(t0, o, 'sync', errLine(r))
   }
@@ -260,8 +319,8 @@ async function warmSemble(root: string, o: ToolRun): Promise<IndexToolRecord> {
 }
 
 export async function ensureIndexes(root: string, opts: EnsureOptions, nowMs: () => number = Date.now): Promise<EnsureResult> {
-  const release = takeLock(root, nowMs())
-  if (release === undefined) return { root, skipped: 'another Buracle Stack process is indexing this project' }
+  const lock = takeLock(root, nowMs())
+  if (lock === undefined) return { root, skipped: 'another Buracle Stack process is indexing this project' }
   const exec: Runner = opts.runner ?? ((argv, o) => run([...argv], { ...o, processGroup: true }))
   const env = { ...INDEX_ENV }
   const timeoutMs = opts.timeoutMs ?? 15 * 60_000
@@ -286,6 +345,7 @@ export async function ensureIndexes(root: string, opts: EnsureOptions, nowMs: ()
       if (stopped()) delete out.codegraph
     }
     if (opts.semble && !stopped()) {
+      lock.phase('semble')
       const sb = toolArgv('pypi', 'semble', 'semble')
       const o = toolRun(sb, prev?.semble)
       out.semble = sb === undefined ? failRecord(nowMs(), o, undefined, 'semble is not installed (buracle install)') : await warmSemble(root, o)
@@ -300,7 +360,7 @@ export async function ensureIndexes(root: string, opts: EnsureOptions, nowMs: ()
     try { atomicWriteSync(indexRecordFile(root), JSON.stringify(rec, null, 2) + '\n') } catch (e) { log('warn', 'index: cannot write the record', { error: e }) }
     return out
   } finally {
-    release()
+    lock.release()
   }
 }
 
@@ -375,21 +435,24 @@ export async function codegraphStartGate(cwd: string, o: StartGateOptions = {}):
     if (!cfg.codegraph) return { outcome: 'off', waitedMs: 0 }
     const root = await projectRootFor(cwd, paths.oldVaultRoot(), cfg.exclude)
     if (root === undefined) return { outcome: 'no-project', waitedMs: 0 }
-    if (codegraphIndexPresent(root)) return { root, outcome: 'present', waitedMs: 0 }
+    // `codegraph init` creates codegraph.db when it starts, so the db alone is not a finished index: while Buracle
+    // Stack's own run holds the index lock, a server started now would meet its writer ("database is locked").
+    const present = codegraphIndexPresent(root)
+    if (present && !codegraphWriting(root, t0)) return { root, outcome: 'present', waitedMs: 0 }
     let started = false
-    if (cfg.auto && process.env['BURACLE_NO_AUTOSTART'] !== '1' && indexLockHolder(root, t0) === undefined) {
+    if (!present && cfg.auto && process.env['BURACLE_NO_AUTOSTART'] !== '1' && indexLockHolder(root, t0) === undefined) {
       const argv = 'argv' in o ? o.argv : buracleArgv()
       started = startIndexRun({ cwd: root, root, children: [] }, cfg, t0, argv, o.spawn).length > 0
     }
-    if (!started && indexLockHolder(root, t0) === undefined) return { root, outcome: 'idle', waitedMs: 0 }
+    if (!started && indexLockHolder(root, t0) === undefined) return { root, outcome: present ? 'present' : 'idle', waitedMs: 0 }
     const timeoutMs = o.timeoutMs ?? 4_000
     const pollMs = o.pollMs ?? 250
     const graceMs = o.startGraceMs ?? 3_000
     let sawLock = false
     for (;;) {
       const t = now()
-      if (codegraphIndexPresent(root)) return { root, outcome: 'ready', waitedMs: t - t0 }
       const held = indexLockHolder(root, t) !== undefined
+      if (!codegraphWriting(root, t) && codegraphIndexPresent(root)) return { root, outcome: 'ready', waitedMs: t - t0 }
       if (held) sawLock = true
       if (!held && (sawLock || !started || t - t0 >= graceMs)) return { root, outcome: codegraphIndexPresent(root) ? 'ready' : 'failed', waitedMs: t - t0 }
       if (t - t0 >= timeoutMs) return { root, outcome: 'timeout', waitedMs: t - t0 }

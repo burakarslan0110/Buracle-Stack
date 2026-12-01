@@ -157,7 +157,7 @@ describe('consentVerdict', () => {
   test('denies without a grant, records the pending question and says what to ask', () => {
     const v = consentVerdict('git push --force', emptyConsent(), NOW)
     expect(v.allow).toBe(false)
-    expect(v.reason).toContain('Ask the user first, in their language')
+    expect(v.reason).toContain('Ask the user first (or the person or coordinator that gave you this task), in their language')
     expect(v.reason).toContain('(for example: "May I run `git push --force`? It will force push.")')
     expect(v.reason).not.toMatch(/[ğüşıöçĞÜŞİÖÇ]/)
     expect(v.next.pending?.kind).toBe('force-push')

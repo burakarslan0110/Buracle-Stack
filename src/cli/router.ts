@@ -276,15 +276,20 @@ export async function escapedErrorExit(argv: readonly string[], e: unknown, io: 
   if (parsed.command === 'hook') {
     const [harness, event] = parsed.rest.filter(a => a !== '--' && !a.startsWith('-'))
     let closed: { stdout: string } | undefined
+    let open = ''
     try {
-      const { failClosedOutcome, shortError } = await import('../engine/hook-fail')
+      const { failClosedOutcome, failOpenOutcome, shortError } = await import('../engine/hook-fail')
       closed = failClosedOutcome(harness ?? '', event ?? '', shortError(e))
+      open = failOpenOutcome(harness ?? '', event ?? '').stdout
     } catch {  }
     try {
       const { log } = await import('../engine/log')
       log('error', 'hook command failed before dispatch', { argv: [...argv], harness, event, error: e, result: closed ? 'fail-closed' : 'fail-open' })
     } catch {  }
-    if (closed !== undefined && io.stdout !== undefined) io.stdout.write(closed.stdout)
+    if (io.stdout !== undefined) {
+      if (closed !== undefined) io.stdout.write(closed.stdout)
+      else if (open !== '') io.stdout.write(open)
+    }
     return EXIT.ok
   }
   io.stderr.write(`buracle: ${e instanceof Error ? e.message : String(e)}\n`)

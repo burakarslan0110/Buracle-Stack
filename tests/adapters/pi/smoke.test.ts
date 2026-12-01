@@ -11,6 +11,7 @@ import { applyPlans } from '../../../src/engine/txn'
 import { saveState } from '../../../src/workflow/session-store'
 import { withEnv, withSandbox, type Sandbox } from '../../helpers/sandbox'
 import { BUILT } from '../../helpers/built-harness'
+import { narrowPath } from '../../helpers/fake-exe'
 
 // Against the real `pi` program, with its home and agent folder in the sandbox. Pi needs a model to call a tool, and no
 // login is used here: a local server answers as an OpenAI-compatible endpoint, first with a tool call and then with text.
@@ -55,6 +56,12 @@ function fakeModel(steps: Step[]): { url: string, requests: Chat[], stop(): void
   return { url: `http://127.0.0.1:${server.port}/v1`, requests, stop: () => { void server.stop(true) } }
 }
 
+// The install runs without `pi` or `omp` on PATH: with both installed, a shared PI_CODING_AGENT_DIR goes to one of them
+// (src/adapters/shared/agent-dir.ts), and an `omp` on this machine would take the folder from Pi.
+async function installFor(agent: string): Promise<void> {
+  await withEnv({ PI_CODING_AGENT_DIR: agent, PATH: narrowPath() }, async () => { await applyPlans([await adapter.installPlan(devContext(REPO))]) })
+}
+
 async function runPi(sb: Sandbox, agent: string, args: string[], cwd: string): Promise<{ code: number, out: string }> {
   const proc = Bun.spawn([PI as string, ...args], { cwd, env: piEnv(sb, agent), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const timer = setTimeout(() => proc.kill(), 90_000)
@@ -70,7 +77,7 @@ smoke('the real Pi (isolated home and agent folder)', () => {
     mkdirSync(work, { recursive: true })
     const model = fakeModel([{ tool: 'git push origin main' }, { text: 'done' }])
     try {
-      await withEnv({ PI_CODING_AGENT_DIR: agent }, async () => { await applyPlans([await adapter.installPlan(devContext(REPO))]) })
+      await installFor(agent)
       expect(existsSync(join(agent, EXTENSION_PATH))).toBe(true)
       writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { fake: { baseUrl: model.url, api: 'openai-completions', apiKey: 'unused', models: [{ id: 'm', contextWindow: 8000 }] } } }))
       const r = await runPi(sb, agent, ['-p', '--no-session', '--no-skills', '--no-context-files', '--no-prompt-templates', '--no-mcp', '--model', 'fake/m', 'push the branch'], work)
@@ -91,7 +98,7 @@ smoke('the real Pi (isolated home and agent folder)', () => {
     mkdirSync(work, { recursive: true })
     const model = fakeModel([{ text: 'all done' }, { text: 'sorry, continuing' }])
     try {
-      await withEnv({ PI_CODING_AGENT_DIR: agent }, async () => { await applyPlans([await adapter.installPlan(devContext(REPO))]) })
+      await installFor(agent)
       writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { fake: { baseUrl: model.url, api: 'openai-completions', apiKey: 'unused', models: [{ id: 'm', contextWindow: 8000 }] } } }))
       // A plan that is in progress, registered for the session Pi will open under this id.
       saveState('pi', id, { v: 1, plan: { path: 'docs/plans/2026-10-08-demo.md', slug: 'demo', status: 'IN_PROGRESS', type: 'Feature', phase: 'implement', registeredAt: 1 }, guard: { blocksForPlan: 0, blocksInChain: 0 } })
@@ -112,7 +119,7 @@ smoke('the real Pi (isolated home and agent folder)', () => {
     mkdirSync(work, { recursive: true })
     const model = fakeModel([{ text: 'ok' }])
     try {
-      await withEnv({ PI_CODING_AGENT_DIR: agent }, async () => { await applyPlans([await adapter.installPlan(devContext(REPO))]) })
+      await installFor(agent)
       writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { fake: { baseUrl: model.url, api: 'openai-completions', apiKey: 'unused', models: [{ id: 'm', contextWindow: 8000 }] } } }))
       const r = await runPi(sb, agent, ['-p', '--no-session', '--no-skills', '--no-prompt-templates', '--no-mcp', '--model', 'fake/m', 'hello'], work)
       expect(r.code).toBe(0)

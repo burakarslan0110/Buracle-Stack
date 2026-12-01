@@ -264,4 +264,17 @@ describe('pure helpers of the server plugin', () => {
     expect(again).toEqual(messages)
     expect(noteReviewMessages('nothing')).toEqual([])
   })
+
+  test('H19 on OpenCode 2.4: the report is a <background-result kind="subagent"> user message with the same metadata', () => {
+    const report = (state: string, body: string) => ({
+      id: `msg_${state}`, role: 'user', metadata: { source: 'subagent', childID: 'ses_24', agent: 'plan-build-review', state },
+      content: [{ type: 'text', text: `<background-result kind="subagent" sessionID="ses_24" state="${state}" description="review the plan">\n${body}\n</background-result>` }],
+    })
+    const messages = [report('completed', 'ok'), report('error', 'ok')]
+    expect(noteReviewMessages(messages)).toEqual(['plan-build-review'])
+    expect((messages[0]?.content[1] as { text: string } | undefined)?.text).toContain('Continue the reviewer once with the subagent tool (agent plan-build-review, sessionID ses_24)')
+    expect(messages[1]?.content.length).toBe(1)
+    expect(subagentReport({ agent: 'changes-review' }, { content: '<background-result kind="subagent" sessionID="ses_24" state="completed">\nnot json\n</background-result>' }))
+      .toEqual({ agent: 'changes-review', sessionID: 'ses_24', text: 'not json' })
+  })
 })

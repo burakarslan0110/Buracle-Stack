@@ -89,7 +89,7 @@ describe('omp H22 route.prompt and H23 route.audit', () => {
       saveState('omp', sid, planState())
       await t.fp.emit('input', input('$plan-build add rate limiting'), t.ctx)
       await t.fp.emit('before_agent_start', agentStart('$plan-build add rate limiting'), t.ctx)
-      return t.fp.emit('session_stop', { ...stop, session_id: sid, stop_hook_active: true }, t.ctx)
+      return t.fp.emit('session_stop', { ...stop, session_id: sid, stop_hook_active: false }, t.ctx)
     }
     let n = 0
     for (const why of ['paused', 'awaiting-approval', 'question', 'runaway-plan', 'runaway-chain'] as StopWhy[]) expect({ why, out: await after(why, ++n) }).toEqual({ why, out: undefined })

@@ -9,7 +9,7 @@ import { isValidSessionId } from '../../../engine/paths'
 import { loadLedger } from '../../../workflow/ledger'
 import { refreshWorkspaceInfo } from '../../../workflow/workspace'
 import type { AdapterContext } from '../../registry'
-import { parsePayload, QUIET, type HookOutcome } from '../claude-dialect'
+import { parsePayload, type HookOutcome } from '../claude-dialect'
 import {
   mcpHealth, postTool, preTool, prompt as promptEvent, readWorkspace, sessionStart, spool, stop as stopEvent,
   type MemoryFns, type PipelineDeps, type WorkspaceReaders,
@@ -75,8 +75,11 @@ export interface FrameSpec {
   harness: Harness
   /** The host's name in the log. */
   label: string
-  /** The answer that adds and changes nothing. */
-  quiet: HookOutcome
+  /**
+   * The answer that adds and changes nothing, per event: a host whose contract requires a field even then (AGY's
+   * PreToolUse `decision`) answers it here, because an empty answer there denies the call.
+   */
+  quiet(event: string): HookOutcome
   /** The payload's session id, whatever its type. */
   sessionIdOf(p: Record<string, unknown>): unknown
   /** The payload's working folder; the process's own when it names none. */
@@ -94,12 +97,12 @@ export const NO_SESSION_ID = 'buracle-no-session'
 
 export async function runFrame(spec: FrameSpec, event: string, stdin: string): Promise<HookOutcome> {
   const p = parsePayload(stdin)
-  if (p === undefined) { log('warn', `${spec.label} hook: stdin is not a JSON object`, { event }); return QUIET }
+  if (p === undefined) { log('warn', `${spec.label} hook: stdin is not a JSON object`, { event }); return spec.quiet(event) }
   const sid = spec.sessionIdOf(p)
   const now = Date.now()
   // A session id the engine cannot use as a folder name: only the guards run, on a fixed id of their own.
-  if (!isValidSessionId(sid)) return event === 'PreToolUse' ? spec.guards(p, NO_SESSION_ID, now) : QUIET
-  if (process.env['BURACLE_MEMORY_RUNNER'] === '1' && spec.runnerSkips.includes(event)) return spec.quiet
+  if (!isValidSessionId(sid)) return event === 'PreToolUse' ? spec.guards(p, NO_SESSION_ID, now) : spec.quiet(event)
+  if (process.env['BURACLE_MEMORY_RUNNER'] === '1' && spec.runnerSkips.includes(event)) return spec.quiet(event)
   return spec.event(event, p, sid, spec.cwdOf(p), now)
 }
 

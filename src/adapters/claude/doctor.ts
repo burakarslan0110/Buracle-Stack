@@ -2,6 +2,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { join, normalize } from 'node:path'
 import { catalogSkills } from '../../core/catalog'
 import type { BuracleConfig } from '../../core/config'
+import { isBuracleStatusCommand } from '../../core/status/agents'
 import { compileTriggers } from '../../core/policy/skill-router'
 import { describeIndexState, indexHealth, indexSettings, type IndexSettings } from '../../core/workspace'
 import { readJsonSafeSync } from '../../engine/fsx'
@@ -183,8 +184,12 @@ export function statusLineFinding(settingsPath: string): Finding {
   const sl = r.value !== null && typeof r.value === 'object' ? r.value['statusLine'] : undefined
   const cmd = sl !== null && typeof sl === 'object' ? (sl as Record<string, unknown>)['command'] : undefined
   if (typeof cmd !== 'string') return { level: 'warn', check, detail: 'no statusLine configured; run `buracle install claude`' }
-  if (!/\bstatusline claude\b/.test(cmd)) return { level: 'warn', check, detail: `statusLine runs ${JSON.stringify(cmd)}, not Buracle Stack's status line (kept as the user's choice)` }
-  return { level: 'ok', check, detail: cmd }
+  if (isBuracleStatusCommand(cmd)) return { level: 'ok', check, detail: cmd }
+  // Another tool's command stays the user's choice; the plugin's mod draws Buracle Stack's rows under its output.
+  const plugins = r.value !== null && typeof r.value === 'object' ? r.value['enabledPlugins'] : undefined
+  const modOn = plugins !== null && typeof plugins === 'object' && Object.entries(plugins as Record<string, unknown>).some(([k, v]) => /^buracle@/i.test(k) && v === true)
+  if (!modOn) return { level: 'warn', check, detail: `statusLine runs ${JSON.stringify(cmd)}, not Buracle Stack's status line, and the buracle plugin is not enabled, so its mod cannot draw Buracle Stack's line under it; run \`buracle install claude\`` }
+  return { level: 'ok', check, detail: `statusLine runs ${JSON.stringify(cmd)} (the user's choice); the Buracle mod draws its line under it` }
 }
 
 function executable(p: string): boolean {

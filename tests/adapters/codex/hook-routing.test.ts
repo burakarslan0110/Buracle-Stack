@@ -277,7 +277,7 @@ describe('routing (H21-H26)', () => {
     const after = async (why: StopWhy): Promise<Record<string, unknown>> => {
       const d = deps({ stopGuardVerdict: s => ({ decision: { action: 'allow' }, next: s, why }) })
       await handleCodexHook('UserPromptSubmit', prompt('/buracle:research compare bun and deno'), ctx(), d)
-      const out = (await handleCodexHook('Stop', payload('Stop', { cwd: root, stop_hook_active: true }), ctx(), d)).stdout
+      const out = (await handleCodexHook('Stop', payload('Stop', { cwd: root, stop_hook_active: false }), ctx(), d)).stdout
       return out === '' ? {} : JSON.parse(out) as Record<string, unknown>
     }
     for (const why of ['paused', 'awaiting-approval', 'question'] as StopWhy[]) expect({ why, out: await after(why) }).toEqual({ why, out: {} })

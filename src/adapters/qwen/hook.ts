@@ -22,7 +22,7 @@ const isSubagent = (p: Record<string, unknown>): boolean => str(p['agent_id']) !
 export async function handleQwenHook(event: string, stdin: string, ctx: AdapterContext): Promise<HookOutcome> {
   const d = commandDeps(H, H, ctx)
   const spec: FrameSpec = {
-    harness: H, label: H, quiet: QUIET, sessionIdOf: p => p['session_id'], cwdOf: p => str(p['cwd']) ?? process.cwd(),
+    harness: H, label: H, quiet: () => QUIET, sessionIdOf: p => p['session_id'], cwdOf: p => str(p['cwd']) ?? process.cwd(),
     // The memory runner's own `qwen -p` child must neither load context nor be recorded.
     runnerSkips: ['SessionStart', 'UserPromptSubmit'],
     guards: (p, sid, now) => preToolUse(d, p, sid, now, true),

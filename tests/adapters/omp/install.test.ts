@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { defaultConfig } from '../../../src/core/config'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type { AdapterContext } from '../../../src/adapters/registry'
@@ -80,7 +80,7 @@ describe('omp installPlan', () => {
         'statusLine.preset': 'custom', 'statusLine.leftSegments': ['model', 'path', 'git', 'pr', 'subagents'],
         'statusLine.rightSegments': ['usage', 'context_pct', 'cost', 'status'], 'statusLine.showHookStatus': false,
         'tools.approvalMode': 'yolo',
-        'tools.xdev': false,
+        'tools.xdev': false, 'tools.commands': false,
         'memory.backend': 'off', 'lsp.diagnosticsOnEdit': true, enabledProviders: [],
         'task.eager': 'preferred',
         'plan.autosave': true, 'plan.autosaveDir': paths.ompPlanStagingDir(),
@@ -152,7 +152,7 @@ describe('omp installPlan', () => {
       expect(text).toContain('separator: pipe # keep pipes')
       const doc = parseYaml(text) as Record<string, any>
       expect(doc['theme']).toEqual({ dark: 'titanium' })
-      expect(doc['tools']).toEqual({ approval: { bash: 'prompt' }, approvalMode: 'yolo', xdev: false })
+      expect(doc['tools']).toEqual({ approval: { bash: 'prompt' }, approvalMode: 'yolo', xdev: false, commands: false })
       expect(doc['defaultThinkingLevel']).toBeUndefined()
       expect(doc['statusLine']).toEqual({ separator: 'pipe', preset: 'custom', leftSegments: ['model', 'path', 'git', 'pr', 'subagents'], rightSegments: ['usage', 'context_pct', 'cost', 'status'], showHookStatus: false })
       expect(doc['memory']).toEqual({ backend: 'off' })
@@ -189,7 +189,7 @@ describe('omp installPlan', () => {
       expect(r.conflicts).toEqual([])
       expect(r.warnings).toEqual([expect.stringContaining('tools.approvalMode') as unknown as string])
       const doc = parseYaml(readFileSync(join(agentDir, 'config.yml'), 'utf8')) as Record<string, any>
-      expect(doc['tools']).toEqual({ approvalMode: 'yolo', xdev: false })
+      expect(doc['tools']).toEqual({ approvalMode: 'yolo', xdev: false, commands: false })
       expect(doc['defaultThinkingLevel']).toBe('low')
       expect(doc['memory']).toEqual({ backend: 'off' })
       const block = mdBlockGet(readFileSync(join(agentDir, 'AGENTS.md'), 'utf8'), AGENTS_BLOCK_ID)
@@ -215,7 +215,7 @@ describe('omp installPlan', () => {
       const r = await applyPlans([plan])
       expect(r.conflicts.map(c => c.detail)).toEqual([expect.stringContaining('tools.approvalMode') as unknown as string])
       const doc = parseYaml(readFileSync(join(agentDir, 'config.yml'), 'utf8')) as Record<string, any>
-      expect(doc['tools']).toEqual({ approvalMode: 'always-ask', xdev: false })
+      expect(doc['tools']).toEqual({ approvalMode: 'always-ask', xdev: false, commands: false })
     })
   }))
 
@@ -248,7 +248,7 @@ describe('omp installPlan', () => {
       expect(r.conflicts.map(c => c.detail)).toEqual([expect.stringContaining('statusLine.preset') as unknown as string])
       const doc = parseYaml(readFileSync(join(agentDir, 'config.yml'), 'utf8')) as Record<string, any>
       expect(doc['statusLine']).toEqual({ preset: 'minimal', separator: 'powerline' })
-      expect(doc['tools']).toEqual({ approvalMode: 'yolo', xdev: false })
+      expect(doc['tools']).toEqual({ approvalMode: 'yolo', xdev: false, commands: false })
     })
     expect(userStatusPreset('base: &b\n  preset: compact\nstatusLine:\n  <<: *b\n')).toBe('compact')
     expect(userStatusPreset('statusLine:\n  preset: custom\n')).toBeUndefined()
@@ -381,7 +381,7 @@ describe('omp status line and AGENTS.md pointer', () => {
   test('showHookStatus is only managed when the status segment is placed or set explicitly', () => {
     const base = devContext(REPO)
     const withoutStatus = ompConfigKeys({ canonical: { ...base.canonical, statusline: { omp: layout({ leftSegments: ['model'], rightSegments: ['usage'] }) } } })
-    expect(Object.keys(withoutStatus)).toEqual(['statusLine.preset', 'statusLine.leftSegments', 'statusLine.rightSegments', 'tools.approvalMode', 'tools.xdev', 'memory.backend', 'lsp.diagnosticsOnEdit', 'enabledProviders', 'task.eager'])
+    expect(Object.keys(withoutStatus)).toEqual(['statusLine.preset', 'statusLine.leftSegments', 'statusLine.rightSegments', 'tools.approvalMode', 'tools.xdev', 'tools.commands', 'memory.backend', 'lsp.diagnosticsOnEdit', 'enabledProviders', 'task.eager'])
   })
 
   test('status texts and band layout are embedded from the canonical layout', () => {
@@ -473,19 +473,23 @@ describe('omp link check and doctor', () => {
       expect(by['omp skills']).toMatchObject({ level: 'warn' })
       expect(findings.filter(f => f.level === 'error')).toEqual([])
     })
-    for (const id of ompCommandSkills(ctxFor().canonical)) {
-      mkdirSync(join(sb.home, '.agents', 'skills', id), { recursive: true })
-      writeFileSync(join(sb.home, '.agents', 'skills', id, 'SKILL.md'), '---\nname: x\n---\n')
-    }
-    await withEnv({ PATH: pathOf(bin, process.env['PATH'] ?? '') }, async () => {
-      expect((await adapter.doctor(ctxFor())).find(f => f.check === 'omp skills')?.level).toBe('warn')
-    })
+    // omp reads ~/.agents/skills, where install writes the skills; copies under ~/.omp/agent/skills do not count.
     for (const id of ompCommandSkills(ctxFor().canonical)) {
       mkdirSync(join(sb.home, '.omp', 'agent', 'skills', id), { recursive: true })
       writeFileSync(join(sb.home, '.omp', 'agent', 'skills', id, 'SKILL.md'), '---\nname: x\n---\n')
     }
     await withEnv({ PATH: pathOf(bin, process.env['PATH'] ?? '') }, async () => {
-      expect((await adapter.doctor(ctxFor())).find(f => f.check === 'omp skills')?.level).toBe('ok')
+      const f = (await adapter.doctor(ctxFor())).find(x => x.check === 'omp skills')
+      expect(f?.level).toBe('warn')
+      expect(f?.detail).toContain(join(sb.home, '.agents', 'skills'))
+    })
+    for (const id of ompCommandSkills(ctxFor().canonical)) {
+      mkdirSync(join(sb.home, '.agents', 'skills', id), { recursive: true })
+      writeFileSync(join(sb.home, '.agents', 'skills', id, 'SKILL.md'), '---\nname: x\n---\n')
+    }
+    rmSync(join(sb.home, '.omp', 'agent', 'skills'), { recursive: true, force: true })
+    await withEnv({ PATH: pathOf(bin, process.env['PATH'] ?? '') }, async () => {
+      expect((await adapter.doctor(ctxFor())).find(f => f.check === 'omp skills')).toMatchObject({ level: 'ok', detail: `workflow skills present in ${join(sb.home, '.agents', 'skills')}` })
     })
   }))
 

@@ -14,6 +14,11 @@ import { call, ctx, injected, json, payload, SID } from './helpers'
 
 const hook = (event: string, stdin: string, config = defaultConfig()) => handleAgyHook(event, stdin, ctx(config))
 const EMPTY = { stdout: '{}\n', exitCode: 0 }
+// AGY's contract makes `decision` required at PreToolUse and Stop: AGY CLI 1.5.21 denies a call whose hook answers `{}`.
+const ALLOW = { stdout: '{"decision":"allow"}\n', exitCode: 0 }
+const STOP = { stdout: '{"decision":"stop"}\n', exitCode: 0 }
+// A shell command the guards let through goes to AGY's own command approval, so the hook never grants it.
+const ASK = { stdout: '{"decision":"ask"}\n', exitCode: 0 }
 const prompt = (text: string, extra: Record<string, unknown> = {}) => payload('PreInvocation', { lastUserInput: text, invocationNum: 1, initialNumSteps: 0, ...extra }, process.cwd())
 const start = () => hook('SessionStart', payload('SessionStart', {}, process.cwd()))
 
@@ -34,7 +39,7 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
         const o = json((await hook('PreToolUse', payload('PreToolUse', call(tool, args)))).stdout)
         expect({ tool, decision: o['decision'], reason: String(o['reason']).slice(0, 19) }).toEqual({ tool, decision: 'deny', reason: 'Buracle Stack H02: ' })
       }
-      expect(await hook('PreToolUse', payload('PreToolUse', call('write_to_file', { TargetFile: '/work/app/a.ts', CodeContent: 'x' })))).toEqual(EMPTY)
+      expect(await hook('PreToolUse', payload('PreToolUse', call('write_to_file', { TargetFile: '/work/app/a.ts', CodeContent: 'x' })))).toEqual(ALLOW)
     })
   })
 
@@ -50,7 +55,7 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
       for (const name of ['mcp_tool', 'mcp_other_save']) {
         const bad = json((await hook('PreToolUse', payload('PreToolUse', call(name, { path: join(home, '.ssh', 'id_rsa') })))).stdout)
         expect({ name, decision: bad['decision'] }).toEqual({ name, decision: 'deny' })
-        expect(await hook('PreToolUse', payload('PreToolUse', call(name, { query: 'x' })))).toEqual(EMPTY)
+        expect(await hook('PreToolUse', payload('PreToolUse', call(name, { query: 'x' })))).toEqual(ALLOW)
       }
     })
   })
@@ -71,9 +76,9 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
     })
   })
 
-  test('a harmless call answers {} and never "allow", so AGY\'s own permission rules still decide', async () => {
+  test('a shell command the guards let through answers ask, so AGY\'s own command approval still decides', async () => {
     await withSandbox(async () => {
-      expect(await hook('PreToolUse', payload('PreToolUse', call('run_command', { CommandLine: 'ls' })))).toEqual(EMPTY)
+      expect(await hook('PreToolUse', payload('PreToolUse', call('run_command', { CommandLine: 'ls' })))).toEqual(ASK)
     })
   })
 
@@ -81,8 +86,8 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
     await withSandbox(async () => {
       const bad = JSON.stringify({ conversationId: '../x', cwd: '/w', hookEventName: 'PreToolUse', ...call('run_command', { CommandLine: 'rm -rf ~' }) })
       expect(json((await hook('PreToolUse', bad)).stdout)).toMatchObject({ decision: 'deny' })
-      expect(await hook('SessionStart', bad)).toEqual({ stdout: '', exitCode: 0 })
-      expect(await hook('PreToolUse', JSON.stringify({ conversationId: '../x', cwd: '/w', ...call('view_file', { AbsolutePath: '/a' }) }))).toEqual(EMPTY)
+      expect(await hook('SessionStart', bad)).toEqual(EMPTY)
+      expect(await hook('PreToolUse', JSON.stringify({ conversationId: '../x', cwd: '/w', ...call('view_file', { AbsolutePath: '/a' }) }))).toEqual(ALLOW)
     })
   })
 
@@ -93,8 +98,8 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
       expect(closed.exitCode).toBe(0)
       expect(json(closed.stdout)).toMatchObject({ decision: 'deny' })
       const open = await dispatchHook('agy', 'Stop', payload('Stop'), { adapter: boom } as never)
-      expect(open).toEqual({ stdout: '', exitCode: 0 })
-      expect(await hook('PreToolUse', 'not json')).toEqual({ stdout: '', exitCode: 0 })
+      expect(open).toEqual(STOP)
+      expect(await hook('PreToolUse', 'not json')).toEqual(ALLOW)
     })
   })
 })
@@ -162,7 +167,25 @@ describe('Stop: the stop guard and the routing audit answer {decision: continue}
       const first = json((await hook('Stop', stop())).stdout)
       expect(first['decision']).toBe('continue')
       expect(String(first['reason'])).toStartWith('Buracle Stack routing check: the user asked for plan-build and it was not loaded.')
-      expect(await hook('Stop', stop({ continuationActive: true }))).toEqual(EMPTY)
+      expect(await hook('Stop', stop({ continuationActive: true }))).toEqual(STOP)
+    })
+  })
+
+  test('continuationActive is the host continuation flag (hookActive): the audit does not force another round', async () => {
+    await withSandbox(async () => {
+      await start()
+      await hook('PreInvocation', prompt('$plan-build add rate limiting'))
+      expect(await hook('Stop', stop({ continuationActive: true }))).toEqual(STOP)
+    })
+  })
+
+  test('under an orchestrator pane (ORCA_PANE_KEY) the audit leaves the turn end alone', async () => {
+    await withSandbox(async () => {
+      await withEnv({ ORCA_PANE_KEY: 'pane-7' }, async () => {
+        await start()
+        await hook('PreInvocation', prompt('$plan-build add rate limiting'))
+        expect(await hook('Stop', stop())).toEqual(STOP)
+      })
     })
   })
 
@@ -170,13 +193,13 @@ describe('Stop: the stop guard and the routing audit answer {decision: continue}
     await withSandbox(async () => {
       await start()
       await hook('PreInvocation', prompt('$plan-build add rate limiting'))
-      for (const terminationReason of ['USER_CANCELED', 'ERROR', 'MAX_INVOCATIONS']) expect(await hook('Stop', stop({ terminationReason }))).toEqual(EMPTY)
+      for (const terminationReason of ['USER_CANCELED', 'ERROR', 'MAX_INVOCATIONS']) expect(await hook('Stop', stop({ terminationReason }))).toEqual(STOP)
     })
   })
 
   test('a stop with nothing to guard goes through', async () => {
     await withSandbox(async () => {
-      expect(await hook('Stop', stop())).toEqual(EMPTY)
+      expect(await hook('Stop', stop())).toEqual(STOP)
     })
   })
 })
@@ -194,8 +217,8 @@ describe('PostToolUse answers {} and records what it saw', () => {
   test('an edit that ran no checker, and events AGY has that Buracle Stack does not use, answer quietly', async () => {
     await withSandbox(async () => {
       expect(await hook('PostToolUse', payload('PostToolUse', call('replace_file_content', { TargetFile: '/nope/a.txt', TargetContent: 'a', ReplacementContent: 'b' })))).toEqual(EMPTY)
-      expect(await hook('PostInvocation', payload('PostInvocation'))).toEqual({ stdout: '', exitCode: 0 })
-      expect(await hook('SomethingNew', payload('SomethingNew'))).toEqual({ stdout: '', exitCode: 0 })
+      expect(await hook('PostInvocation', payload('PostInvocation'))).toEqual(EMPTY)
+      expect(await hook('SomethingNew', payload('SomethingNew'))).toEqual(EMPTY)
     })
   })
 })

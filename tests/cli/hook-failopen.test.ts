@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapedErrorExit } from '../../src/cli/router'
-import { dispatchHook } from '../../src/cli/commands/hook'
+import { createContext, dispatchHook, loadAdapter } from '../../src/cli/commands/hook'
 import { withSandbox } from '../helpers/sandbox'
 
 const REPO = join(import.meta.dir, '..', '..')
@@ -127,4 +127,40 @@ describe('errors that escape a command', () => {
       expect(readFileSync(join(buracleHome, 'logs', 'buracle.log'), 'utf8')).toMatch(logged)
     }), 30_000)
   }
+})
+
+// macOS privacy control (TCC) can deny the harness's project folder: getcwd, readdir and stat then fail with EPERM.
+function permissionDenied(syscall: string, code = 'EPERM'): Error {
+  return Object.assign(new Error(`${code}: operation not permitted, ${syscall}`), { code, syscall })
+}
+
+describe('a project folder the hook may not read (EPERM, EACCES)', () => {
+  const SID = '019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b'
+  const real = { loadAdapter, loadContext: createContext }
+
+  test('a non-guard Claude hook whose workspace read throws EPERM answers empty with exit 0 and logs one line', () => withSandbox(async ({ buracleHome }) => {
+    const cwd = spyOn(process, 'cwd').mockImplementation(() => { throw permissionDenied('uv_cwd') })
+    try {
+      // Claude Code's payload without a cwd: the hook falls back to the process folder, which the system denies.
+      expect(await dispatchHook('claude', 'SessionStart', JSON.stringify({ session_id: SID, source: 'startup' }), real)).toEqual({ stdout: '', exitCode: 0 })
+    } finally { cwd.mockRestore() }
+    const lines = readFileSync(join(buracleHome, 'logs', 'buracle.log'), 'utf8').split('\n').filter(l => l.includes('EPERM'))
+    expect(lines.length).toBe(1)
+    expect(lines[0]).toContain('"result":"fail-open"')
+    expect(lines[0]).toContain('"msg":"hook could not read the project folder: permission denied"')
+    expect(lines[0]).toContain('Full Disk Access')
+  }))
+
+  test('an EACCES from a workspace read in another non-guard event fails open too', () => withSandbox(async () => {
+    const denied = { loadAdapter: async () => ({ harness: 'claude', hook: async () => { throw permissionDenied('scandir', 'EACCES') } }) as never, loadContext: createContext }
+    for (const event of ['UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd']) expect(await dispatchHook('claude', event, '{}', denied)).toEqual({ stdout: '', exitCode: 0 })
+  }))
+
+  test('a PreToolUse guard that hits EPERM still denies the call', () => withSandbox(async () => {
+    const denied = { loadAdapter: async () => ({ harness: 'claude', hook: async () => { throw permissionDenied('uv_cwd') } }) as never, loadContext: createContext }
+    const r = await dispatchHook('claude', 'PreToolUse', '{}', denied)
+    expect(r.exitCode).toBe(0)
+    expect(decisionOf(r.stdout).decision).toBe('deny')
+    expect(String(decisionOf(r.stdout).reason)).toContain('EPERM')
+  }))
 })

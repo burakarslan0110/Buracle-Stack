@@ -13,7 +13,7 @@ import {
 } from '../../engine/txn'
 import { parseFlags, removedFlags } from '../../engine/update/args'
 import { composeInstall, type ComposedPlan, type ComposeResult, type HarnessStatus } from '../../engine/update/compose'
-import { liveContext } from '../../engine/update/context'
+import { liveContext, loadBundle } from '../../engine/update/context'
 import { opsDeps } from '../../engine/update/deps'
 import { shimReferenceChecks } from '../../engine/update/doctor'
 import {
@@ -24,6 +24,10 @@ import { discardRuntime, planRuntime, pruneRuntimes, readShim, runtimeDirOf, run
 import { errText, isInside, table, tilde, tildeText, writeJson } from '../../engine/update/output'
 import { addLocalBinToOtherShells, addLocalBinToPath } from '../../engine/update/shell-path'
 import type { ToolchainItem } from '../../engine/toolchain/index'
+import { checkUpdates, type UpdateEnv } from '../../engine/update/updates'
+import { writeUpdatesCache } from '../../engine/update/updates-cache'
+import type { BuracleConfig } from '../../core/config'
+import { log } from '../../engine/log'
 import { lspRecommendationPlan } from '../../adapters/claude/install'
 import { codexTrustPlan } from '../../adapters/codex/trust'
 import { cliVersion } from '../router'
@@ -69,7 +73,9 @@ directly (tests, debugging).
 Then it installs the toolchain (toolchain.autoInstall; false skips it): missing system tools through
 Homebrew (macOS, or Linux with Homebrew), and every MCP server package and language server
 at its newest release (update.minReleaseAgeDays, 0 by default, can wait days) into ~/.buracle/toolchain, staged
-and swapped in. Then composes:
+and swapped in. A system tool that is already installed keeps its version: the tools check of
+\`buracle update\` names the ones with a newer release in the result and in the updates cache the
+menu counts (\`buracle update tools\` upgrades them). Then composes:
   - the core plan: ~/.buracle/bin/buracle shim, ~/.local/bin/buracle link, repo: in
     config.yaml, and the path rules Codex and OpenCode read (~/.buracle/rules/paths/<id>.md)
   - the skills plan: one copy of every skill (harness/agents-skills/<id>) in ~/.agents/skills,
@@ -160,6 +166,8 @@ export interface InstallFlowResult {
   steps: string[]
   interrupted?: string
   toolchain?: ToolchainItem[]
+  /** The tools `buracle update tools` would upgrade, by name; the install wrote them to the updates cache the menu counts. */
+  toolUpdates?: string[]
   runtime?: { mode: RuntimeMode, id?: string, dir?: string, reused?: boolean, pruned?: string[] }
   busyHarnesses?: Harness[]
   /** Harnesses left as they are because they are older than the oldest version Buracle Stack supports. */
@@ -345,6 +353,7 @@ export async function runInstallFlow(opts: InstallFlowOptions, io: CommandIO): P
         if (i.status === 'failed' || (i.status === 'missing' && i.required)) result.warnings.push(`toolchain: ${i.label}: ${i.detail}`)
       }
     }
+    if (!opts.dryRun) await refreshToolUpdates(repoRoot, live.config, result, steps)
   }
 
   verbose(io, opts, 'detect')
@@ -602,6 +611,35 @@ export async function runInstallFlow(opts: InstallFlowOptions, io: CommandIO): P
   return result
 }
 
+// The toolchain step installs what is missing but leaves the Homebrew tools at the version they have. The same tools
+// check `buracle update` runs refreshes the tools kind of the updates cache, so the menu's count and the install agree.
+// A failed check never fails the install: it is logged, and the cached tool items stay as they were.
+async function refreshToolUpdates(repoRoot: string, config: BuracleConfig, result: InstallFlowResult, steps: Steps): Promise<void> {
+  steps.start('tool-updates', 'Checking the tools for updates')
+  try {
+    const env: UpdateEnv = { repoRoot, config, adapters: [], nowMs: opsDeps.now() }
+    const loaded = loadBundle(repoRoot)
+    if ('bundle' in loaded) env.bundle = loaded.bundle
+    const r = await checkUpdates(['tools'], env)
+    for (const n of r.notes) log('info', `install: ${n}`)
+    if (r.errors.length > 0) {
+      for (const e of r.errors) log('warn', `install: the tool update check failed${e.id !== undefined ? ` for ${e.id}` : ''}: ${e.error}`)
+      steps.done('tool-updates', 'skip', 'The tool update check failed; see `buracle update tools`')
+      return
+    }
+    writeUpdatesCache({ checked_at: new Date(env.nowMs).toISOString(), kinds: ['tools'], items: r.items, held: r.held, errors: r.errors })
+    result.toolUpdates = r.items.map(i => i.id)
+    steps.done('tool-updates', r.items.length > 0 ? 'warn' : 'ok', r.items.length > 0 ? toolUpdatesText(result.toolUpdates) : 'The tools are up to date')
+  } catch (e) {
+    log('warn', `install: the tool update check failed: ${errText(e)}`)
+    steps.done('tool-updates', 'skip', 'The tool update check failed; see `buracle update tools`')
+  }
+}
+
+export function toolUpdatesText(ids: readonly string[]): string {
+  return `${ids.length} tool update${ids.length === 1 ? '' : 's'} available: ${ids.join(', ')} — run \`buracle update tools\``
+}
+
 async function applyCodexTrust(result: InstallFlowResult, conflicts: ConflictInfo[], opts: ApplyOptions, config: Parameters<typeof codexTrustPlan>[0]['config']): Promise<boolean> {
   const plan = codexTrustPlan({ paths, config })
   if (plan === undefined) return false
@@ -677,6 +715,7 @@ export function renderInstallStyled(r: InstallFlowResult, st: Style, columns = 1
   for (const c of r.conflicts) lines.push(`  ${st.warn(st.sym.warn)} Kept your value: ${st.muted(tildeText(c.detail))}`)
   for (const k of r.kept) lines.push(`  ${st.accent(st.sym.info)} Kept your value of ${k.key} in ${st.muted(tilde(k.path))}`)
   if (r.adopted.length > 0) lines.push(`  ${st.accent(st.sym.info)} ${r.adopted.length} value${r.adopted.length === 1 ? '' : 's'} already matched Buracle Stack's; they stay yours and are never removed`)
+  if ((r.toolUpdates ?? []).length > 0) lines.push(`  ${st.warn(st.sym.warn)} ${toolUpdatesText(r.toolUpdates ?? [])}`)
   for (const w of r.warnings) lines.push(`  ${st.warn(st.sym.warn)} ${tildeText(w)}`)
   for (const e of r.errors) lines.push(`  ${st.err(st.sym.err)} ${e.source}: ${tildeText(e.error)}`)
   if (r.steps.length > 0) {
@@ -724,6 +763,7 @@ export function renderInstall(r: InstallFlowResult, io: CommandIO, title = 'bura
     out.write('Adopted (these already had Buracle Stack\'s value; they stay yours and are never removed):\n')
     for (const a of r.adopted) out.write(`  - ${tilde(keyPath(a))}${a.includes('#') ? ` ${a.slice(a.indexOf('#') + 1)}` : ''}\n`)
   }
+  if ((r.toolUpdates ?? []).length > 0) out.write(`${toolUpdatesText(r.toolUpdates ?? [])}.\n`)
   for (const w of r.warnings) io.stderr.write(`warning: ${tildeText(w)}\n`)
   for (const e of r.errors) io.stderr.write(`error: ${e.source}: ${tildeText(e.error)}\n`)
   if (r.steps.length > 0) {

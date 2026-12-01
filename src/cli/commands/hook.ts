@@ -7,7 +7,7 @@ import { loadConfigSync } from '../../engine/config'
 import { log } from '../../engine/log'
 import * as paths from '../../engine/paths'
 import { hookBundle } from '../hook-data'
-import { failClosedOutcome, shortError } from '../../engine/hook-fail'
+import { failClosedOutcome, failOpenOutcome, shortError } from '../../engine/hook-fail'
 
 export const name = 'hook'
 export const summary = 'Command-hook entry point for harnesses: payload on stdin, response on stdout'
@@ -16,7 +16,8 @@ export const usage = `Usage: buracle hook <harness> <event>
 Reads the harness hook payload (JSON) from stdin, runs the adapter's handler for
 <event> and writes its response to stdout with the handler's exit code.
 Internal errors are logged to ~/.buracle/logs/buracle.log. They fail open (exit 0,
-empty output), except for the guard events, Claude Code's and Codex's PreToolUse:
+empty output), a project folder the system will not let the hook read (EPERM,
+EACCES, such as macOS privacy control) included, except for the guard events, Claude Code's and Codex's PreToolUse:
 there an adapter that cannot load or a handler that fails before its decision
 denies the call, with a reason that names the error and the fix (\`buracle doctor\`).
 Hooks run the frozen runtime the shim names (\`buracle install\` refreshes it), not the
@@ -117,13 +118,21 @@ export function divertStdout(): () => void {
   }
 }
 
+/** An error of a folder the system will not let the hook read, such as macOS privacy control (TCC) denying the project folder. */
+function permissionDenied(e: unknown): boolean {
+  const code = e !== null && typeof e === 'object' ? (e as { code?: unknown }).code : undefined
+  return code === 'EPERM' || code === 'EACCES'
+}
+
+const PERMISSION_HINT = 'on macOS, allow the harness app (or its terminal) the Files and Folders or Full Disk Access permission in System Settings > Privacy & Security'
+
 export async function dispatchHook(harness: Harness, event: string, stdin: string, deps: HookDeps): Promise<HookOutcome> {
   const restore = divertStdout()
   let handler: Promise<unknown> | undefined
   try {
     const adapter = await deps.loadAdapter(harness)
     if (typeof adapter.hook !== 'function') {
-      if (failClosedOutcome(harness, event, '') === undefined) return { stdout: '', exitCode: 0 }
+      if (failClosedOutcome(harness, event, '') === undefined) return failOpenOutcome(harness, event)
       throw new Error(`the ${harness} adapter has no hook handler`)
     }
     const ctx = deps.loadContext()
@@ -134,8 +143,10 @@ export async function dispatchHook(harness: Harness, event: string, stdin: strin
   } catch (e) {
     const custom = hookResultOf(e)
     const closed = custom === undefined ? failClosedOutcome(harness, event, shortError(e)) : undefined
-    log('error', 'hook handler failed', { harness, event, error: e, result: custom ? 'adapter-provided' : closed ? 'fail-closed' : 'fail-open' })
-    return custom ?? closed ?? { stdout: '', exitCode: 0 }
+    const result = custom ? 'adapter-provided' : closed ? 'fail-closed' : 'fail-open'
+    if (permissionDenied(e)) log('warn', 'hook could not read the project folder: permission denied', { harness, event, error: e, result, hint: PERMISSION_HINT })
+    else log('error', 'hook handler failed', { harness, event, error: e, result })
+    return custom ?? closed ?? failOpenOutcome(harness, event)
   } finally {
     if (handler === undefined) restore()
     else handler.then(restore, restore)

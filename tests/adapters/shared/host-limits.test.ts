@@ -16,6 +16,8 @@ const schema = (title: string, properties: Record<string, unknown>, definitions:
 
 // The plugin detail field run of Codex 0.166.0 (0.162.1 still had `marketplaceNamemarketplacePathsummary` before `shareUrl`).
 const CODEX_PLUGIN_DETAIL = 'displayOrderisManagedcurrentHashtrustStatusshareUrldescriptionskillsonboardingSkillhooksappsappTemplatesmcpServersscheduledTaskslocalrefNamenpmpackageversionshortDescriptioninterfaceremotePluginId'
+// Codex 0.172.0: the plugin detail run without `skills` and `hooks`, then the plugin manifest's field run.
+const CODEX_172_PLUGIN_RUNS = 'trustStatusshareUrlcreatorAccountUserIdcreatorNamesharePrincipalscanPublishToWorkspaceonboardingSkillappsappTemplatesmcpServersscheduledTasksschedule\u0000AlgorithmParametersnameversiondescriptionskillsmcpServershooksinterfaceextensionsdisplayNamelongDescription'
 // The `[tui]` config key run of Codex 0.166.0; one copy ends in `pet` instead of `theme`.
 const CODEX_TUI_KEYS = 'mouse_scroll_speedcopy_on_selectcopy_on_select_clear_selectionright_click_pastestatus_linestatus_line_use_colorsterminal_titlethemepetpet_anchorsession_picker_view'
 // The hook event enum of Codex 0.166.0 (HookEventsToml); shorter copies in the binary leave out PostModelRequest, UserPromptSubmit and Stop.
@@ -72,13 +74,18 @@ describe('host limits (PARITY-10)', () => {
 
   test('the Codex plugin probe splits the field run of the plugin detail Codex reports, so it must find skills, hooks and MCP servers and flags any commands part', () => {
     const p = probe('codex.commands-without-turn')
-    expect(probeNames(CODEX_PLUGIN_DETAIL, p)).toEqual(['appTemplates', 'apps', 'hooks', 'mcpServers', 'onboardingSkill', 'skills'])
-    expect(probeNames(CODEX_PLUGIN_DETAIL, p)).toEqual(expect.arrayContaining(['skills', 'hooks', 'mcpServers']))
+    expect(probeNames(CODEX_PLUGIN_DETAIL, p)).toEqual(['appsappTemplates', 'hooks', 'mcpServers', 'onboardingSkill', 'skills'])
     expect(probeMisses(CODEX_PLUGIN_DETAIL, p)).toEqual([])
     expect(probeClosers(CODEX_PLUGIN_DETAIL, p)).toEqual([])
-    expect(probeMisses('ignoring hooks: x ignoring mcpServers: y', p)).toEqual(['skills', 'onboardingSkill', 'hooks', 'apps', 'appTemplates', 'mcpServers'])
-    expect(probeClosers(CODEX_PLUGIN_DETAIL.replace('hooksapps', 'hookscommandsapps'), p)).toEqual(['commands'])
-    expect(probeClosers(CODEX_PLUGIN_DETAIL.replace('hooksapps', 'hooksslashCommandspromptsapps'), p)).toEqual(['slashCommandsprompts'])
+    // 0.172.0: the detail run lost `skills` and `hooks`, and the plugin manifest's own field run carries the parts.
+    expect(probeNames(CODEX_172_PLUGIN_RUNS, p)).toEqual(['hooks', 'mcpServers', 'skills'])
+    expect(probeMisses(CODEX_172_PLUGIN_RUNS, p)).toEqual([])
+    expect(probeClosers(CODEX_172_PLUGIN_RUNS, p)).toEqual([])
+    expect(probeClosers(CODEX_172_PLUGIN_RUNS.replace('hooksinterface', 'hookscommandsinterface'), p)).toEqual(['commands'])
+    expect(probeMisses('ignoring hooks: x ignoring mcpServers: y', p)).toEqual(['skills', 'hooks', 'mcpServers'])
+    // Names the probe does not expect stay joined with their neighbours, and a commands part still shows in that piece.
+    expect(probeClosers(CODEX_PLUGIN_DETAIL.replace('hooksapps', 'hookscommandsapps'), p)).toEqual(['commandsappsappTemplates'])
+    expect(probeClosers(CODEX_PLUGIN_DETAIL.replace('hooksapps', 'hooksslashCommandspromptsapps'), p)).toEqual(['slashCommandspromptsappsappTemplates'])
     expect(splitRun('skillsfoohooks', ['skills', 'hooks'])).toEqual(['skills', 'foo', 'hooks'])
   })
 
@@ -120,6 +127,10 @@ describe('host limits (PARITY-10)', () => {
     const shorter = 'HookEventsTomlPreModelRequestPreToolUsePermissionRequestPostToolUsePreCompactPostCompactSessionStartSessionEndSubagentStartSubagentStopInterruptwritable_roots'
     expect(probeMisses(`${shorter}\u0000${CODEX_HOOK_EVENTS}`, p)).toEqual([])
     expect(probeMisses(shorter, p)).toEqual(['PostModelRequest', 'UserPromptSubmit', 'Stop'])
+    // 0.172.0: only shorter copies follow HookEventsToml; the full run follows HookHandlerConfig.
+    const handlerRun = CODEX_HOOK_EVENTS.replace('struct HooksTomlHookEventsToml', 'HookHandlerConfig')
+    expect(probeMisses(`${shorter}\u0000${handlerRun}`, p)).toEqual([])
+    expect(probeClosers(handlerRun.replace('PostToolUsePreCompact', 'PostToolUsePostToolUseFailurePreCompact'), p)).toEqual(['Failure'])
     expect(probeClosers(CODEX_HOOK_EVENTS.replace('PostToolUsePreCompact', 'PostToolUsePostToolUseFailurePreCompact'), p)).toEqual(['Failure'])
     expect(probeClosers(CODEX_HOOK_EVENTS.replace('SubagentStopStop', 'SubagentStopStopToolError'), p)).toEqual(['ToolError'])
   })

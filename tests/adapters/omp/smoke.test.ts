@@ -16,10 +16,13 @@ import { pathOf } from '../../helpers/fake-exe'
 import { withEnv, withSandbox, type Sandbox } from '../../helpers/sandbox'
 import { fixtureCanonical } from './fixture'
 import { BUILT } from '../../helpers/built-harness'
+import { docDirFor } from '../../../src/core/plan/doc-dirs'
 
 const OMP = which('omp')
 const REPO = paths.repoRoot()
 const HARNESS = join(BUILT.harness, 'omp')
+// The install plan links the checkout's own harness/omp (src/adapters/omp/install.ts), which can differ from BUILT's.
+const PLUGIN = join(REPO, 'harness', 'omp')
 const READY = OMP !== undefined && existsSync(join(HARNESS, 'package.json'))
 const smoke = READY ? describe : describe.skip
 
@@ -117,7 +120,7 @@ async function planYolo(sb: Sandbox, userConfig: string | undefined): Promise<{ 
     + sse({ choices: [{ index: 0, delta: {}, finish_reason: finish }] })
     + sse({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })
     + 'data: [DONE]\n\n'
-  const call = (n: number, args: Record<string, unknown>) => reply({ tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name: 'write', arguments: JSON.stringify(args) } }] }, 'tool_calls')
+  const call = (n: number, args: Record<string, unknown>, name = 'write') => reply({ tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(req) {
@@ -127,7 +130,9 @@ async function planYolo(sb: Sandbox, userConfig: string | undefined): Promise<{ 
       const tools = (body.tools ?? []).map(t => t.function?.name)
       const results = (body.messages ?? []).filter(m => m.role === 'tool').length
       const text = !tools.includes('write') || results >= 2 ? reply({ content: 'Implementing.' }, 'stop')
-        : results === 0 ? call(1, { path: 'local://add-a-cache-plan.md', content: plan }) : call(2, { path: 'xd://propose', content: 'add-a-cache' })
+        : results === 0 ? call(1, { path: 'local://add-a-cache-plan.md', content: plan })
+          // omp 19.1 replaced the `xd://propose` device with a `propose` tool (a top-level tool under `tools.commands: false`).
+          : tools.includes('propose') ? call(2, { title: 'add-a-cache' }, 'propose') : call(2, { path: 'xd://propose', content: 'add-a-cache' })
       return new Response(text, { headers: { 'content-type': 'text/event-stream' } })
     },
   })
@@ -148,7 +153,7 @@ async function planYolo(sb: Sandbox, userConfig: string | undefined): Promise<{ 
         ['--model', 'buracle-smoke/offline', '--plan-yolo', '--plan-yolo-into', 'buracle-smoke/offline'])
       expect(frames.filter(f => f.type === 'extension_error')).toEqual([])
       expect(JSON.stringify(requests.at(-1)?.messages ?? [])).toContain('Plan approved. Implementing now with ')
-      const dir = join(work, 'docs', 'plans')
+      const dir = join(work, 'docs', docDirFor('plan-build'))
       const files = existsSync(dir) ? readdirSync(dir).sort() : []
       await rollbackTxn(first.txn)
       return { work, files, requests }
@@ -161,7 +166,10 @@ async function planYolo(sb: Sandbox, userConfig: string | undefined): Promise<{ 
 smoke('omp smoke (real binary, sandboxed)', () => {
   test('H12: the plan-mode text and settings Buracle Stack relies on are in this omp (the execution prompt, the approving tool results, the local:// root, plan.autosave)', () => {
     const bin = readFileSync(realpathSync(OMP as string))
-    for (const text of [`${OMP_PLAN_APPROVED}\n{{#if contextPreserved}}`, `${OMP_PLAN_OPEN}{{planFilePath}}">\n{{planContent}}\n${OMP_PLAN_CLOSE}`, 'Plan approved. Implementing now with ', 'Plan approved at ', 'planExists: true', 'sessionManager: this.sessionManager,', 'Session-scoped scratch space for large intermediate data', 'Invalid URL encoding in local:// path', 'id: "plan.autosave"', 'id: "plan.autosaveDir"', 'Empty uses <project>/.omp/plans/.']) {
+    // The execution prompt opens with "Plan approved." and a contextPreserved block: Handlebars up to omp 19.0, `{% if %}` from 19.1.
+    const opener = [`${OMP_PLAN_APPROVED}\n{{#if contextPreserved}}`, `${OMP_PLAN_APPROVED}\n{% if contextPreserved %}`]
+    expect({ opener: opener.some(t => bin.includes(Buffer.from(t, 'utf8'))) }).toEqual({ opener: true })
+    for (const text of [`${OMP_PLAN_OPEN}{{planFilePath}}">\n{{planContent}}\n${OMP_PLAN_CLOSE}`, 'Plan approved. Implementing now with ', 'Plan approved at ', 'planExists: true', 'sessionManager: this.sessionManager,', 'Session-scoped scratch space for large intermediate data', 'Invalid URL encoding in local:// path', 'id: "plan.autosave"', 'id: "plan.autosaveDir"', 'Empty uses <project>/.omp/plans/.']) {
       expect({ text, found: bin.includes(Buffer.from(text, 'utf8')) }).toEqual({ text, found: true })
     }
   }, 60_000)
@@ -176,20 +184,25 @@ smoke('omp smoke (real binary, sandboxed)', () => {
       const first = await applyPlans([await adapter.installPlan(ctx)])
       expect(first.conflicts).toEqual([])
       expect(first.applied).toBe(4)
-      expect((await checkLink(HARNESS, OMP as string)).state).toBe('linked')
+      expect((await checkLink(PLUGIN, OMP as string)).state).toBe('linked')
       expect(existsSync(join(sb.home, '.omp', 'plugins', 'node_modules', 'buracle-omp', 'package.json'))).toBe(true)
 
       const doctor = JSON.parse(omp(sb, ['plugin', 'doctor', '--json']).stdout) as Array<{ name: string, status: string }>
       expect(doctor.find(c => c.name === 'plugin:buracle-omp')?.status).toBe('ok')
       const get = (key: string) => (JSON.parse(omp(sb, ['config', 'get', key, '--json']).stdout) as { value: unknown }).value
+      // omp 19.1 renamed `tools.xdev` to `tools.commands`; `config get` of the key this omp does not know fails.
+      const commandsKey = omp(sb, ['config', 'get', 'tools.commands', '--json']).code === 0 ? 'tools.commands' : 'tools.xdev'
       expect(get('statusLine.preset')).toBe('custom')
       expect(get('statusLine.rightSegments')).toContain('status')
       expect(get('statusLine.showHookStatus')).toBe(false)
       expect(get('tools.approvalMode')).toBe('yolo')
-      expect(get('tools.xdev')).toBe(false)
+      expect(get(commandsKey)).toBe(false)
       expect(get('memory.backend')).toBe('off')
       expect(get('lsp.diagnosticsOnEdit')).toBe(true)
-      expect(get('enabledProviders')).toEqual([])
+      // omp 19.3 dropped `enabledProviders` from its settings (`config get` fails) and reads it only for the first-launch
+      // offer to import other agents' configuration; there the file must hold the empty list.
+      const providers = omp(sb, ['config', 'get', 'enabledProviders', '--json'])
+      expect(providers.code === 0 ? get('enabledProviders') : (Bun.YAML.parse(readFileSync(join(sb.home, '.omp', 'agent', 'config.yml'), 'utf8')) as Record<string, unknown>)['enabledProviders']).toEqual([])
       expect(get('plan.autosave')).toBe(true)
       expect(get('plan.autosaveDir')).toBe(paths.ompPlanStagingDir())
 
@@ -235,7 +248,7 @@ smoke('omp smoke (real binary, sandboxed)', () => {
       expect(again.applied).toBe(0)
       const back = await rollbackTxn(first.txn)
       expect(back.errors).toEqual([])
-      expect((await checkLink(HARNESS, OMP as string)).state).toBe('absent')
+      expect((await checkLink(PLUGIN, OMP as string)).state).toBe('absent')
       expect(existsSync(join(sb.home, '.omp', 'agent', 'config.yml'))).toBe(false)
       expect(existsSync(join(sb.home, '.omp', 'agent', 'lsp.json'))).toBe(false)
     })
@@ -379,10 +392,10 @@ smoke('omp smoke (real binary, sandboxed)', () => {
     }
   }), 240_000)
 
-  test('H12 with --plan-yolo: the approving tool result (wrapped by omp\'s xd:// device) names the plan file; the extension reads it from the session\'s local:// folder, even with the user\'s plan.autosave off', () => withSandbox(async sb => {
+  test('H12 with --plan-yolo: the approving tool result (of omp\'s propose tool, or wrapped by its xd:// device before 19.1) names the plan file; the extension reads it from the session\'s local:// folder, even with the user\'s plan.autosave off', () => withSandbox(async sb => {
     const { work, files, requests } = await planYolo(sb, 'plan:\n  autosave: false\n')
     expect(files.map(f => f.replace(/^\d{4}-\d{2}-\d{2}-/, ''))).toEqual(['add-a-cache.md'])
-    const text = readFileSync(join(work, 'docs', 'plans', files[0] as string), 'utf8')
+    const text = readFileSync(join(work, 'docs', docDirFor('plan-build'), files[0] as string), 'utf8')
     expect(text).toContain('harness: omp')
     expect(text).toContain('> 2. Test it')
     expect(JSON.stringify(requests.at(-1)?.messages ?? [])).toContain('(H12)')
