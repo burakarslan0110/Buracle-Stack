@@ -46,7 +46,7 @@ Ask only when the answer changes the plan: behavior the user would notice, scope
 
 - At most three questions per round and two rounds, batched into one structured-question tool call per round. Pause before asking (SKILL.md, *Talking to the user*).
 - Each question offers 2 to 4 options that name real files, symbols or behaviors. Put your recommendation first and mark it "(recommended)".
-- If `branchIsolation` is on and the request carried no `--worktree`, `--new-branch` or `--current-branch` flag, add: "Where should implementation run?" with the options separate worktree (recommended) / new branch `plan-build/<slug>` from the current branch / current branch.
+- If `branchIsolation` is on, the request carried no `--worktree`, `--new-branch` or `--current-branch` flag, and the session is not already in a worktree something else made (P9 step 5), add: "Where should implementation run?" with the options separate worktree (recommended) / new branch `plan-build/<slug>` from the current branch / current branch.
 - No answer, or "you decide" (in any language): take your recommendation and record it under `## Assumptions`.
 - **Questions off** (`questions: false`): ask nothing here. Take your recommendation for every open point, the isolation included (a worktree while `branchIsolation` is on), and record each under `## Assumptions`, marked "decided without asking (plan.questions off)". Only a blocker is still asked: a missing credential or access, or a destructive or irreversible scope.
 
@@ -193,7 +193,7 @@ Mark the phase: `buracle flow phase approve`.
 2. `buracle plan resume` (only if you paused for the approval question)
 3. `buracle plan set approved true`, then `buracle plan set status APPROVED`
 4. `buracle plan set phase implement`
-5. Apply the isolation the request's flag named (`--worktree`, `--new-branch`, `--current-branch`; it wins over the `branchIsolation` toggle and needs no question), else the answer from P4:
+5. Apply the isolation the request's flag named (`--worktree`, `--new-branch`, `--current-branch`; it wins over the `branchIsolation` toggle and needs no question), else the answer from P4. When `buracle worktree detect --json` says `inWorktree: true` and `managed: false`, the session already runs in a worktree something else made: it is isolated, so ask no isolation question, create no worktree and work there (`buracle worktree branch <slug> --json` adopts its branch and records its base).
    - Worktree: `buracle worktree create <slug> --json` (it also sets `worktree: true` on the registered plan), then do all code work under the returned path from now on. The plan file stays at its registered path.
    - New branch: `buracle worktree branch <slug> --json`. It switches to `plan-build/<slug>` started from the current HEAD, or to `plan-build/<slug>-2` (and so on) when that name is taken, brings your uncommitted changes along, and records the base, so the review later diffs only this run's work. Use the branch it prints, and record it in the plan as one line under `## Assumptions` with the branch name verbatim (`Isolation: new branch plan-build/rate-limit-2`): a later or compacted session finds the run's branch there.
    - Current branch, or isolation off: nothing to do.
