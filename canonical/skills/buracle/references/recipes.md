@@ -37,7 +37,9 @@ The same holds when they say it in their own language.
 
 ## Worktree lifecycle
 
-1. `buracle worktree detect --json`: if `inWorktree` is true for this plan, keep using it.
+1. `buracle worktree detect --json`: if `inWorktree` is true for this plan, keep using it. `managed: false` means that
+   something else made the worktree (an orchestrator, an IDE, `git worktree add`). It isolates the work already: keep
+   using it, create none, and let the tool that made it merge it. `base` is the branch it started from.
 2. Otherwise `buracle worktree create <slug> --json` (the goal-build workflow adds `--prefix goal-build`) and
    work inside the returned `path`; the registered plan gets `worktree: true`.
 3. Commit inside the worktree as tasks finish; `git -C <path> status --porcelain` must be empty
@@ -91,6 +93,19 @@ The same holds when they say it in their own language.
    run itself is not in a worktree, undo that with `buracle plan set worktree false`. When the lane
    reports: `buracle worktree diff <slug>-<n>`, read the diff, merge it as in *Worktree lifecycle*
    step 4, run the checks, and `buracle worktree cleanup <slug>-<n>`.
+
+## Hand lanes to external workers
+
+Use this when the session is orchestrated or the user asks for it (`references/lanes.md`).
+
+1. `buracle lanes brief <plan> --json` prints `lanes` (each with its `tasks`, `writes` and `brief` file) and `kept`.
+2. Give each `brief` file to one worker, with `BURACLE_ORCHESTRATED=worker` in its environment where the runner can
+   set it. Do the `kept` tasks yourself.
+3. Say that you wait for the reports and end the turn (under an orchestrator), or pause with
+   `buracle plan pause --kind manual --reason "waiting for lane reports"`.
+4. For each report: read `git diff <base>...<lane branch>`, check 2 claims, merge in dependency order
+   (`git merge --squash <lane branch>`, then `git commit`), run the focused checks of the lane's files and tick its boxes.
+   Run the full checks once, after the last merge of the wave.
 
 ## Diagnose Buracle Stack itself
 

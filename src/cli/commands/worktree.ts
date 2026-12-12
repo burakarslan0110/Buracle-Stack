@@ -18,8 +18,13 @@ export const usage = `Usage: buracle worktree <subcommand> [args…] [--json]
                      changes come along (git switch -c; with --base it refuses instead of
                      overwriting them). Records the base, so review-scope diffs the branch against
                      it. On the recorded branch: no-op; elsewhere, for this session's plan, it
-                     switches back to the plan's branch. Prints {branch, base, baseCommit}
-  detect             {inWorktree, path, branch, base} for the current directory
+                     switches back to the plan's branch. In a worktree Buracle Stack did not
+                     create, on a branch: records that branch and its base and switches nothing
+                     (adopted, external). Prints {branch, base, baseCommit}
+  detect             {inWorktree, managed, path, branch, base} for the current directory. A
+                     worktree Buracle Stack did not create (an orchestrator's, git worktree add)
+                     counts too (managed: false): its base is the ref its branch was created
+                     from (reflog), else the closest default branch or the main checkout's branch
   diff <slug>        commits, files and stats of the worktree branch against its base
   cleanup <slug> [--force|--discard]
                      remove the worktree and its branch. Buracle Stack does not merge: merge the branch

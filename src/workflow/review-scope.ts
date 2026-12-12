@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import type { ResolvedSession } from './session-store'
 import { loadState } from './session-store'
 import { git, mergeBase, porcelain, refExists, repoFacts, revCount, type RepoFacts } from './gitx'
-import { defaultBranchNames, defaultBranches, metaForCheckout, metaForPlan, readMeta, resolveMeta, type WorktreeMeta } from './worktree'
+import { defaultBranchNames, defaultBranches, externalBase, isExternalWorktree, metaForCheckout, metaForPlan, readMeta, resolveMeta, type WorktreeMeta } from './worktree'
 import { branchRecordFor, branchRecordForSlug, type BranchRecord } from './worktree-branch'
 import { fail, ok, type CmdResult, type WorkflowCtx } from './result'
 
@@ -152,7 +152,9 @@ export async function resolveReviewScope(slug: string | undefined, cwd: string, 
     const m = metaForCheckout(facts)
     if (m !== undefined) scope = await worktreeScope(facts, m, baseArg)
   }
-  if (scope === undefined && slug === undefined && s !== undefined) {
+  // The session's plan worktree stands in for the main checkout only: a worktree something else made is its own work,
+  // so a lead that reviews a lane from inside the lane's worktree gets that lane.
+  if (scope === undefined && slug === undefined && s !== undefined && !isExternalWorktree(facts)) {
     const st = loadState(s.harness, s.sessionId)
     if (st.plan !== undefined) {
       const planPath = st.plan.path
@@ -163,6 +165,15 @@ export async function resolveReviewScope(slug: string | undefined, cwd: string, 
   if (scope === undefined && facts.branch !== undefined) {
     const rec = branchRecordFor(facts.commonDir, facts.branch)
     if (rec !== undefined) scope = await branchScope(facts, ctx.cwd, rec, baseArg)
+  }
+  if (scope === undefined && baseArg === undefined && isExternalWorktree(facts)) {
+    // A worktree something else made: its branch's reflog names the base, which the default branches may not include.
+    const base = await externalBase(facts)
+    if (base !== undefined) {
+      const s2 = await checkoutScope(facts, ctx.cwd, base.name)
+      const how = base.source === 'reflog' ? `${facts.branch ?? 'HEAD'} was created from ${base.name} (its reflog)` : `the closest base of this worktree is ${base.name}`
+      scope = { ...s2, note: [`a worktree Buracle Stack did not create; ${how}`, s2.note].filter(Boolean).join('; ') }
+    }
   }
   scope ??= await checkoutScope(facts, ctx.cwd, baseArg)
   if (notes.length > 0) scope.note = [scope.note, ...notes].filter(Boolean).join('; ')

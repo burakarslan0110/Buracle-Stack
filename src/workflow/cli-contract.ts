@@ -12,6 +12,7 @@ export const SKILL_COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   worktree: { subs: ['create', 'branch', 'detect', 'diff', 'cleanup', 'status'] },
   'review-scope': { subs: null },
+  lanes: { subs: ['brief'] },
   project: { subs: ['sync', 'check'] },
   skills: { subs: ['lint', 'list', 'new', 'find', 'add', 'remove', 'update'] },
   rules: { subs: ['lint'] },

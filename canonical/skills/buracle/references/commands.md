@@ -162,6 +162,14 @@ Print the diff range a review should read (base...HEAD)
 buracle review-scope [--slug <slug>] [--base <ref>] [--json]
 ```
 
+## lanes
+
+Lane briefs for workers outside the harness (an orchestrator, another terminal)
+
+```text
+buracle lanes brief <plan-or-contract> [--tasks <n,n>] [--base <ref>] [--out <dir>] [--budget <text>] [--json]
+```
+
 ## consent
 
 Run a command the user approved in the harness's own consent prompt (Codex, H20)

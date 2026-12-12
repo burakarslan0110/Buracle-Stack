@@ -14,7 +14,8 @@ Prints {mode, base_ref, diff_range, warning?} for the review of the current work
   working-tree  uncommitted changes are part of the work: 'git diff <diff_range>' compares that
                 commit with the working tree; untracked files are listed separately
 The base is the worktree's base branch, else the base 'buracle worktree branch' recorded for the
-current branch (or for --slug), else the closest merge-base among origin/HEAD's branch,
+current branch (or for --slug), else, in a worktree Buracle Stack did not create (an
+orchestrator's, git worktree add), the ref its branch was created from (reflog), else the closest merge-base among origin/HEAD's branch,
 init.defaultBranch, main, master, origin/main, origin/master, develop and trunk. --base <ref>
 replaces it (a branch, tag or commit; exit 1 when it does not exist). Use diff_range verbatim
 (git diff <diff_range>). A warning means the range is probably wrong or empty: resolve it before

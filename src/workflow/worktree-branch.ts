@@ -5,7 +5,7 @@ import { isValidSlug } from './plan-file'
 import { loadState, type ResolvedSession } from './session-store'
 import { acquireRepoLock, git, gitError, mergeBase, porcelain, refExists, repoFacts, revCount, type RepoFacts } from './gitx'
 import { fail, ok, type CmdResult, type WorkflowCtx } from './result'
-import { PREFIXES, defaultBranches, metaForCheckout, type Prefix } from './worktree'
+import { PREFIXES, defaultBranchNames, defaultBranches, externalBase, isExternalWorktree, metaForCheckout, type Prefix } from './worktree'
 
 export interface BranchRecord {
   v: 1
@@ -92,6 +92,17 @@ export async function worktreeBranch(slugArg: string | undefined, o: { base?: st
     const current = facts.branch !== undefined ? branchRecordFor(facts.commonDir, facts.branch) : undefined
     if (current !== undefined && current.slug === slug) {
       return result(current, false, { switched: false }, [`Already on ${current.branch} (created from ${current.base}).`])
+    }
+    if (facts.branch !== undefined && isExternalWorktree(facts) && !(await defaultBranchNames(facts.top)).includes(facts.branch)) {
+      // A worktree something else made (an orchestrator, git worktree add) already isolates the work on its own
+      // branch, which that tool merges: record the branch and its base, and switch nothing.
+      const found = baseArg !== undefined ? { name: baseArg, source: 'flag' } : await externalBase(facts)
+      const baseRef = found?.name ?? facts.head
+      const mb = found !== undefined ? await mergeBase(facts.top, 'HEAD', found.name) : undefined
+      const rec: BranchRecord = { v: 1, slug, prefix, branch: facts.branch, base: baseRef, baseCommit: mb ?? facts.head, createdAt: ctx.now, ...(planPath !== undefined ? { planPath } : {}), ...(found === undefined || found.source === 'closest' ? { assumed: true } : {}) }
+      writeRecord(facts.commonDir, rec)
+      const warn = found === undefined ? [`no base was found for ${facts.branch}; recorded HEAD. Re-run with --base <ref> to correct it`] : found.source === 'closest' ? [`${facts.branch}'s reflog does not say where it was created from; assuming ${found.name}. Re-run with --base <ref> to correct it`] : []
+      return result(rec, false, { switched: false, adopted: true, external: true }, [`This worktree (${facts.top}) is already on its own branch ${facts.branch}; recorded it with base ${rec.base} and switched nothing.`], warn)
     }
     if (current === undefined && facts.branch !== undefined && mine.test(facts.branch)) {
       const guess = baseArg !== undefined ? { name: baseArg, mb: (await git(facts.top, ['rev-parse', baseArg], { readOnly: true })).out } : await closestDefault(facts)

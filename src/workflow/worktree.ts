@@ -84,6 +84,50 @@ export async function defaultBranches(cwd: string): Promise<string[]> {
   return out
 }
 
+/** Where a branch's base came from: its reflog's creation entry, or the closest of the usual base branches. */
+export interface ExternalBase { name: string, source: 'reflog' | 'closest' }
+
+/** The ref `branch` was created from, read from the first entry of its reflog ("branch: Created from <ref>"). */
+export async function createdFrom(cwd: string, branch: string): Promise<string | undefined> {
+  const r = await git(cwd, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--'], { readOnly: true })
+  if (!r.ok || r.out === '') return undefined
+  const first = r.out.split('\n').filter(l => l.trim() !== '').pop() ?? ''
+  const m = /^branch: Created from (\S+)\s*$/.exec(first.trim())
+  const from = m?.[1]?.replace(/^refs\/heads\//, '')
+  if (from === undefined || from === 'HEAD' || from === branch || from.startsWith('-')) return undefined
+  return await refExists(cwd, from) ? from : undefined
+}
+
+/**
+ * The base of a worktree Buracle Stack did not create (an orchestrator's, an IDE's or a plain `git worktree add`):
+ * the ref its branch was created from, else the closest by merge base of the default branches and the branch the
+ * main checkout is on. Undefined on a detached HEAD with none of them related.
+ */
+export async function externalBase(facts: RepoFacts): Promise<ExternalBase | undefined> {
+  if (facts.branch !== undefined) {
+    const from = await createdFrom(facts.top, facts.branch)
+    if (from !== undefined) return { name: from, source: 'reflog' }
+  }
+  const main = (await listWorktrees(facts.mainRoot)).find(e => e.path === realish(facts.mainRoot))?.branch
+  const names = [...new Set([...(await defaultBranches(facts.top)), ...(main !== undefined ? [main] : [])])].filter(n => n !== facts.branch)
+  let best: { name: string, ahead: number } | undefined
+  for (const name of names) {
+    const mb = await git(facts.top, ['merge-base', 'HEAD', name], { readOnly: true })
+    if (!mb.ok || mb.out === '') continue
+    const n = await git(facts.top, ['rev-list', '--count', `${mb.out}..HEAD`], { readOnly: true })
+    const ahead = n.ok && /^\d+$/.test(n.out) ? Number(n.out) : undefined
+    if (ahead !== undefined && (best === undefined || ahead < best.ahead)) best = { name, ahead }
+  }
+  return best !== undefined ? { name: best.name, source: 'closest' } : undefined
+}
+
+/** A linked worktree of the repository that Buracle Stack's own bookkeeping does not know. */
+export function isExternalWorktree(facts: RepoFacts): boolean {
+  if (!facts.linked || metaForCheckout(facts) !== undefined) return false
+  const rel = relative(worktreeRoot(facts), facts.top)
+  return rel === '' || rel.startsWith('..') || isAbsolute(rel) || rel.includes('/') || !isValidSlug(rel)
+}
+
 export async function resolveMeta(facts: RepoFacts, slug: string, entries?: WorktreeEntry[]): Promise<WorktreeMeta | undefined> {
   const m = readMeta(facts.commonDir, slug)
   if (m !== undefined) return m
@@ -241,11 +285,15 @@ export async function worktreeDetect(ctx: WorkflowCtx, s: ResolvedSession | unde
       if (rel !== '' && !rel.startsWith('..') && !rel.includes('/') && isValidSlug(rel)) m = await resolveMeta(facts, rel)
     }
     if (m !== undefined) {
-      Object.assign(data, { inWorktree: true, path: facts.top, branch: facts.branch ?? m.branch, base: m.base, slug: m.slug, ...(m.inferred ? { inferred: true } : {}) })
+      Object.assign(data, { inWorktree: true, managed: true, path: facts.top, branch: facts.branch ?? m.branch, base: m.base, slug: m.slug, ...(m.inferred ? { inferred: true } : {}) })
       lines.push(`In plan worktree '${m.slug}': ${facts.top} on ${facts.branch ?? m.branch} (base ${m.base}).`)
     } else {
       data['linked'] = { path: facts.top, branch: facts.branch ?? null }
-      lines.push(`In a linked worktree that Buracle Stack does not manage: ${facts.top}.`)
+      const base = await externalBase(facts)
+      // Something else made this worktree (an orchestrator, an IDE, git worktree add): it isolates the work, so
+      // the workflows keep using it and create none of their own.
+      Object.assign(data, { inWorktree: true, managed: false, path: facts.top, branch: facts.branch ?? null, base: base?.name ?? null, ...(base !== undefined ? { baseSource: base.source } : {}) })
+      lines.push(`In a worktree that Buracle Stack did not create: ${facts.top}${facts.branch !== undefined ? ` on ${facts.branch}` : ' (detached HEAD)'}${base !== undefined ? ` (base ${base.name}, from ${base.source === 'reflog' ? "the branch's reflog" : 'the closest default branch'})` : ' (no base found; pass --base where a command takes one)'}. Work here; no worktree of your own is needed.`)
     }
   } else {
     lines.push(`Not in a plan worktree (main checkout ${facts.mainRoot}${facts.branch !== undefined ? ` on ${facts.branch}` : ''}).`)
