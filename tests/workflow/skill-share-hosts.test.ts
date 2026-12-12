@@ -8,11 +8,12 @@ import { createBuracleExtension as piExtension } from '../../src/adapters/pi/run
 import { getAdapter, type AdapterContext } from '../../src/adapters/registry'
 import { defaultConfig } from '../../src/core/config'
 import { HARNESSES, harnessProfile, type Harness } from '../../src/core/harness/index'
+import { SHARE_OFFERS_PER_KEY } from '../../src/core/skill-share'
 import type { WorkspaceInfo } from '../../src/core/workspace'
 import { loadCanonicalSync } from '../../src/engine/canonical'
 import * as paths from '../../src/engine/paths'
 import { BUILT } from '../helpers/built-harness'
-import { withSandbox } from '../helpers/sandbox'
+import { withEnv, withSandbox } from '../helpers/sandbox'
 import * as omp from '../adapters/omp/fakes'
 import { fakeMemory, fakeServerContext, testBaked } from '../adapters/opencode/helpers'
 import * as pi from '../adapters/pi/fakes'
@@ -23,7 +24,7 @@ import * as pi from '../adapters/pi/fakes'
 
 const REPO = join(import.meta.dir, '..', '..')
 const SID = '019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b'
-const MARK = 'Buracle Stack skill sharing, asked once per skill.'
+const MARK = 'Buracle Stack skill sharing: these skills wait for the user\'s answer'
 const canonical = loadCanonicalSync(join(REPO, 'canonical'))
 const ctx = (): AdapterContext => ({ repoRoot: REPO, config: defaultConfig(), canonical, paths, buracleBin: paths.shimPath() })
 const noProject = (cwd: string): WorkspaceInfo => ({ cwd, children: [], index: { codegraph: { state: 'off' }, semble: { state: 'off' } } })
@@ -90,15 +91,20 @@ describe('skill sharing: the session-start question on every harness', () => {
   })
 
   for (const h of HARNESSES) {
-    test(`${h}: a skill only in Claude Code's folder gets the question once, through ${harnessProfile(h).runtime === 'command' ? 'its SessionStart hook' : 'its in-process runtime'}`, () => withSandbox(async ({ root }) => {
+    test(`${h}: through ${harnessProfile(h).runtime === 'command' ? 'its SessionStart hook' : 'its in-process runtime'}, a lane worker gets no question and uses none up; the question comes again until answered, at most ${SHARE_OFFERS_PER_KEY} times`, () => withSandbox(async ({ root }) => {
       for (const x of HARNESSES) mkdirSync(paths.harnessConfigDir(x), { recursive: true })
       mkdirSync(join(paths.claudeDir(), 'skills', 'solo'), { recursive: true })
       writeFileSync(join(paths.claudeDir(), 'skills', 'solo', 'SKILL.md'), '---\nname: solo\ndescription: Solo does one thing. Use it for solo work.\n---\n\n# Solo\n')
       const cwd = join(root, 'work')
       mkdirSync(cwd, { recursive: true })
-      const first = await sessionContext(h, cwd)
-      expect(first).toContain(MARK)
-      expect(first).toContain('`buracle skills share solo`')
+      for (let i = 0; i < SHARE_OFFERS_PER_KEY + 1; i++) {
+        expect(await withEnv({ BURACLE_ORCHESTRATED: 'worker' }, () => sessionContext(h, cwd))).not.toContain(MARK)
+      }
+      for (let i = 0; i < SHARE_OFFERS_PER_KEY; i++) {
+        const ctxText = await sessionContext(h, cwd)
+        expect(ctxText).toContain(MARK)
+        expect(ctxText).toContain('`buracle skills share solo`')
+      }
       expect(await sessionContext(h, cwd)).not.toContain(MARK)
     }), 30_000)
   }

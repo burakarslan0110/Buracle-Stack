@@ -1,12 +1,67 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { sha256 } from '../engine/fsx'
 import * as paths from '../engine/paths'
 
-// The file side of a skill's audit and its content hash, shared by `skills add` and the skill sharing. It loads no
-// YAML parser: the sharing's session-start check runs in every hook process, so the caller reads the frontmatter.
+// The one walk of a skill folder that its audit, its content hash and a share's copy all read, so the three never see
+// different trees. It loads no YAML parser: the sharing's session-start check runs in every hook process, so the caller
+// reads the frontmatter.
 
 export interface SkillAudit { scripts: string[], warnings: string[], allowedTools?: string }
+
+/** A regular file of the skill. */
+export interface SkillFile { rel: string, abs: string, mode: number, size: number, mtimeMs: number }
+/** A link inside the skill: never followed. `real` is where it leads (undefined when it leads nowhere); `inside` when that is within the skill. */
+export interface SkillLink { rel: string, abs: string, target: string, real?: string, inside: boolean }
+export interface SkillTree { root: string, files: SkillFile[], links: SkillLink[] }
+
+const SKIP = new Set(['.git', 'node_modules'])
+
+function realOrUndefined(p: string): string | undefined {
+  try { return realpathSync(p) } catch { return undefined }
+}
+
+function within(root: string, p: string): boolean {
+  return p === root || p.startsWith(root.endsWith(sep) ? root : root + sep)
+}
+
+/**
+ * The files and links of a skill folder. The folder itself may be a link (discovery finds some skills that way); a link
+ * inside it is recorded and never followed, so a link to `~/.ssh` is not read and a link that loops ends nothing.
+ */
+export function skillTree(dir: string): SkillTree {
+  const root = realOrUndefined(dir) ?? dir
+  const out: SkillTree = { root, files: [], links: [] }
+  const walk = (abs: string, rel: string): void => {
+    let names: string[] = []
+    try { names = readdirSync(abs).sort() } catch { return }
+    for (const n of names) {
+      if (SKIP.has(n)) continue
+      const a = join(abs, n)
+      const r = rel === '' ? n : `${rel}/${n}`
+      let st
+      try { st = lstatSync(a) } catch { continue }
+      if (st.isSymbolicLink()) {
+        let target = ''
+        try { target = readlinkSync(a) } catch {  }
+        const real = realOrUndefined(a)
+        out.links.push({ rel: r, abs: a, target, ...(real !== undefined ? { real } : {}), inside: real !== undefined && within(root, real) })
+      } else if (st.isDirectory()) walk(a, r)
+      else if (st.isFile()) out.files.push({ rel: r, abs: a, mode: st.mode, size: st.size, mtimeMs: st.mtimeMs })
+    }
+  }
+  walk(root, '')
+  return out
+}
+
+/** The links of a skill that lead outside it or nowhere: a share refuses such a skill. */
+export function escapingLinks(tree: SkillTree): SkillLink[] {
+  return tree.links.filter(l => !l.inside)
+}
+
+export function walkFiles(dir: string): string[] {
+  return skillTree(dir).files.map(f => f.rel)
+}
 
 const TEXT_FILE = /\.(?:md|txt|sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1|yaml|yml|json|toml)$/i
 const AUDIT_RULES: Array<{ re: RegExp, what: string }> = [
@@ -21,22 +76,6 @@ const AUDIT_RULES: Array<{ re: RegExp, what: string }> = [
   { re: /\bnc\b[^\n]*-e\b|\/dev\/tcp\//i, what: 'reverse shell pattern' },
 ]
 
-export function walkFiles(dir: string, rel = ''): string[] {
-  const out: string[] = []
-  let names: string[] = []
-  try { names = readdirSync(dir).sort() } catch { return out }
-  for (const n of names) {
-    if (n === '.git' || n === 'node_modules') continue
-    const abs = join(dir, n)
-    let st
-    try { st = lstatSync(abs) } catch { continue }
-    const r = rel === '' ? n : `${rel}/${n}`
-    if (st.isDirectory()) out.push(...walkFiles(abs, r))
-    else if (st.isFile()) out.push(r)
-  }
-  return out
-}
-
 /** The `allowed-tools` value of a parsed frontmatter, as one line, or undefined. */
 export function allowedToolsOf(fm: Readonly<Record<string, unknown>>): string | undefined {
   const at = fm['allowed-tools']
@@ -45,37 +84,43 @@ export function allowedToolsOf(fm: Readonly<Record<string, unknown>>): string | 
   return undefined
 }
 
-/** The scripts a skill may run and its suspicious lines; `allowedTools` comes from the caller's frontmatter read. */
-export function auditSkillFiles(dir: string, allowedTools: string | undefined): SkillAudit {
+/** The scripts a skill may run, its links that leave it, and its suspicious lines; `allowedTools` comes from the caller's frontmatter read. */
+export function auditSkillFiles(dir: string, allowedTools: string | undefined, tree: SkillTree = skillTree(dir)): SkillAudit {
   const audit: SkillAudit = { scripts: [], warnings: [] }
   if (allowedTools !== undefined) audit.allowedTools = allowedTools
-  for (const rel of walkFiles(dir)) {
-    const abs = join(dir, rel)
-    let mode = 0
-    try { mode = statSync(abs).mode } catch { continue }
-    if (rel.startsWith('scripts/') || (mode & 0o111) !== 0 || /\.(?:sh|bash|zsh|py|rb|pl|ps1|js|mjs|cjs|ts)$/i.test(rel)) audit.scripts.push(rel)
-    if (!TEXT_FILE.test(rel)) continue
+  for (const l of escapingLinks(tree)) {
+    audit.warnings.push(`${l.rel}: a link ${l.real !== undefined ? `to ${tilde(l.real)}, outside the skill` : `to ${l.target}, which leads nowhere`}`)
+  }
+  for (const f of tree.files) {
+    if (f.rel.startsWith('scripts/') || (f.mode & 0o111) !== 0 || /\.(?:sh|bash|zsh|py|rb|pl|ps1|js|mjs|cjs|ts)$/i.test(f.rel)) audit.scripts.push(f.rel)
+    if (!TEXT_FILE.test(f.rel) || f.size > 512 * 1024) continue
     let text: string
-    try { if (statSync(abs).size > 512 * 1024) continue; text = readFileSync(abs, 'utf8') } catch { continue }
+    try { text = readFileSync(f.abs, 'utf8') } catch { continue }
     const lines = text.split('\n')
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] as string
-      for (const rule of AUDIT_RULES) if (rule.re.test(line)) audit.warnings.push(`${rel}:${i + 1}: ${rule.what}`)
+      for (const rule of AUDIT_RULES) if (rule.re.test(line)) audit.warnings.push(`${f.rel}:${i + 1}: ${rule.what}`)
     }
   }
   if (audit.allowedTools !== undefined) audit.warnings.unshift(`SKILL.md: allowed-tools grants ${audit.allowedTools} without a prompt in Claude Code`)
   return audit
 }
 
-export function skillTreeHash(dir: string): string {
+/** The content hash: every file's path, exec bit and bytes, and every link's path and target. */
+export function skillTreeHash(dir: string, tree: SkillTree = skillTree(dir)): string {
   const parts: string[] = []
-  for (const rel of walkFiles(dir)) {
-    const abs = join(dir, rel)
-    let mode = 0
-    try { mode = statSync(abs).mode & 0o111 } catch { continue }
-    parts.push(`${rel}\0${mode}\0${sha256(readFileSync(abs))}`)
+  for (const f of tree.files) {
+    let bytes: Uint8Array
+    try { bytes = readFileSync(f.abs) } catch { continue }
+    parts.push(`${f.rel}\0${f.mode & 0o111}\0${sha256(bytes)}`)
   }
+  for (const l of tree.links) parts.push(`${l.rel}\0link\0${l.target}`)
   return sha256(parts.join('\n'))
+}
+
+/** A cheap fingerprint of the tree: paths, sizes and times, no file read. */
+export function skillTreeStamp(tree: SkillTree): string {
+  return sha256([...tree.files.map(f => `${f.rel}\0${f.size}\0${f.mtimeMs}`), ...tree.links.map(l => `${l.rel}\0link\0${l.target}`)].join('\n'))
 }
 
 export function tilde(p: string): string {

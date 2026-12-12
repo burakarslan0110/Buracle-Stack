@@ -37,8 +37,11 @@ export interface ShareAnswer {
   at: number
   /** The path of the original the answer was about. */
   source?: string
-  /** A yes wrote a copy (not only links), so a change of the source needs another share to reach the copy. */
-  copy?: boolean
+  /**
+   * The content hash of the source when a share last wrote a copy of it, kept apart from the answer: a no to a refresh
+   * leaves the copy outdated, and a later change still has to reach it.
+   */
+  copyHash?: string
 }
 
 export interface ShareKnown {
@@ -140,14 +143,25 @@ export function classifySkills(folders: readonly ShareFolder[], entries: readonl
   return { candidates, skipped }
 }
 
-/** Where a candidate stands, given its content hash now and the user's last answer. */
+/** Where a candidate stands, given its content hash now, the user's last answer and the hash of the copy a share wrote. */
 export function shareStatus(c: Pick<ShareCandidate, 'lacks' | 'targets'>, hash: string, answer: ShareAnswer | undefined, userClash: boolean): ShareStatus {
   // Two different skills under one name, or a lacking harness whose folder already holds something else by that name.
   if (userClash || (c.lacks.length > 0 && c.targets.length === 0)) return 'clash'
   if (answer?.answer === 'no') return answer.hash === hash ? 'declined' : 'changed'
-  if (c.lacks.length === 0) return answer?.answer === 'yes' && answer.copy === true && answer.hash !== hash ? 'changed' : 'shared'
+  if (c.lacks.length === 0) return answer?.copyHash !== undefined && answer.copyHash !== hash ? 'changed' : 'shared'
   return 'new'
 }
+
+/**
+ * The key of one question: the content and the harnesses that lack the skill, so a change of either asks again. The
+ * caller hashes it; this is the text.
+ */
+export function offerKeyText(hash: string, lacks: readonly Harness[]): string {
+  return `${hash}|${[...lacks].sort().join(',')}`
+}
+
+/** How often one question (one key) is put to a session before Buracle Stack waits for the user's own `skills scan`. */
+export const SHARE_OFFERS_PER_KEY = 3
 
 /** The user's own entries with this id hold more than one skill: two different folders with one name. */
 export function userClash(c: Pick<ShareCandidate, 'clashes'>, entries: readonly ShareEntry[]): boolean {
@@ -175,7 +189,7 @@ function labels(hs: readonly Harness[]): string {
 export function shareNoteText(items: readonly ShareNoteItem[], more: number): string {
   if (items.length === 0) return ''
   const lines = [
-    'Buracle Stack skill sharing, asked once per skill. Before the user\'s task, or at the first natural pause, ask the user whether to share each skill below with the harnesses that lack it: say where it is, where it would go and the audit. Share nothing without their yes. Record the answer with the command given; a yes lints the skill first (a lint error stops it) and writes through the ownership ledger, so `buracle skills remove <id>` takes the share back and leaves the original:',
+    'Buracle Stack skill sharing: these skills wait for the user\'s answer (until one is recorded, a few sessions get this note). Before the user\'s task, or at the first natural pause, ask the user whether to share each skill below with the harnesses that lack it: say where it is, where it would go and the audit. Share nothing without their yes. Record the answer with the command given; a yes lints the skill first (a lint error stops it) and writes through the ownership ledger, so `buracle skills remove <id>` takes the share back and leaves the original:',
   ]
   for (const it of items) {
     const where = it.targets.map(t => `${t.path} (${t.kind}; ${labels(t.readers)})`).join(', ')

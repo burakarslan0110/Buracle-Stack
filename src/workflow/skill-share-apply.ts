@@ -1,6 +1,6 @@
 import { HARNESSES, harnessesWhere, HARNESS_LABEL, isHarness, type Harness } from '../core/harness/index'
-import { lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { lstatSync, readdirSync, readFileSync, rmdirSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { BuracleConfig } from '../core/config'
 import { SHARE_ID_RE, type ShareCandidate, type ShareStatus, type SkippedSkill } from '../core/skill-share'
 import { applyPlans, readLedgerSync, type Op } from '../engine/txn'
@@ -9,7 +9,8 @@ import { formatFinding, summarize } from './lint'
 import { agentSkills, assetLayout, claudeOnlySkills, claudeSkills, linkPlan } from './project-assets'
 import { fail, ok, partial, type CmdResult, type WorkflowCtx } from './result'
 import { auditSkillDir, tilde, type SkillAudit } from './skill-install'
-import { readShareState, scanShares, SHARE_OWNER, writeShareState, type ScannedSkill, type ShareTargetRecord } from './skill-share'
+import type { SkillTree } from './skill-audit'
+import { escapingText, readShareState, scanShares, SHARE_OWNER, writeShareState, type ScannedSkill, type ShareTargetRecord } from './skill-share'
 import { lintSkillDir } from './skills'
 
 // Skill sharing, the commands: `skills scan`, `skills share` and taking a share back. The shared folder
@@ -20,7 +21,6 @@ import { lintSkillDir } from './skills'
 // `skills remove` and `uninstall` take back exactly what the share wrote.
 
 const PLAN_ID = 'skill-share'
-const SKIP_FILES = new Set(['.git', 'node_modules', '.DS_Store'])
 
 interface SkillCheck { errors: number, warnings: number, findings: string[], audit: SkillAudit }
 
@@ -90,31 +90,23 @@ export async function skillsScan(ctx: WorkflowCtx, config?: Pick<BuracleConfig, 
   }, lines)
 }
 
-function sourceFiles(dir: string, rel = ''): Array<{ rel: string, abs: string }> {
-  const out: Array<{ rel: string, abs: string }> = []
-  let names: string[] = []
-  try { names = readdirSync(join(dir, rel)).sort() } catch { return out }
-  for (const n of names) {
-    if (SKIP_FILES.has(n)) continue
-    const r = rel === '' ? n : `${rel}/${n}`
-    const abs = join(dir, r)
-    let st
-    try { st = statSync(abs) } catch { continue }
-    if (st.isDirectory()) out.push(...sourceFiles(dir, r))
-    else if (st.isFile()) out.push({ rel: r, abs })
-  }
-  return out
-}
-
-/** The file ops of a copy, or undefined when a file is not UTF-8 text: the transaction engine writes text only, so such a skill is shared by a link. */
-function copyOps(src: string, dest: string): Array<Extract<Op, { kind: 'file' }>> | undefined {
-  const ops: Array<Extract<Op, { kind: 'file' }>> = []
-  for (const f of sourceFiles(src)) {
+/**
+ * The ops of a copy, read from the same walk as the hash and the audit: a file op per file, and a link inside the skill
+ * as a relative link inside the copy. Undefined when a file is not UTF-8 text: the transaction engine writes text only,
+ * so such a skill is shared by a link. The caller has refused a skill whose links leave it.
+ */
+function copyOps(tree: SkillTree, dest: string): Op[] | undefined {
+  const ops: Op[] = []
+  for (const f of tree.files) {
     const raw = readFileSync(f.abs)
     const content = raw.toString('utf8')
     if (!Buffer.from(content, 'utf8').equals(raw)) return undefined
-    const exec = (statSync(f.abs).mode & 0o111) !== 0
-    ops.push({ kind: 'file', path: join(dest, f.rel), content, ...(exec ? { mode: 0o755 } : {}), owner: SHARE_OWNER })
+    ops.push({ kind: 'file', path: join(dest, f.rel), content, ...((f.mode & 0o111) !== 0 ? { mode: 0o755 } : {}), owner: SHARE_OWNER })
+  }
+  for (const l of tree.links) {
+    if (!l.inside || l.real === undefined) return undefined
+    const at = join(dest, l.rel)
+    ops.push({ kind: 'symlink', path: at, target: relative(dirname(at), join(dest, relative(tree.root, l.real))), owner: SHARE_OWNER })
   }
   return ops
 }
@@ -137,6 +129,9 @@ function exists(p: string): boolean {
   try { lstatSync(p); return true } catch { return false }
 }
 
+/** The share's own writes put back where the user deleted them: the ledger says the share owns them. */
+const RESTORE = { restore: (op: Op) => op.owner === SHARE_OWNER }
+
 export interface ShareOptions { to?: string[], no?: boolean, dryRun?: boolean, force?: boolean }
 
 export async function skillsShare(id: string | undefined, opts: ShareOptions, ctx: WorkflowCtx, config?: Pick<BuracleConfig, 'harnesses'>): Promise<CmdResult> {
@@ -156,12 +151,14 @@ export async function skillsShare(id: string | undefined, opts: ShareOptions, ct
   const prev = state.skills[id]
   if (opts.no === true) {
     if (opts.dryRun !== true) {
-      state.skills[id] = { ...(prev?.targets !== undefined && prev.targets.length > 0 ? { targets: prev.targets } : {}), ...(prev?.copy === true ? { copy: true } : {}), answer: 'no', hash: s.hash, at: ctx.now, source: s.source }
+      state.skills[id] = { ...(prev?.targets !== undefined && prev.targets.length > 0 ? { targets: prev.targets } : {}), ...(prev?.copyHash !== undefined ? { copyHash: prev.copyHash } : {}), answer: 'no', hash: s.hash, at: ctx.now, source: s.source }
       writeShareState(state)
     }
     return ok({ ok: true, id, answer: 'no', source: s.source, dry_run: opts.dryRun === true }, [`${opts.dryRun === true ? 'would record' : 'recorded'}: ${id} is not shared; Buracle Stack does not ask again unless the skill at ${tilde(s.source)} changes`])
   }
   if (s.status === 'clash') return fail('clash', `${id}: not shared, so nothing is written over another skill: ${s.clashes.length > 0 ? s.clashes.map(tilde).join(', ') : 'every folder that lacks it holds something else by that name'}`, { clashes: s.clashes })
+  // A link inside the skill that leads out of it (to ~/.ssh, say) would carry that folder to every harness.
+  if (s.escaping.length > 0) return fail('link', `${id}: not shared: ${escapingText(s.escaping)}`, { links: s.escaping.map(l => ({ path: l.rel, target: l.target, real: l.real ?? null })) })
   let targets = s.targets
   if (to.length > 0) {
     targets = targets.filter(t => t.readers.some(h => to.includes(h)))
@@ -169,8 +166,8 @@ export async function skillsShare(id: string | undefined, opts: ShareOptions, ct
     const dropped = new Set(s.targets.filter(t => !targets.includes(t)).map(t => t.path))
     targets = targets.map(t => (t.linkTo !== undefined && dropped.has(t.linkTo) ? { ...t, linkTo: s.source } : t))
   }
-  // A changed source after a yes: the copy the share wrote is refreshed, files the source no longer has are removed.
-  const refresh = s.status === 'changed' && prev?.answer === 'yes' ? (prev.targets ?? []).filter(t => t.kind === 'copy') : []
+  // The copies a share wrote that are older than the source, whatever the last answer was: a yes refreshes them.
+  const refresh = prev?.copyHash !== undefined && prev.copyHash !== s.hash ? (prev.targets ?? []).filter(t => t.kind === 'copy' && !targets.some(x => resolve(x.path) === resolve(t.path))) : []
   if (targets.length === 0 && refresh.length === 0) {
     return ok({ ok: true, id, written: [] }, [to.length > 0 ? `${id}: ${labels(to)} ${to.length === 1 ? 'has' : 'have'} it already or ${to.length === 1 ? 'reads' : 'read'} no folder that lacks it` : `${id}: every harness has it already`])
   }
@@ -178,24 +175,35 @@ export async function skillsShare(id: string | undefined, opts: ShareOptions, ct
   if (check.errors > 0 && opts.force !== true) {
     return { code: 1, data: { ok: false, id, error: 'lint', lint_errors: check.errors }, lines: [], errors: [`${id}: ${check.errors} lint error(s); fix the skill or pass --force:`, ...check.findings] }
   }
+  // Two steps: first take away what this share owns at a target that changes kind (the files of a copy that becomes a
+  // link, the link a copy replaces: files written under it would land in the original), then write.
+  const clear: Op[] = []
   const ops: Op[] = []
   const written: ShareTargetRecord[] = []
   const notes: string[] = []
+  const copy = copyOps(s.tree, '')
+  const linkPaths: string[] = []
   for (const t of [...refresh.map(r => ({ path: r.path })), ...targets.filter(t => t.kind === 'copy')]) {
-    const files = copyOps(s.real, t.path)
-    if (files === undefined) {
+    const own = ownedUnder(t.path)
+    if (copy === undefined) {
+      for (const k of own) if (k !== resolve(t.path)) clear.push({ kind: 'remove', path: k, owner: SHARE_OWNER })
       ops.push({ kind: 'symlink', path: t.path, target: s.source, owner: SHARE_OWNER })
+      linkPaths.push(t.path)
       written.push({ path: t.path, kind: 'link' })
       notes.push(`${tilde(t.path)} is a link to ${tilde(s.source)}: the skill holds a file that is not text, which only a link carries`)
       continue
     }
-    const keep = new Set(files.map(f => resolve(f.path)))
-    for (const k of ownedUnder(t.path)) if (!keep.has(k)) ops.push({ kind: 'remove', path: k, owner: SHARE_OWNER })
+    if (own.includes(resolve(t.path))) clear.push({ kind: 'remove', path: resolve(t.path), owner: SHARE_OWNER })
+    const files = copyOps(s.tree, t.path) as Op[]
+    const keep = new Set(files.map(f => resolve((f as { path: string }).path)))
+    for (const k of own) if (k !== resolve(t.path) && !keep.has(k)) ops.push({ kind: 'remove', path: k, owner: SHARE_OWNER })
     ops.push(...files)
     written.push({ path: t.path, kind: 'copy' })
   }
   for (const t of targets.filter(x => x.kind === 'link')) {
+    for (const k of ownedUnder(t.path)) if (k !== resolve(t.path)) clear.push({ kind: 'remove', path: k, owner: SHARE_OWNER })
     ops.push({ kind: 'symlink', path: t.path, target: t.linkTo ?? s.source, owner: SHARE_OWNER })
+    linkPaths.push(t.path)
     written.push({ path: t.path, kind: 'link' })
   }
   const describe = (w: ShareTargetRecord, dry: boolean): string => {
@@ -210,13 +218,21 @@ export async function skillsShare(id: string | undefined, opts: ShareOptions, ct
   if (opts.dryRun === true) {
     return ok({ ok: true, id, dry_run: true, source: s.source, targets: written, audit }, [`would share ${id} from ${tilde(s.source)}:`, ...written.map(w => `  ${describe(w, true)}`), ...notes.map(n => `  ${n}`), ...auditLines])
   }
-  const res = await applyPlans([{ id: PLAN_ID, harness: 'core', ops }])
-  const conflicts = res.conflicts.map(c => c.detail)
-  const failed = res.conflicts.map(c => resolve((c.op as { path?: string }).path ?? ''))
+  const conflicts: string[] = []
+  const failed: string[] = []
+  if (clear.length > 0) {
+    const cleared = await applyPlans([{ id: PLAN_ID, harness: 'core', ops: clear }])
+    for (const c of cleared.conflicts) { conflicts.push(c.detail); failed.push(resolve((c.op as { path?: string }).path ?? '')) }
+    for (const p of linkPaths) pruneEmptyDirs(p)
+  }
+  const res = await applyPlans([{ id: PLAN_ID, harness: 'core', ops }], RESTORE)
+  for (const c of res.conflicts) { conflicts.push(c.detail); failed.push(resolve((c.op as { path?: string }).path ?? '')) }
   const done = written.filter(w => !failed.some(p => p === resolve(w.path) || p.startsWith(resolve(w.path) + sep)))
   const keptTargets = (prev?.targets ?? []).filter(t => !done.some(d => resolve(d.path) === resolve(t.path)))
   const all = [...keptTargets, ...done]
-  state.skills[id] = { answer: 'yes', hash: s.hash, at: ctx.now, source: s.source, ...(all.some(t => t.kind === 'copy') ? { copy: true } : {}), targets: all }
+  const wroteCopy = done.some(d => d.kind === 'copy')
+  const copyHash = wroteCopy ? s.hash : keptTargets.some(t => t.kind === 'copy') ? prev?.copyHash : undefined
+  state.skills[id] = { answer: 'yes', hash: s.hash, at: ctx.now, source: s.source, ...(copyHash !== undefined ? { copyHash } : {}), targets: all }
   writeShareState(state)
   const lines = [`shared ${id} from ${tilde(s.source)} (the original stays where it is):`, ...done.map(w => `  ${describe(w, false)}`), ...notes.map(n => `  ${n}`), ...auditLines]
   lines.push(`The harnesses see it in their next session. Take it back with \`buracle skills remove ${id}\`.`)
@@ -239,7 +255,7 @@ export async function skillsUnshare(id: string, ctx: WorkflowCtx): Promise<CmdRe
   const conflicts = res?.conflicts.map(c => c.detail) ?? []
   const left = (rec.targets ?? []).filter(t => exists(t.path))
   const removed = (rec.targets ?? []).filter(t => !left.includes(t))
-  state.skills[id] = { answer: 'no', hash: rec.hash, at: ctx.now, ...(rec.source !== undefined ? { source: rec.source } : {}), ...(left.length > 0 ? { targets: left } : {}) }
+  state.skills[id] = { answer: 'no', hash: rec.hash, at: ctx.now, ...(rec.source !== undefined ? { source: rec.source } : {}), ...(left.length > 0 ? { targets: left } : {}), ...(rec.copyHash !== undefined && left.some(t => t.kind === 'copy') ? { copyHash: rec.copyHash } : {}) }
   writeShareState(state)
   const lines = [`removed the share of ${id}: ${removed.map(t => tilde(t.path)).join(', ') || 'nothing was left to remove'}`]
   if (rec.source !== undefined) lines.push(`  the original at ${tilde(rec.source)} stays`)
