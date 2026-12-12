@@ -4,6 +4,8 @@ import type { PlanDoc, SessionState, StopGuardResult, StopWhy } from '../../../c
 import { orchestratedSession } from '../../../core/policy/orchestrator'
 import { readTextSync } from '../../../engine/fsx'
 import { loadLedger, updateLedger } from '../../../workflow/ledger'
+import { BUDGET_HANDBACK, budgetView } from '../../../workflow/plan-budget'
+import { readPlanFile } from '../../../workflow/plan-file'
 import { loadState, updateState } from '../../../workflow/session-store'
 import { assetsOptions, startLinkRun } from '../project-assets'
 import { readWorkspace, type PipelineDeps } from './types'
@@ -61,6 +63,16 @@ async function guard(input: StopInput, d: PipelineDeps & StopPorts): Promise<Gua
   return g
 }
 
+/** A spent run budget changes what the guard asks for: no further round, a hand-back through the existing pause. */
+export function budgetSpentNote(state: SessionState | undefined, now: number): string | undefined {
+  const p = state?.plan
+  if (p === undefined || p.type === 'Plan') return undefined
+  const r = readPlanFile(p.path)
+  const v = budgetView(p.path, p.type, r.ok ? r.info : undefined, state, now)
+  if (v.over.length === 0) return undefined
+  return `Buracle Stack: the run budget of this ${v.size} plan is used (${v.over.join('; ')}): ${BUDGET_HANDBACK}.`
+}
+
 /**
  * stop: the project's link run (H28), the stop guard (H08, H11) and, for a stop it lets through, the turn audit
  * (H23). A guard that fails lets the stop through. The audit never forces a round when the host already continues
@@ -73,7 +85,11 @@ export async function stop(input: StopInput, d: PipelineDeps & StopPorts): Promi
   if (!sub) await d.step('H28 project assets', false, () => startLinkRun(readWorkspace(d.ctx, d.harness, sid)?.root, assetsOptions(now, d.assetsSpawn)))
   const g = await d.step('stop guard', { failed: true } as Guard, () => guard(input, d))
   if (g.failed === true) return { decision: { action: 'allow' }, failed: true }
-  if (g.result?.decision.action === 'block') return { decision: g.result.decision, blockedBy: 'guard' }
+  if (g.result?.decision.action === 'block') {
+    const spent = await d.step('plan budget', undefined as string | undefined, () => budgetSpentNote(g.result?.next, now))
+    const decision = spent !== undefined && g.result.decision.action === 'block' ? { ...g.result.decision, reason: `${g.result.decision.reason}\n\n${spent}` } : g.result.decision
+    return { decision, blockedBy: 'guard' }
+  }
   const out: StopResult = { decision: { action: 'allow' } }
   if (g.why !== undefined) out.why = g.why
   const notice = g.result !== undefined && g.before !== undefined ? await d.stopNotice?.(g.result, g.before) : undefined

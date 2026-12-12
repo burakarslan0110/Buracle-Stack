@@ -10,6 +10,7 @@ import {
 import { loadConfigSync } from '../engine/config'
 import { realPath } from '../engine/fsx'
 import { git, mergeBase, porcelain, repoFacts } from './gitx'
+import { BUDGET_HANDBACK, budgetView, updateTally } from './plan-budget'
 import { readPlanFile } from './plan-file'
 import { reviewScope } from './review-scope'
 import type { ResolvedSession } from './session-store'
@@ -189,10 +190,16 @@ export async function planReview(action: string | undefined, o: { role?: string,
     const how = { ...(o.handle !== undefined ? { handle: o.handle } : {}), ...(o.provider !== undefined ? { provider: o.provider } : {}) }
     const next = updateState(s.harness, s.sessionId, st => (st.plan?.path === p.path ? reviewStarted(st, { role, ...how }, ctx.now) : st))
     const rec = reviewOf(next, role)
-    return ok({ ok: true, review: rec !== undefined ? recordView(rec) : null }, [
-      `Recorded: ${rec !== undefined ? reviewLabel(rec) : REVIEW_AGENT_OF[role]} is running.`,
+    updateTally(p.path, ctx.now, next, t => ({ ...t, reviews: t.reviews + 1 }))
+    const pr = readPlanFile(p.path)
+    const v = budgetView(p.path, p.type, pr.ok ? pr.info : undefined, next, ctx.now)
+    const warnings = v.used.reviews > v.limits.reviews
+      ? [`budget: review launch ${v.used.reviews} is past the ${v.limits.reviews} of a ${v.size} run; a further review is only for a fix that added a code path, otherwise ${BUDGET_HANDBACK}`]
+      : []
+    return ok({ ok: true, review: rec !== undefined ? recordView(rec) : null, reviews: { used: v.used.reviews, limit: v.limits.reviews } }, [
+      `Recorded: ${rec !== undefined ? reviewLabel(rec) : REVIEW_AGENT_OF[role]} is running (review launch ${v.used.reviews} of ${v.limits.reviews}, ${v.size} run).`,
       `After a compaction, collect its report instead of launching it again; after triage run 'buracle plan review done --role ${role} --verdict <verdict>'.`,
-    ])
+    ], warnings)
   }
   const verdict = (o.verdict ?? '').toLowerCase() as ReviewVerdict
   if (!REVIEW_VERDICTS.includes(verdict)) return fail('usage', `--verdict must be one of ${REVIEW_VERDICTS.join(', ')}${o.verdict !== undefined ? ` (got '${o.verdict}')` : ''}`)

@@ -5,9 +5,11 @@ import type { CommandIO } from '../router'
 import { parseCommandArgs, strFlag, boolFlag, type FlagKind } from '../../workflow/args'
 import { companionCancel, companionCollect, companionRun, companionStart } from '../../workflow/companion'
 import {
-  planApproveResult, planComplete, planInit, planPause, planRegister, planResume, planSet, planStatus, planUnregister, planValidate, planVerify,
+  planApproveResult, planBudget, planComplete, planInit, planPause, planRegister, planResume, planSet, planStatus, planUnregister, planValidate, planVerify,
 } from '../../workflow/plan'
 import { planAudit } from '../../workflow/plan-audit'
+import { BUDGETS } from '../../workflow/plan-budget'
+import { RUN_SIZES } from '../../workflow/plan-file'
 import { planCapture } from '../../workflow/plan-capture'
 import { planPrepareNative } from '../../workflow/plan-native'
 import { loadConfigSync } from '../../engine/config'
@@ -15,8 +17,16 @@ import { planNotes } from '../../workflow/plan-notes'
 import { planReview } from '../../workflow/plan-review'
 import { emit, isResult, needSession, optionalSession, processCtx, usageError, warnCwdGone, type CmdResult, type WorkflowCtx } from '../../workflow/result'
 
+function budgetTable(): string {
+  const cols = ['hours', 'tasks', 'waves', 'fullChecks', 'reviews', 'fixRounds', 'judgeRounds'] as const
+  const pad = ' '.repeat(26)
+  const head = `${pad}${'size'.padEnd(9)}${cols.map(c => c.padStart(c.length + 1)).join('')}`
+  const rows = RUN_SIZES.map(s => `${pad}${s.padEnd(9)}${cols.map(c => String(BUDGETS[s][c]).padStart(c.length + 1)).join('')}`)
+  return [head, ...rows].join('\n')
+}
+
 export const name = 'plan'
-export const summary = 'Plan contract and state machine (init, capture, validate, register, prepare-native, status, set, pause, resume, complete, approve-result, verify, review, audit, notes)'
+export const summary = 'Plan contract and state machine (init, capture, validate, register, prepare-native, status, budget, set, pause, resume, complete, approve-result, verify, review, audit, notes)'
 export const usage = `Usage: buracle plan <subcommand> [args…] [--json]
 
   init --type feature|bugfix|build --title "<t>" [--slug <s>] [--dir <d>]
@@ -29,7 +39,8 @@ export const usage = `Usage: buracle plan <subcommand> [args…] [--json]
                           (--draft: approved false); never overwrites (-2, -3, …); prints {path};
                           the harness comes from --harness or the session
   validate <path> [--strict]
-                          exit 0 ok · 1 errors · 2 warnings with --strict
+                          exit 0 ok · 1 errors · 2 warnings with --strict; also warns when the
+                          plan has more tasks than its run size allows (budget-tasks)
   register <path> [--phase plan|implement|verify]
                           bind the plan to this session
   prepare-native <path> | --cancel
@@ -39,11 +50,18 @@ export const usage = `Usage: buracle plan <subcommand> [args…] [--json]
                           this file (H12), its frontmatter kept; refused when the file changed
                           in between, then saved beside it instead; --cancel drops the binding
   status                  {plan: {path, slug, type, status, phase, …} | null, status, phase,
-                          tasks: {done, total}, interaction, session}
+                          tasks: {done, total}, interaction, budget, session}; the budget line
+                          shows the run size and active time, tasks, full checks, reviews and
+                          fix (or judge) rounds against its limits, and the time per phase
+  budget [--full-check]   the run budget alone; --full-check records one run of the full suite,
+                          type check and build together; warns when a limit is passed
   set status <PENDING|APPROVED|IN_PROGRESS|COMPLETE|VERIFIED>
   set phase <plan|implement|verify|done>
   set approved <true|false>
   set iterations <n> | set rounds <n> | set worktree <true|false>
+  set size <small|standard|large>
+                          the run size (frontmatter size:, default plan.size) and its budget:
+${budgetTable()}
                           change the plan file's frontmatter and the session state together;
                           'set status COMPLETE' is 'complete', 'set status VERIFIED' and
                           'set phase done' are 'verify' (same checks, same refusals)
@@ -103,7 +121,7 @@ export const usage = `Usage: buracle plan <subcommand> [args…] [--json]
                           lines of the diff review-scope picks (--slug as there); --done marks
                           the notes you applied. No notes is never an approval. Exit 0 · 1 error
 
-Session (register, prepare-native, status, set, pause, resume, complete, approve-result, verify, review, unregister; optional for init, capture, audit and notes): --session <id> wins
+Session (register, prepare-native, status, budget, set, pause, resume, complete, approve-result, verify, review, unregister; optional for init, capture, audit and notes): --session <id> wins
 (harness from --harness or the environment). Otherwise the ids each harness sets: BURACLE_SESSION_ID
 with BURACLE_HARNESS, CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or CODEX_THREAD_ID (a Codex subagent
 thread maps to its root session), OPENCODE_SESSION_ID, OMP_SESSION_ID. When several harnesses set
@@ -120,6 +138,7 @@ const SPECS: Record<string, Record<string, FlagKind>> = {
   register: { phase: 'string', ...SESSION },
   'prepare-native': { cancel: 'bool', ...SESSION },
   status: SESSION,
+  budget: { 'full-check': 'bool', ...SESSION },
   set: SESSION,
   pause: { kind: 'string', reason: 'string', ...SESSION },
   resume: SESSION,
@@ -229,6 +248,7 @@ export async function runPlan(argv: string[], io: CommandIO, ctx: WorkflowCtx): 
     case 'register': return out(await planRegister(pos[0], strFlag(flags, 'phase'), ctx, s))
     case 'prepare-native': return out(planPrepareNative(pos[0], { cancel: boolFlag(flags, 'cancel') }, loadConfigSync().config.plan, ctx, s))
     case 'status': return out(planStatus(ctx, s))
+    case 'budget': return out(planBudget({ fullCheck: boolFlag(flags, 'full-check') }, ctx, s))
     case 'review': {
       const o: { role?: string, handle?: string, provider?: string, verdict?: string, slug?: string } = {}
       for (const k of ['role', 'handle', 'provider', 'verdict'] as const) { const v = strFlag(flags, k); if (v !== undefined) o[k] = v }

@@ -30,10 +30,20 @@ export interface PlanInfo {
   phase?: Phase
   iterations?: number
   rounds?: number
+  size?: RunSize
   created?: string
   title?: string
   tasks: TaskProgress
   problems: string[]
+}
+
+export const RUN_SIZES = ['small', 'standard', 'large'] as const
+export type RunSize = typeof RUN_SIZES[number]
+
+export function normalizeSize(x: unknown): RunSize | undefined {
+  if (typeof x !== 'string') return undefined
+  const l = x.trim().toLowerCase()
+  return (RUN_SIZES as readonly string[]).includes(l) ? l as RunSize : undefined
 }
 
 export function normalizeStatus(x: unknown): PlanStatus | undefined {
@@ -213,6 +223,9 @@ export function analyzePlan(markdown: string): PlanInfo {
   if (it !== undefined) info.iterations = it
   const rounds = nonNegInt(d['rounds'])
   if (rounds !== undefined) info.rounds = rounds
+  const size = normalizeSize(d['size'])
+  if (size !== undefined) info.size = size
+  else if (d['size'] !== undefined && d['size'] !== null) problems.push(`invalid size ${JSON.stringify(d['size'])} (small, standard or large)`)
   if (d['created'] !== undefined && d['created'] !== null) info.created = String(d['created'])
   const title = planTitle(fm.body)
   if (title !== undefined) info.title = title

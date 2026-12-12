@@ -25,6 +25,7 @@ plan:
   goalVerification: true
   modelSwitch: "off"
   nativePlanMode: "off"
+  size: standard
 
 checkers:
   enabled: true

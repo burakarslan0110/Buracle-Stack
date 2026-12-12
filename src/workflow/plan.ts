@@ -13,11 +13,12 @@ import type { ResolvedSession } from './session-store'
 import { loadState, updateState } from './session-store'
 import { parseFrontmatter } from '../core/frontmatter'
 import {
-  PHASES, SETTABLE_STATUSES, analyzePlan, isValidSlug, localDate, normalizePhase, normalizeStatus, parseBool,
+  PHASES, RUN_SIZES, SETTABLE_STATUSES, analyzePlan, isValidSlug, localDate, normalizePhase, normalizeSize, normalizeStatus, parseBool,
   planSections, readPlanFile, sectionFilled, slugFromPlanPath, slugFromTitle, updateFrontmatterText, writePlanHeader,
-  type HeaderValue, type Phase, type PlanInfo,
+  type HeaderValue, type Phase, type PlanInfo, type RunSize,
 } from './plan-file'
 import { syncFlowFromPlan } from './flow'
+import { BUDGET_HANDBACK, budgetJson, budgetLines, budgetView, budgetWarnings, loopCapReached, sizeOf, BUDGETS, updateTally } from './plan-budget'
 import { shownPath } from './plan-capture'
 import { reviewWarnings, reviewsView } from './plan-review'
 import { fail, isResult, ok, partial, sessionJson, type CmdResult, type WorkflowCtx } from './result'
@@ -150,6 +151,21 @@ export async function planInit(o: { type?: string, title?: string, slug?: string
   return fail('exists', `50 plan files named ${created}-${baseSlug}*.md already exist in ${dir}; pass --slug`)
 }
 
+function budgetFindings(info: PlanInfo): Finding[] {
+  if (info.type === 'Plan' || info.type === undefined) return []
+  const out: Finding[] = []
+  if (info.frontmatter['size'] !== undefined && info.size === undefined) {
+    out.push({ level: 'warning', code: 'budget-size', message: `size must be small, standard or large (got ${JSON.stringify(info.frontmatter['size'])}); set it with 'buracle plan set size <s>'` })
+  }
+  const { size } = sizeOf(info)
+  const max = BUDGETS[size].tasks
+  if (info.tasks.total > max) {
+    const larger = size === 'small' ? 'standard' : size === 'standard' ? 'large' : undefined
+    out.push({ level: 'warning', code: 'budget-tasks', message: `${info.tasks.total} tasks are more than the ${max} of a ${size} run: ${larger !== undefined ? `set 'size: ${larger}' when the change is that big, or ` : ''}split the work into sequential plans` })
+  }
+  return out
+}
+
 export function planValidate(pathArg: string | undefined, strict: boolean, ctx: WorkflowCtx): CmdResult {
   if (pathArg === undefined) return fail('usage', 'missing <path>: buracle plan validate <path> [--strict] [--json]')
   const path = resolve(ctx.cwd, pathArg)
@@ -161,6 +177,7 @@ export function planValidate(pathArg: string | undefined, strict: boolean, ctx: 
   } catch (e) {
     return fail('validator_unavailable', `the plan validator failed: ${e instanceof Error ? e.message : String(e)}`, { path })
   }
+  findings.push(...budgetFindings(r.info))
   const errors = findings.filter(f => f.level === 'error').length
   const warnings = findings.filter(f => f.level === 'warning').length
   const code = errors > 0 ? 1 : strict && warnings > 0 ? 2 : 0
@@ -230,6 +247,7 @@ export async function planRegister(pathArg: string | undefined, phaseArg: string
   }
   if (replaced !== undefined && replaced.status !== 'VERIFIED') warnings.push(`replaced the earlier binding ${replaced.path} (status ${replaced.status}); run 'buracle plan register ${replaced.path}' to go back to it`)
   const b = next.plan as Binding
+  updateTally(path, ctx.now, next)
   syncFlowFromPlan(s, flowPlan(b, info), ctx.now)
   const view = planView(b, next, info)
   const lines = [
@@ -274,6 +292,12 @@ export function planStatus(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
   ]
   if (info !== undefined && info.tasks.open.length > 0 && info.tasks.open.length <= 12) {
     lines.push(`Open tasks: ${info.tasks.open.map(t => `${t.n}${t.title !== '' ? ` (${t.title})` : ''}`).join(', ')}`)
+  }
+  const budget = budgetView(b.path, b.type, info, state, ctx.now)
+  if (b.type !== 'Plan' && b.status !== 'SAVED') {
+    data['budget'] = budgetJson(budget)
+    lines.push(...budgetLines(budget))
+    if (b.status !== 'VERIFIED') warnings.push(...budgetWarnings(budget))
   }
   const reviews = reviewsView(state)
   if (reviews.length > 0) data['reviews'] = reviews
@@ -484,7 +508,7 @@ export async function planVerify(ctx: WorkflowCtx, s: ResolvedSession, action = 
   return finishTransition(action, b, res, changed, ctx, s, ['Plan VERIFIED; the stop guard releases this run.'], stale)
 }
 
-export const SET_FIELDS = ['status', 'phase', 'approved', 'iterations', 'rounds', 'worktree'] as const
+export const SET_FIELDS = ['status', 'phase', 'approved', 'iterations', 'rounds', 'worktree', 'size'] as const
 export type SetField = typeof SET_FIELDS[number]
 
 export async function planSet(field: string | undefined, value: string | undefined, ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
@@ -497,7 +521,11 @@ export async function planSet(field: string | undefined, value: string | undefin
   let phase: Phase | undefined
   let flag: boolean | undefined
   let count: number | undefined
-  if (f === 'status') {
+  let size: RunSize | undefined
+  if (f === 'size') {
+    size = normalizeSize(value)
+    if (size === undefined) return fail('usage', `size must be one of ${RUN_SIZES.join(', ')} (got '${value}')`)
+  } else if (f === 'status') {
     status = normalizeStatus(value)
     if (status === undefined || !SETTABLE_STATUSES.includes(status)) return fail('usage', `status must be one of ${SETTABLE_STATUSES.join(', ')} (got '${value}')`)
   } else if (f === 'phase') {
@@ -584,6 +612,12 @@ export async function planSet(field: string | undefined, value: string | undefin
       }
       break
     }
+    case 'size': {
+      const to = size as RunSize
+      if (info.size !== to) changed['size'] = { from: info.size ?? null, to }
+      t = { header: info.size !== to ? { size: to } : {}, state: st => st }
+      break
+    }
     case 'worktree': {
       const to = flag as boolean
       const from = info.worktree ?? false
@@ -611,7 +645,29 @@ export async function planSet(field: string | undefined, value: string | undefin
   const locked = f === 'approved' && flag === true ? res.state.approvals?.switches : undefined
   if (locked !== undefined) extra.push(`Locked for this run: ${lockedSwitchesText(locked)} (a later config change does not alter them).`)
   const stale = f === 'approved' && flag === true ? await reviewWarnings('approve', res.state, ctx) : []
-  return finishTransition(`set ${f}`, b, res, changed, ctx, s, extra, stale)
+  const budgetNotes: string[] = []
+  if (f === 'iterations' || f === 'rounds' || f === 'size') {
+    const v = budgetView(b.path, b.type, res.info, res.state, ctx.now)
+    if (f === 'size') extra.push(budgetLines(v)[0] as string)
+    else if (v.over.length === 0 && loopCapReached(v)) extra.push(`This is the last ${f === 'rounds' ? 'judge round' : 'fix round'} a ${v.size} run allows: when it fails again, ${BUDGET_HANDBACK}.`)
+    budgetNotes.push(...budgetWarnings(v))
+  }
+  return finishTransition(`set ${f}`, b, res, changed, ctx, s, extra, [...stale, ...budgetNotes])
+}
+
+export function planBudget(o: { fullCheck?: boolean }, ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
+  const bp = boundPlan(s)
+  if (isResult(bp)) return bp
+  const b = bp.plan
+  const r = readPlanFile(b.path)
+  const info = r.ok ? r.info : undefined
+  if (o.fullCheck === true) {
+    if (isPlanFinished(bp.state)) return refused('budget --full-check', b, [`the plan is ${b.status}; nothing is counted after it is finished`], ctx)
+    updateTally(b.path, ctx.now, bp.state, t => ({ ...t, fullChecks: t.fullChecks + 1 }))
+  }
+  const v = budgetView(b.path, b.type, info, bp.state, ctx.now)
+  const lines = [...(o.fullCheck === true ? [`Recorded full-check run ${v.used.fullChecks} of ${v.limits.fullChecks}.`] : []), ...budgetLines(v)]
+  return ok({ ok: true, plan: b.path, budget: budgetJson(v) }, lines, budgetWarnings(v))
 }
 
 function pauseText(i: Interaction): string {
@@ -652,6 +708,7 @@ export function planPause(kindArg: string | undefined, reason: string | undefine
     if (trimmed !== undefined) i.reason = trimmed
     return { ...st, interaction: i }
   })
+  if (next.plan !== undefined) updateTally(next.plan.path, ctx.now, next)
   const i: Interaction = next.interaction ?? { state: 'running', since: ctx.now }
   const lines = kept !== undefined
     ? [kept.why === 'weaker' ? `Already paused (${pauseText(kept.i)}); a ${kind} pause does not replace it.` : `Already paused (${pauseText(kept.i)}); nothing changed.`]
@@ -665,6 +722,7 @@ export function planResume(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
     return ok({ ok: true, changed: false, interaction: interactionView(state.interaction) }, ['Nothing is paused.'])
   }
   const next = updateState(s.harness, s.sessionId, st => resumePlan(st, ctx.now))
+  if (next.plan !== undefined) updateTally(next.plan.path, ctx.now, next)
   return ok({ ok: true, changed: true, interaction: interactionView(next.interaction) }, [`Resumed${state.plan !== undefined ? ` ${display(state.plan.path, ctx.cwd)}` : ''}.`])
 }
 

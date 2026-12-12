@@ -10,6 +10,7 @@ import type { PlanStatus, PlanType } from '../core/plan/format'
 import { atomicWriteSync, readJsonSafeSync, readTextSync } from '../engine/fsx'
 import { log } from '../engine/log'
 import { sessionDir } from '../engine/paths'
+import { updateTally, withPhase } from './plan-budget'
 import { fail, ok, sessionJson, type CmdResult, type WorkflowCtx } from './result'
 import type { ResolvedSession } from './session-store'
 import { loadState } from './session-store'
@@ -94,7 +95,22 @@ export function flowStartCmd(o: { workflow?: string, title?: string }, ctx: Work
 export function flowPhaseCmd(o: { phase?: string, note?: string }, ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
   if (o.phase === undefined) return fail('usage', 'buracle flow phase <phase>: missing <phase>')
   const phase = o.phase
-  return apply(s, rec => flowPhase(rec, o.note !== undefined ? { phase, note: o.note } : { phase }, ctx.now), 'move')
+  const r = apply(s, rec => flowPhase(rec, o.note !== undefined ? { phase, note: o.note } : { phase }, ctx.now), 'move')
+  if (r.code === 0) notePlanPhase(s, phase, ctx.now)
+  return r
+}
+
+/** Records the phase in the bound plan's run tally (`buracle plan status` shows the time per phase); best effort. */
+function notePlanPhase(s: ResolvedSession, phase: string | undefined, now: number): void {
+  if (phase === undefined) return
+  try {
+    const state = loadState(s.harness, s.sessionId)
+    const p = state.plan
+    if (p === undefined || p.status === 'VERIFIED' || p.status === 'SAVED') return
+    updateTally(p.path, now, state, t => withPhase(t, phase, now))
+  } catch (e) {
+    log('warn', 'recording the plan phase failed', { h: s.harness, sid: s.sessionId, error: e instanceof Error ? e.message : String(e) })
+  }
 }
 
 function countArg(name: string, v: string | undefined): number | string | undefined {
@@ -159,6 +175,7 @@ export function syncFlowFromPlan(s: ResolvedSession, plan: { type: PlanType, sta
   try {
     const r = flowFromPlan(readFlow(s.harness, s.sessionId), plan, now)
     if (r.changed) writeFlow(s.harness, s.sessionId, r.record)
+    notePlanPhase(s, activeFlow(r.record)?.phase?.id ?? plan.phase, now)
   } catch (e) {
     log('warn', 'flow sync from the plan failed', { h: s.harness, sid: s.sessionId, error: e instanceof Error ? e.message : String(e) })
   }

@@ -129,7 +129,7 @@ buracle lsp check [<id>…] [--json]
 
 ## plan
 
-Plan contract and state machine (init, capture, validate, register, prepare-native, status, set, pause, resume, complete, approve-result, verify, review, audit, notes)
+Plan contract and state machine (init, capture, validate, register, prepare-native, status, budget, set, pause, resume, complete, approve-result, verify, review, audit, notes)
 
 ```text
 buracle plan <subcommand> [args…] [--json]

@@ -14,7 +14,7 @@ export interface BuracleConfig {
   guards: { bash: { extraDeny: string[] }, write: { protect: string[] }, redact: boolean }
   plan: {
     stopGuard: boolean, planApproval: boolean, resultApproval: boolean, branchIsolation: boolean
-    questions: boolean, reviews: { plan: boolean, changes: boolean, goal: boolean, companion: CompanionSetting }, goalVerification: boolean, modelSwitch: 'off' | 'manual', nativePlanMode: 'off' | 'on'
+    questions: boolean, reviews: { plan: boolean, changes: boolean, goal: boolean, companion: CompanionSetting }, goalVerification: boolean, modelSwitch: 'off' | 'manual', nativePlanMode: 'off' | 'on', size: 'small' | 'standard' | 'large'
   }
   checkers: { enabled: boolean, languages: string[] }
   memory: { ui: { autostart: boolean }, exclude: string[] }
@@ -45,6 +45,7 @@ export function defaultConfig(): BuracleConfig {
       goalVerification: true,
       modelSwitch: 'off',
       nativePlanMode: 'off',
+      size: 'standard',
     },
     checkers: { enabled: true, languages: ['python', 'typescript', 'javascript', 'go', 'shell', 'dotnet'] },
     memory: {
@@ -117,6 +118,7 @@ const CONFIG_SCHEMA: Schema = {
         goalVerification: bool,
         modelSwitch: { t: 'enum', values: ['off', 'manual'] },
         nativePlanMode: { t: 'enum', values: ['off', 'on'] },
+        size: { t: 'enum', values: ['small', 'standard', 'large'] },
       },
     },
     checkers: { t: 'obj', fields: { enabled: bool, languages: strList } },
