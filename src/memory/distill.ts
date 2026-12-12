@@ -5,7 +5,7 @@ import { isHarness } from '../core/events'
 import { memNoteHarness } from '../core/memory/note'
 import { memTitleSimilarity, memTitleWords } from '../core/memory/query'
 import { memSessionMemoryId } from '../core/memory/session'
-import { spoolDigest } from '../core/memory/spool'
+import { spoolDigest, spoolHasPromptedTurn } from '../core/memory/spool'
 import { redact } from '../core/memory/redact'
 import { memClip, memOneLine } from '../core/memory/text'
 import { DISTILL_BUDGET } from '../core/memory/budgets'
@@ -287,7 +287,8 @@ export async function distillSession(h: Harness, sid: string, opts: DistillOptio
   // with no try spent, instead of falling into no-session-memory retries (PRD R2).
   const d = spoolDigest(readSpool(h, sid))
   const files = rec?.files ?? []
-  if (!d.finalMessage && d.compactions.length === 0) return { ...res, skipped: 'nothing-to-distill' }
+  // The prompts and the touched files are material too: a host that sends no assistant text (AGY) has nothing else.
+  if (!d.finalMessage && d.compactions.length === 0 && !spoolHasPromptedTurn(d)) return { ...res, skipped: 'nothing-to-distill' }
   const sessionId = rec?.memoryId ?? memSessionMemoryId(memNoteHarness(h), sid)
   const ref = slug !== undefined ? projectRef(slug) : undefined
   const session = ref !== undefined ? await getStored(ref, sessionId).catch(() => undefined) : undefined

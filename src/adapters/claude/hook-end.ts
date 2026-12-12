@@ -31,7 +31,8 @@ export async function stop(p: Record<string, unknown>, sid: string, ctx: Adapter
   const last = str(p['last_assistant_message'])
   const sub = isSubagent(p)
   const pd = pipelineDeps(ctx, d)
-  if (last !== undefined && !sub) await spool(pd, sid, [{ ts: now, ev: 'turn', excerpt: last }])
+  // Every main-session turn is spooled, with or without text: it arms the quiet finalizer.
+  if (!sub) await spool(pd, sid, [{ ts: now, ev: 'turn', ...(last !== undefined && last.trim() !== '' ? { excerpt: last } : {}) }])
   const input: StopInput = { harness: H, sessionId: sid, cwd: str(p['cwd']) ?? '', now, hookActive: p['stop_hook_active'] === true, subagent: sub }
   if (last !== undefined) input.lastMessage = last
   // Claude Code names the session's background work in the payload, so a stop that waits for it goes through.

@@ -1,3 +1,4 @@
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ToolCall } from '../../core/events'
 import { classifyTool } from '../../core/events'
@@ -9,7 +10,7 @@ import {
 } from '../shared/command-host/index'
 import { isObj, str, out, type HookOutcome } from '../shared/claude-dialect'
 import { claudeChanges, type FileChange } from '../shared/write-content'
-import { clipBytes, CONTEXT_BUDGET_BYTES, fitParts, type PipelineDeps } from '../shared/pipeline/index'
+import { clipBytes, CONTEXT_BUDGET_BYTES, fitParts, spool, type PipelineDeps } from '../shared/pipeline/index'
 
 const H = 'agy' as const
 /** What a PostToolUse or PreToolUse note may keep waiting for the next model call. */
@@ -175,13 +176,48 @@ async function postToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: str
   return out({})
 }
 
+/** How much of the end of AGY's transcript is read for the last answer. */
+const TRANSCRIPT_TAIL_BYTES = 512 * 1024
+
+/**
+ * The model's last answer, from the transcript the payload names (`transcriptPath`): JSONL steps, where an answer is a
+ * `PLANNER_RESPONSE` step of source `MODEL` with text `content`. Only the file's tail is read; no answer, no text.
+ */
+export function lastModelAnswer(path: string | undefined): string | undefined {
+  if (path === undefined || path === '') return undefined
+  let fd: number | undefined
+  try {
+    const st = statSync(path)
+    if (!st.isFile() || st.size === 0) return undefined
+    const n = Math.min(st.size, TRANSCRIPT_TAIL_BYTES)
+    const buf = Buffer.alloc(n)
+    fd = openSync(path, 'r')
+    readSync(fd, buf, 0, n, st.size - n)
+    const lines = buf.toString('utf8').split('\n')
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let step: unknown
+      try { step = JSON.parse(lines[i] as string) } catch { continue }
+      if (isObj(step) && step['source'] === 'MODEL' && step['type'] === 'PLANNER_RESPONSE') {
+        const text = str(step['content'])
+        if (text !== undefined && text.trim() !== '') return text
+      }
+    }
+    return undefined
+  } catch { return undefined } finally { if (fd !== undefined) closeSync(fd) }
+}
+
 /**
  * Stop fires at the end of every turn. The guard runs for a normal end (`NO_TOOL_CALL`) only: a cancelled or failed
- * turn is not one the model may be pushed to continue. AGY sends no assistant text, so the turn is recorded without it.
+ * turn is not one the model may be pushed to continue. Every turn is spooled (it arms the quiet finalizer), with the
+ * model's last answer from the transcript, since AGY's payload carries no assistant text.
  */
 async function stopHook(d: PipelineDeps, p: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
   const reason = str(p['terminationReason'])
-  if (reason !== undefined && reason !== 'NO_TOOL_CALL') return stopOut()
-  const why = await stopReason(d, { sid, cwd, now, hookActive: p['continuationActive'] === true, backgroundWait: p['fullyIdle'] === false, readOnly: false, spoolTurn: true })
+  const last = lastModelAnswer(str(p['transcriptPath']))
+  if (reason !== undefined && reason !== 'NO_TOOL_CALL') {
+    await spool(d, sid, [{ ts: now, ev: 'turn', ...(last !== undefined ? { excerpt: last } : {}) }])
+    return stopOut()
+  }
+  const why = await stopReason(d, { sid, cwd, now, hookActive: p['continuationActive'] === true, backgroundWait: p['fullyIdle'] === false, readOnly: false, spoolTurn: true, ...(last !== undefined ? { lastMessage: last } : {}) })
   return why !== undefined ? blockOut(why) : stopOut()
 }

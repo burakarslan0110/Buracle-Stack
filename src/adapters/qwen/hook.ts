@@ -57,7 +57,7 @@ async function run(d: PipelineDeps, event: string, p: Record<string, unknown>, s
     }
     case 'Stop': {
       const last = str(p['last_assistant_message'])
-      const reason = await stopReason(d, { sid, cwd, now, hookActive: p['stop_hook_active'] === true, backgroundWait: backgroundWait(last, p['background_tasks'], p['crons']), readOnly: p['permission_mode'] === 'plan', spoolTurn: last !== undefined, ...(last !== undefined ? { lastMessage: last } : {}) })
+      const reason = await stopReason(d, { sid, cwd, now, hookActive: p['stop_hook_active'] === true, backgroundWait: backgroundWait(last, p['background_tasks'], p['crons']), readOnly: p['permission_mode'] === 'plan', spoolTurn: true, ...(last !== undefined ? { lastMessage: last } : {}) })
       return reason !== undefined ? blockOut(reason) : QUIET
     }
     case 'SubagentStop': return subagentStop(d, p, sid, now)

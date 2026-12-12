@@ -113,8 +113,16 @@ export interface SpoolDigest {
 
 export const SPOOL_DIGEST_PROMPTS = 40
 
+/**
+ * A user prompt with its text and a model turn after it: a session of a host whose turn end carries no assistant text
+ * and no token count (AGY) still did work, and its prompts are the material to distill.
+ */
+export function spoolHasPromptedTurn(d: SpoolDigest): boolean {
+  return d.userPrompts.length > 0 && d.turns > 0
+}
+
 export function spoolIsEmptySession(d: SpoolDigest): boolean {
-  return d.compactions.length === 0 && d.finalMessage === undefined && d.tokens === 0
+  return d.compactions.length === 0 && d.finalMessage === undefined && d.tokens === 0 && !spoolHasPromptedTurn(d)
 }
 
 export function spoolDigest(entries: readonly SpoolEntry[]): SpoolDigest {

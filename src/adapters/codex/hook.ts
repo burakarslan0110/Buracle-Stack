@@ -466,7 +466,8 @@ async function onStop(p: Payload, sid: string, cwd: string, ctx: AdapterContext,
   if (last !== undefined && last.trim() !== '') entry.excerpt = last.slice(0, EXCERPT_MAX)
   const model = str(p['model'])
   if (model !== undefined) entry.model = model
-  if (entry.excerpt !== undefined || entry.model !== undefined) await spool(pipelineDeps(ev, ctx, deps), sid, [entry])
+  // Every turn is spooled, with or without text: it arms the quiet finalizer.
+  await spool(pipelineDeps(ev, ctx, deps), sid, [entry])
   await updateTelemetry(deps, ev, p, sid)
   const sub = isSubagentPayload(p)
   const active = p['stop_hook_active'] === true

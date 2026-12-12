@@ -7,7 +7,8 @@ import { harnessProfile } from '../../src/core/harness/index'
 import { createMemoryBridge } from '../../src/adapters/shared/pi-family/memory'
 import { memoryBridge } from '../../src/adapters/opencode/runtime/memory-bridge'
 import { finalizeWhenQuiet } from '../../src/memory/finalize'
-import { sessionRecordFile } from '../../src/memory/layout'
+import { locksDir, sessionRecordFile } from '../../src/memory/layout'
+import { acquireLock } from '../../src/memory/lock'
 import { QUIET_WAIT_MAX_MS, quietMarkerFile, readQuietMarker } from '../../src/memory/quiet'
 import { atomicWriteSync } from '../../src/engine/fsx'
 import { readSessionRecord, sessionStart } from '../../src/memory/session-record'
@@ -60,6 +61,25 @@ describe('the quiet finalizer', () => {
     })
   }, 60_000)
 
+  test('the woken finalizer (`mem finalize --when-quiet`, detached) is bounded by the same watchdog as the session-end one', async () => {
+    await withBrain(async ({ repo }) => {
+      await sessionStart('codex', SID, repo)
+      appendSpool('codex', SID, [{ ts: Date.now(), ev: 'stop', excerpt: 'Done.' }])
+      // Another finalizer holds the session: this one would wait up to 30 s for the lock.
+      const release = await acquireLock(join(locksDir(), `finalize-codex-${SID}.lock`), { heartbeat: true })
+      try {
+        const t = Date.now()
+        const r = await run([process.execPath, join(REPO, 'src', 'cli', 'main.ts'), 'mem', 'finalize', '--harness', 'codex', '--session', SID, '--when-quiet'], {
+          cwd: repo, timeoutMs: 25_000,
+          env: { ...process.env, BURACLE_FINALIZER: '1', BURACLE_FINALIZER_WATCHDOG_MS: '1500', BURACLE_QUIET_FINALIZE_MS: '0', BURACLE_NO_AUTOSTART: '1' },
+        })
+        expect(r.timedOut).toBe(false)
+        expect(r.code).toBe(1)
+        expect(Date.now() - t).toBeLessThan(15_000)
+      } finally { release?.() }
+    })
+  }, 30_000)
+
   test('a session that never goes quiet is not waited for past the bound; the next turn end arms a new wait', async () => {
     await withBrain(async ({ repo }) => {
       await sessionStart('codex', SID, repo)
@@ -82,13 +102,14 @@ describe('the quiet finalizer', () => {
 /**
  * Every harness, from its own entry: a turn end spools a `turn` or `stop` entry, and that arms one detached waiter.
  * Command hooks run as the host runs them (`buracle hook <harness> Stop` with the host's payload); the in-process
- * hosts call their own memory bridge, the code their bundles carry.
+ * hosts call their own memory bridge, the code their bundles carry. The payloads carry no assistant text, and AGY's turn
+ * was cancelled: every main-session turn end arms the waiter, not only one with an answer to spool.
  */
 const STOP_PAYLOAD: Partial<Record<Harness, (sid: string, cwd: string) => Record<string, unknown>>> = {
-  claude: (sid, cwd) => ({ session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Done.' }),
-  codex: (sid, cwd) => ({ session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Done.' }),
-  qwen: (sid, cwd) => ({ session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Done.' }),
-  agy: (sid, cwd) => ({ conversationId: sid, cwd, workspacePaths: [cwd], terminationReason: 'NO_TOOL_CALL', fullyIdle: true }),
+  claude: (sid, cwd) => ({ session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false }),
+  codex: (sid, cwd) => ({ session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false }),
+  qwen: (sid, cwd) => ({ session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false }),
+  agy: (sid, cwd) => ({ conversationId: sid, cwd, workspacePaths: [cwd], terminationReason: 'USER_CANCELLED', fullyIdle: true }),
 }
 
 const IN_PROCESS: Partial<Record<Harness, (sid: string) => Promise<void> | void>> = {
