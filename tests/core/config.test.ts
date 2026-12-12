@@ -161,7 +161,7 @@ describe('mergeConfig', () => {
     })
     expect(merged.routing.strictness).toBe('nudge')
     expect(merged.checkers).toEqual({ enabled: true, languages: ['go'] })
-    expect(merged.memory).toEqual({ ui: { autostart: false }, exclude: [] })
+    expect(merged.memory).toEqual({ ui: { autostart: false }, exclude: [], runners: { withTools: false } })
     expect(merged.update).toEqual({ minReleaseAgeDays: 0 })
     expect(merged.repo).toBe('/src/buracle')
   })

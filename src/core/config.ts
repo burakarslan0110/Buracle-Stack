@@ -17,7 +17,7 @@ export interface BuracleConfig {
     questions: boolean, reviews: { plan: boolean, changes: boolean, goal: boolean, companion: CompanionSetting }, goalVerification: boolean, modelSwitch: 'off' | 'manual', nativePlanMode: 'off' | 'on', size: 'small' | 'standard' | 'large'
   }
   checkers: { enabled: boolean, languages: string[] }
-  memory: { ui: { autostart: boolean }, exclude: string[] }
+  memory: { ui: { autostart: boolean }, exclude: string[], runners?: { withTools: boolean } }
   statusline: { style: 'buracle' | 'full' | 'compact', emoji: boolean }
   skills: { sources: Array<{ name: string, path?: string, git?: string, ref?: string }>, autoload: boolean, share: 'ask' | 'off' }
   update: { minReleaseAgeDays: number }
@@ -51,6 +51,7 @@ export function defaultConfig(): BuracleConfig {
     memory: {
       ui: { autostart: true },
       exclude: [],
+      runners: { withTools: false },
     },
     statusline: { style: 'buracle', emoji: true },
     skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], autoload: true, share: 'ask' },
@@ -124,9 +125,11 @@ const CONFIG_SCHEMA: Schema = {
     checkers: { t: 'obj', fields: { enabled: bool, languages: strList } },
     memory: {
       t: 'obj',
+      optional: ['runners'],
       fields: {
         ui: { t: 'obj', fields: { autostart: bool } },
         exclude: strList,
+        runners: { t: 'obj', fields: { withTools: bool } },
       },
     },
     statusline: {

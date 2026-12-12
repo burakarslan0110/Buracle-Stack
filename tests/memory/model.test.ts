@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runnerBackoffFile } from '../../src/memory/layout'
-import { chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceUntil, choiceWhy, latestModel, rateLimitBlock } from '../../src/memory/model'
+import { chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceUntil, choiceWhy, latestModel, rateLimitBlock, RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from '../../src/memory/model'
 import { markRunnerFailed, RUNNER_FAILED_BACKOFF_MS, RUNNER_MIN_TIME_MS, RUNNER_REFUSED_BACKOFF_MS, RUNNER_UNAVAILABLE_BACKOFF_MS, runnerUnavailable, type ModelRunner } from '../../src/memory/runner'
 import { MEMORY_RUNNER_DIR_PREFIX } from '../../src/memory/spawn'
 import { writeUsageEntries } from '../../src/usage/cache'
@@ -179,6 +179,20 @@ describe('the runner over a choice', () => {
       expect(runnerUnavailable('claude', now + RUNNER_UNAVAILABLE_BACKOFF_MS + 1, { which: onPath })).toBeUndefined()
       const alone = choiceRunner({ picks: [{ harness: 'qwen' }], held: [] }, { harnessRunner: () => failing('qwen: authentication required'), nowMs: () => now })
       expect(await alone('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toMatchObject({ ok: false, unavailable: true })
+    })
+  })
+
+  test('a CLI that keeps its tools (AGY) takes no call unless memory.runners.withTools allows it, and then goes last, even for its own session', async () => {
+    await withSandbox(async () => {
+      const now = Date.now()
+      writeTelemetry('codex', SID, { at: now, modelId: 'gpt-6-luna' })
+      const off = chooseHarnesses({ prefer: 'agy', nowMs: now, which: onPath, withTools: false })
+      expect(off.picks.map(p => p.harness)).toEqual(['codex'])
+      expect(off.held).toEqual([{ harness: 'agy', why: `agy: ${RUNNER_KEEPS_TOOLS_WHY}`, kind: 'cli' }])
+      const on = chooseHarnesses({ prefer: 'agy', nowMs: now, which: onPath, withTools: true })
+      expect(on.picks.map(p => p.harness)).toEqual(['codex', 'agy'])
+      expect(runnersLeftOut({ withTools: false, which: onPath })).toEqual(['agy'])
+      expect(runnersLeftOut({ withTools: true, which: onPath })).toEqual([])
     })
   })
 

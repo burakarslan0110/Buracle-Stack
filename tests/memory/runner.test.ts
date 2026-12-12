@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Harness } from '../../src/core/events'
-import { harnessRunner, RUNNER_ARG_PROMPT_MAX, runnerArgv, runnerErrorText, runnerFailureKind, runnerModelId, sessionModel } from '../../src/memory/runner'
+import { harnessRunner, runnerArgv, runnerDiagnostic, runnerFailureKind, runnerModelId, sessionModel } from '../../src/memory/runner'
 import { writeTelemetry } from '../../src/workflow/session-store'
 import { fakeExe, narrowPath } from '../helpers/fake-exe'
 import { withEnv, withSandbox } from '../helpers/sandbox'
@@ -32,7 +32,7 @@ describe('runner', () => {
   test('each harness runs its own CLI headless, with the model it is given', () => {
     expect(runnerArgv('claude', 'claude-opus-5-5')).toEqual(['claude', '-p', '--model', 'claude-opus-5-5', '--no-session-persistence', '--tools', ''])
     expect(runnerArgv('codex', 'gpt-6-luna')).toEqual(['codex', 'exec', '--model', 'gpt-6-luna', '-c', 'model_reasoning_effort="low"', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-'])
-    expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--disable-slash-commands', '-p'])
+    expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', 'plan', '--sandbox'])
     expect(runnerArgv('opencode', 'opencode/big-pickle')).toEqual(['opencode', 'run', '--agent', 'buracle-memory-runner', '--model', 'opencode/big-pickle'])
     expect(runnerArgv('omp', 'anthropic/claude-opus-5-5')).toEqual(['omp', '-p', '--model', 'anthropic/claude-opus-5-5', '--no-session', '--no-tools', '--no-skills', '--no-rules', '--no-lsp', '--no-title'])
     expect(runnerArgv('codex')).not.toContain('--model')
@@ -99,19 +99,46 @@ describe('runner', () => {
     })
   })
 
-  test('AGY, whose print mode reads no stdin, gets the prompt as its last argument with the model, and answers', async () => {
+  test('AGY gets the prompt on stdin as one stream-json user event, never as an argument, read-only and sandboxed in an empty folder; the answer is its result event', async () => {
     await withSandbox(async sb => {
       const bin = join(sb.root, 'bin')
       const log = join(sb.root, 'log')
       mkdirSync(log)
-      fakeCli(bin, 'agy')
+      fakeExe(join(bin, 'agy'), [
+        "import { join } from 'node:path'",
+        "const log = process.env.FAKE_LOG ?? ''",
+        "fs.writeFileSync(join(log, 'argv'), argv.map(a => a + '\\n').join(''))",
+        "fs.writeFileSync(join(log, 'cwd'), fs.realpathSync.native(process.cwd()) + '\\n')",
+        "fs.writeFileSync(join(log, 'entries'), String(fs.readdirSync('.').length))",
+        "const input = await Bun.stdin.text()",
+        "fs.writeFileSync(join(log, 'stdin'), input)",
+        "const text = JSON.parse(input.trim()).message.content[0].text",
+        "console.log(JSON.stringify({ event: 'init', init: { tools: ['x'] } }))",
+        "console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ANSWER to ' + text } }))",
+      ].join('\n'))
       await withEnv({ PATH: narrowPath(bin), FAKE_LOG: log }, async () => {
         const out = await harnessRunner('agy')('Distill this session.', { ...CALL, model: 'gemini-4-carbon-low' })
-        expect(out).toEqual({ ok: true, text: 'ANSWER from agy\n' })
-        expect(readFileSync(join(log, 'argv'), 'utf8').split('\n').slice(0, -1)).toEqual([...runnerArgv('agy', 'gemini-4-carbon-low').slice(1), 'Distill this session.'])
-        expect(readFileSync(join(log, 'stdin'), 'utf8')).toBe('')
-        const long = await harnessRunner('agy')('x'.repeat(RUNNER_ARG_PROMPT_MAX + 1), CALL)
-        expect(long).toMatchObject({ ok: false, unavailable: true })
+        expect(out).toEqual({ ok: true, text: 'ANSWER to Distill this session.' })
+        const argv = readFileSync(join(log, 'argv'), 'utf8').split('\n').slice(0, -1)
+        expect(argv).toEqual(runnerArgv('agy', 'gemini-4-carbon-low').slice(1))
+        expect(argv).not.toContain('Distill this session.')
+        expect(argv).toEqual(expect.arrayContaining(['--input-format', 'stream-json', '--mode', 'plan', '--sandbox']))
+        expect(JSON.parse(readFileSync(join(log, 'stdin'), 'utf8').trim())).toEqual({ event: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Distill this session.' }] } })
+        const cwd = readFileSync(join(log, 'cwd'), 'utf8').trim()
+        expect(cwd).not.toBe(sb.home)
+        expect(readFileSync(join(log, 'entries'), 'utf8')).toBe('0')
+        expect(existsSync(cwd)).toBe(false)
+      })
+    })
+  })
+
+  test('a stream-json run that ends with an error is a failed answer with its short reason', async () => {
+    await withSandbox(async sb => {
+      const bin = join(sb.root, 'bin')
+      mkdirSync(join(sb.root, 'log'))
+      fakeExe(join(bin, 'agy'), "console.log(JSON.stringify({ event: 'result', result: { status: 'ERROR', response: '', error: 'RESOURCE_EXHAUSTED: quota' } }))")
+      await withEnv({ PATH: narrowPath(bin) }, async () => {
+        expect(await harnessRunner('agy')('p', CALL)).toEqual({ ok: false, text: '', error: 'agy: error: RESOURCE_EXHAUSTED: quota' })
       })
     })
   })
@@ -134,19 +161,22 @@ describe('runner', () => {
     })
   })
 
-  test('a failed CLI that echoes its prompt first is reported by the end of its output; a kill names its signal', async () => {
+  test('a failed CLI that echoes its prompt is reported by its error lines only: no session text reaches the stored reason; a kill names its signal', async () => {
     await withSandbox(async sb => {
       const bin = join(sb.root, 'bin')
       const log = join(sb.root, 'log')
       mkdirSync(log)
-      const echo = `OpenAI Codex\n--------\nuser\n${'You summarize one coding-agent session. '.repeat(40)}\nERROR: stream disconnected before completion`
+      const prompt = 'You summarize one coding-agent session.\nThe orders service of project Alpha moved to CockroachDB.\nThe failed login of Alpha came from a rotated key.'
+      const echo = `OpenAI Codex\n--------\nuser\n${prompt}\nERROR: stream disconnected before completion`
       fakeCli(bin, 'codex', { exit: 1, stderr: echo })
       fakeCli(bin, 'opencode', { exit: 137, stderr: '' })
+      fakeCli(bin, 'claude', { exit: 1, stderr: `user\n${prompt}` })
       await withEnv({ PATH: narrowPath(bin), FAKE_LOG: log }, async () => {
-        const out = await harnessRunner('codex')('p', CALL)
-        expect(out.error).toEndWith('ERROR: stream disconnected before completion')
-        expect(out.error).not.toContain('OpenAI Codex')
+        const out = await harnessRunner('codex')(prompt, CALL)
+        expect(out.error).toBe('codex: ERROR: stream disconnected before completion')
         expect((await harnessRunner('opencode')('p', CALL)).error).toBe('opencode: exit 137: killed by signal 9')
+        // Only the echo, whose last line even reads like an error: nothing of it is kept.
+        expect((await harnessRunner('claude')(prompt, CALL)).error).toBe('claude: exit 1')
       })
     })
   })
@@ -157,7 +187,7 @@ describe('runner', () => {
     expect(runnerFailureKind('opencode: unknown model x')).toBe('refused')
     expect(runnerFailureKind('codex: no answer within 300 s')).toBe('transient')
     expect(runnerFailureKind('opencode: exit 137: killed by signal 9')).toBe('transient')
-    expect(runnerErrorText('a\n\nb\nc', 3)).toBe('b\nc')
+    expect(runnerDiagnostic('token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\nfatal: auth failed with key [REDACTED:github]', 'p')).not.toContain('ghp_abcdef')
   })
 
   test('a harness that refuses or is missing gives a failed answer naming the harness (never another harness)', async () => {

@@ -11,6 +11,7 @@ import { computeStatus, writeStatus } from './status'
 import { brainExists, bucketCounts, listAll, personRef, projectRef } from './store'
 import { projectCaptureInfo, type ProjectCaptureInfo } from './capture'
 import { runnerHolds } from './runner'
+import { RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from './model'
 
 /** The one brain file: where it is, how big, and how many memories each bucket holds (retired ones included). */
 export interface BrainFileInfo { file: string, bytes: number, person: number, projects: Record<string, number> }
@@ -84,7 +85,7 @@ export async function memoryStatusReport(ctx: MemoryCtx, opts: { nowMs?: number 
   if (regionLine(regions.person) !== '') lines.push(`  person regions: ${regionLine(regions.person)}`)
   if (status.last_write !== undefined) lines.push(`Last write: ${memAge(now - Date.parse(status.last_write.at))} ago by ${status.last_write.by}`)
   // The session records know every capture try of the project, also the ones the status file never saw.
-  const capture = slug !== undefined ? projectCaptureInfo(slug) : undefined
+  const capture = slug !== undefined ? projectCaptureInfo(slug, now) : undefined
   const fileAt = status.last_capture !== undefined ? Date.parse(status.last_capture.at) : undefined
   if (status.last_capture !== undefined) lines.push(`Last capture: ${memAge(now - (fileAt as number))} ago (${status.last_capture.saved} saved, by ${status.last_capture.by}); \`buracle mem capture\` runs one now`)
   else if (capture?.lastDone !== undefined) lines.push(`Last capture: ${memAge(now - capture.lastDone.atMs)} ago (by ${capture.lastDone.h}); \`buracle mem capture\` runs one now`)
@@ -96,6 +97,11 @@ export async function memoryStatusReport(ctx: MemoryCtx, opts: { nowMs?: number 
   if (capture !== undefined && (capture.owed > 0 || capture.gaveUp > 0)) {
     lines.push(`Capture owed: ${capture.owed} session(s) of this project${capture.gaveUp > 0 ? `, ${capture.gaveUp} given up (their session memories stay)` : ''}; \`buracle mem capture --pending --limit 20\` takes them now`)
   }
+  if (capture !== undefined && capture.expired > 0) {
+    lines.push(`Capture expired: ${capture.expired} session(s) of this project ended over 14 days ago before a model call took them; their session memories stay, \`buracle mem capture --session SID --harness H\` takes one by hand`)
+  }
+  const toolRunners = runnersLeftOut()
+  if (toolRunners.length > 0) lines.push(`Model runner off: ${toolRunners.join(', ')}: ${RUNNER_KEEPS_TOOLS_WHY}`)
   const holds = runnerHolds(now)
   if (holds.length > 0) lines.push(`Model runners held: ${holds.map(x => `${x.harness} for ${memAge(x.until - now)} (${x.why})`).join('; ')}`)
   if (status.captures > 0) lines.push(`Inbox: ${status.captures} capture${status.captures === 1 ? '' : 's'} wait to be filed (memory_update with move: {kind, layer})`)

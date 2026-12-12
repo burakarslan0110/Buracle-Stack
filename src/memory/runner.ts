@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HARNESSES, type Harness } from '../core/events'
 import { harnessProfile } from '../core/harness/index'
+import { redact } from '../core/memory/redact'
 import { atomicWriteSync, readJsonSafeSync } from '../engine/fsx'
 import * as paths from '../engine/paths'
 import { run } from '../engine/proc'
@@ -33,8 +34,6 @@ export const RUNNER_DEADLINE_MS = 8 * 60_000
 /** A harness is not started with less time than this left before the deadline: it could not answer anyway. */
 export const RUNNER_MIN_TIME_MS = 45_000
 
-/** The longest prompt a harness that takes its prompt as an argument gets: one argument stays far below the OS limit. */
-export const RUNNER_ARG_PROMPT_MAX = 100_000
 
 export const MEMORY_RUNNER_ENV = 'BURACLE_MEMORY_RUNNER'
 
@@ -78,7 +77,7 @@ export function runnerArgv(h: Harness, model?: string): string[] {
     case 'omp': return ['omp', '-p', ...withModel, '--no-session', '--no-tools', '--no-skills', '--no-rules', '--no-lsp', '--no-title']
     case 'qwen': return ['qwen', '-p', ...withModel, '--no-session-persistence', '--tools', '']
     case 'pi': return ['pi', '-p', ...withModel, '--no-session', '--no-tools', '--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-context-files']
-    case 'agy': return ['agy', ...withModel, '--disable-slash-commands', '-p']
+    case 'agy': return ['agy', ...withModel, '--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', 'plan', '--sandbox']
   }
 }
 
@@ -95,16 +94,25 @@ export function runnerChildEnv(cwd: string): Record<string, string | undefined> 
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g
 
-/** The end of a failed CLI's output: a CLI that echoes its prompt first (Codex) prints the error last. */
-export function runnerErrorText(output: string, max = 500): string {
-  const lines = output.replace(ANSI, '').split('\n').map(l => l.trimEnd()).filter(l => l.trim() !== '')
-  let text = ''
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const next = text === '' ? (lines[i] as string) : `${lines[i] as string}\n${text}`
-    if (next.length > max) return text === '' ? next.slice(-max).trim() : text
-    text = next
-  }
-  return text.trim()
+/** A line that reports a failure, as harness CLIs word them. */
+const ERROR_LINE = /\b(error|errors|failed|failure|fatal|denied|forbidden|unauthori[sz]ed|not logged in|log ?in|sign[ -]?in|auth\w*|quota|rate[ -]?limit\w*|exhausted|timed? ?out|refused|not found|invalid|unknown|unsupported|panic|killed|exception|abort\w*)\b/i
+
+const DIAGNOSTIC_LINES = 3
+const DIAGNOSTIC_LINE_MAX = 160
+const DIAGNOSTIC_MAX = 300
+
+/**
+ * The reason a failed CLI gives, short enough to keep and show anywhere: the hold file is global, so `mem status` and
+ * the doctor of every project read it. Lines the CLI echoed from the prompt are dropped (Codex prints the whole prompt
+ * before its error), only lines that read as errors are kept, the last few, each clipped, then redacted. Empty when the
+ * output says nothing of the kind: the caller names the exit code instead.
+ */
+export function runnerDiagnostic(output: string, prompt: string): string {
+  const echoed = (line: string): boolean => line.length >= 6 && prompt.includes(line)
+  const lines = output.replace(ANSI, '').split('\n').map(l => l.trim()).filter(l => l !== '' && !echoed(l) && ERROR_LINE.test(l))
+  const kept = lines.slice(-DIAGNOSTIC_LINES).map(l => (l.length > DIAGNOSTIC_LINE_MAX ? `${l.slice(0, DIAGNOSTIC_LINE_MAX - 1)}…` : l))
+  const text = kept.join('; ')
+  return redact(text.length > DIAGNOSTIC_MAX ? `${text.slice(0, DIAGNOSTIC_MAX - 1)}…` : text).text
 }
 
 export const RUNNER_UNAVAILABLE_BACKOFF_MS = 6 * 3600_000
@@ -212,12 +220,32 @@ function onPath(bin: string): string | null {
   return Bun.which(bin, { PATH: process.env['PATH'] ?? '' })
 }
 
+/** The prompt as one stream-json `user` event: one NDJSON line on stdin. */
+export function streamJsonPrompt(prompt: string): string {
+  return `${JSON.stringify({ event: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } })}\n`
+}
+
+/** The answer of a stream-json run: its terminal `result` event (`status` SUCCESS and the `response` text), or its error. */
+export function streamJsonResult(stdout: string): { ok: true, text: string } | { ok: false, error: string } {
+  let result: Record<string, unknown> | undefined
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('{')) continue
+    try {
+      const v = JSON.parse(line) as Record<string, unknown>
+      if (v['event'] === 'result' && v['result'] !== null && typeof v['result'] === 'object') result = v['result'] as Record<string, unknown>
+    } catch {  }
+  }
+  if (result === undefined) return { ok: false, error: 'error: the run ended without a result event' }
+  if (result['status'] === 'SUCCESS' && typeof result['response'] === 'string') return { ok: true, text: result['response'] }
+  return { ok: false, error: `error: ${typeof result['error'] === 'string' && result['error'] !== '' ? result['error'] : `status ${String(result['status'])}`}` }
+}
+
 export function harnessRunner(h: Harness): ModelRunner {
   return async (prompt, opts) => {
     let scratch: string | undefined
     const bin = runnerArgv(h)[0] as string
-    const asArgument = harnessProfile(h).noStdinPrint === true
-    if (asArgument && prompt.length > RUNNER_ARG_PROMPT_MAX) return { ok: false, text: '', error: `${h}: the prompt is longer than its print mode takes as one argument`, unavailable: true }
+    // A print mode that takes no stdin prompt is fed through its stream-json input: the prompt never sits in argv.
+    const streamJson = harnessProfile(h).noStdinPrint === true
     if (onPath(bin) === null) {
       markRunnerUnavailable(h, Date.now(), `${bin} is not on PATH`)
       return { ok: false, text: '', error: `${h}: ${bin} is not on PATH`, unavailable: true }
@@ -229,21 +257,27 @@ export function harnessRunner(h: Harness): ModelRunner {
         mkdirSync(join(scratch, '.opencode', 'agents'), { recursive: true })
         writeFileSync(join(scratch, '.opencode', 'agents', `${OPENCODE_RUNNER_AGENT}.md`), OPENCODE_RUNNER_AGENT_FILE)
         cwd = scratch
+      } else if (harnessProfile(h).runnerKeepsTools === true || streamJson) {
+        // A CLI that keeps its tools gets an empty folder: nothing of the user's is in reach of a tool it calls.
+        scratch = mkdtempSync(join(tmpdir(), MEMORY_RUNNER_DIR_PREFIX))
+        cwd = scratch
       }
-      const argv = asArgument ? [...runnerArgv(h, opts.model), prompt] : runnerArgv(h, opts.model)
-      const r = await run(argv, { ...(asArgument ? {} : { stdin: prompt }), timeoutMs: opts.timeoutMs, cwd, env: runnerChildEnv(cwd) })
+      const stdin = streamJson ? streamJsonPrompt(prompt) : prompt
+      const r = await run(runnerArgv(h, opts.model), { stdin, timeoutMs: opts.timeoutMs, cwd, env: runnerChildEnv(cwd) })
       if (r.code === 127 && /not found/i.test(r.stderr)) {
         markRunnerUnavailable(h, Date.now(), `${bin} is not on PATH`)
         return { ok: false, text: '', error: `${h}: ${bin} is not on PATH`, unavailable: true }
       }
-      if (r.code !== 0) {
-        const why = runnerErrorText(r.stderr.trim() !== '' ? r.stderr : r.stdout)
-        if (r.timedOut) return { ok: false, text: '', error: `${h}: no answer within ${Math.round(opts.timeoutMs / 1000)} s` }
+      if (r.timedOut) return { ok: false, text: '', error: `${h}: no answer within ${Math.round(opts.timeoutMs / 1000)} s` }
+      const streamed = streamJson ? streamJsonResult(r.stdout) : undefined
+      if (r.code !== 0 || (streamed !== undefined && !streamed.ok)) {
+        const streamError = streamed !== undefined && !streamed.ok ? streamed.error : undefined
+        const why = runnerDiagnostic(streamError ?? (r.stderr.trim() !== '' ? r.stderr : r.stdout), prompt)
         // A kill by a signal says nothing about the prompt: the exit code names it (128 + the signal).
-        const signal = r.code > 128 && r.code < 160 ? ` (exit ${r.code}: killed by signal ${r.code - 128})` : ''
-        return { ok: false, text: '', error: `${h}: ${why !== '' ? `${why}${signal}` : `exit ${r.code}${signal !== '' ? `: killed by signal ${r.code - 128}` : ''}`}` }
+        const signal = r.code > 128 && r.code < 160 ? `: killed by signal ${r.code - 128}` : ''
+        return { ok: false, text: '', error: `${h}: ${why !== '' ? why : `exit ${r.code}${signal}`}` }
       }
-      return { ok: true, text: r.stdout.replace(ANSI, '') }
+      return { ok: true, text: streamed !== undefined ? streamed.text : r.stdout.replace(ANSI, '') }
     } catch (e) {
       return { ok: false, text: '', error: `${h}: ${e instanceof Error ? e.message : String(e)}` }
     } finally {

@@ -65,8 +65,13 @@ export interface HarnessProfile {
   adapterPending?: true
   /** The host has an adapter but no second-opinion run yet, so it is not offered as a second opinion. The task that adds the run removes this. */
   companionPending?: true
-  /** The host's non-interactive mode takes its prompt as an argument and reads none from stdin, so a text-only run cannot be fed one. */
+  /** The host's print mode takes its prompt as an argument, not on stdin: the memory runner feeds it through the host's stream-json input instead (one `user` event on stdin), so no prompt sits in a process listing. */
   noStdinPrint?: boolean
+  /**
+   * The host's headless mode cannot turn its tools and MCP servers off (it runs read-only at best), so session text could
+   * make it call a tool. The memory runner uses it only when `memory.runners.withTools` allows it, and tries it last.
+   */
+  runnerKeepsTools?: true
   /** The host runs a status-line command that reads the session JSON on stdin (`buracle statusline <harness>`). */
   statusLineCommand?: true
   /** How long the checks after an edit may run. */

@@ -35,6 +35,10 @@ memory:
   ui:
     autostart: true
   exclude: []
+  runners:
+    # true: a harness CLI whose headless mode cannot turn its tools off may also take the memory's model call (read-only
+    # and sandboxed, tried last). false: only CLIs that run without tools take it.
+    withTools: false
 
 statusline:
   style: buracle

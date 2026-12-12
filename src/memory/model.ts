@@ -1,7 +1,9 @@
 import { readdirSync } from 'node:fs'
 import { HARNESSES, type Harness } from '../core/events'
+import { harnessProfile } from '../core/harness/index'
 import { HEADROOM, type Headroom } from '../core/memory/budgets'
 import { WINDOW_MINUTES, type RateWindow } from '../core/status/model'
+import { loadConfigSync } from '../engine/config'
 import { log } from '../engine/log'
 import * as paths from '../engine/paths'
 import { currentUsageEntry, readUsageCache } from '../usage/cache'
@@ -111,6 +113,22 @@ export interface ChooseOptions {
   nowMs?: number
   checkCli?: boolean
   which?: (bin: string) => string | null
+  /** `memory.runners.withTools`; read from the configuration when not given. */
+  withTools?: boolean
+}
+
+export const RUNNER_KEEPS_TOOLS_WHY = 'its headless mode cannot turn its tools off, so it takes no memory model call; `memory.runners.withTools: true` allows it (read-only, sandboxed, tried last)'
+
+/** `memory.runners.withTools` from the configuration; off when it cannot be read. */
+export function runnersWithTools(): boolean {
+  try { return loadConfigSync({ repoRoot: paths.repoRoot() }).config.memory.runners?.withTools === true } catch { return false }
+}
+
+/** The installed harness CLIs the memory's model call leaves out because they keep their tools and the config does not allow them. */
+export function runnersLeftOut(opts: { withTools?: boolean, which?: (bin: string) => string | null } = {}): Harness[] {
+  if (opts.withTools ?? runnersWithTools()) return []
+  const which = opts.which ?? ((bin: string) => Bun.which(bin, { PATH: process.env['PATH'] ?? '' }))
+  return HARNESSES.filter(h => harnessProfile(h).runnerKeepsTools === true && which(harnessProfile(h).bin) !== null)
 }
 
 export function chooseHarnesses(opts: ChooseOptions = {}): ModelChoice {
@@ -125,7 +143,15 @@ export function chooseHarnesses(opts: ChooseOptions = {}): ModelChoice {
     if (t !== undefined && now - t.at <= RECENT_HARNESS_MS) candidates.push(h)
   }
   const others: HarnessPick[] = []
+  const last: HarnessPick[] = []
+  const withTools = opts.withTools ?? runnersWithTools()
   for (const h of candidates) {
+    // A CLI whose headless mode keeps its tools runs only when the user allows it, and after every other one.
+    const keepsTools = harnessProfile(h).runnerKeepsTools === true
+    if (keepsTools && !withTools) {
+      held.push({ harness: h, why: `${h}: ${RUNNER_KEEPS_TOOLS_WHY}`, kind: 'cli' })
+      continue
+    }
     const windows = latestWindows(h, now)
     const w = rateLimitWindow(windows)
     if (w !== undefined) {
@@ -139,11 +165,12 @@ export function chooseHarnesses(opts: ChooseOptions = {}): ModelChoice {
     }
     const used = windows.reduce<number | undefined>((m, x) => Number.isFinite(x.pct) ? Math.max(m ?? 0, x.pct) : m, undefined)
     const pick: HarnessPick = { harness: h, ...(model !== undefined ? { model } : {}), ...(used !== undefined ? { used } : {}) }
-    if (h === opts.prefer) picks.push(pick)
+    if (keepsTools) last.push(pick)
+    else if (h === opts.prefer) picks.push(pick)
     else others.push(pick)
   }
   others.sort((a, b) => (a.used ?? 101) - (b.used ?? 101) || HARNESSES.indexOf(a.harness) - HARNESSES.indexOf(b.harness))
-  picks.push(...others)
+  picks.push(...others, ...last)
   return { picks, held }
 }
 

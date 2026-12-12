@@ -224,12 +224,12 @@ describe('the stub adapters', () => {
     }))
   }))
 
-  test('the usage collectors answer an entry with no windows; the memory runner has an argv for Qwen, Pi and AGY (whose prompt goes as an argument)', async () => {
+  test('the usage collectors answer an entry with no windows; the memory runner has an argv for Qwen, Pi and AGY (whose prompt goes on stdin as stream-json)', async () => {
     for (const h of NEW) expect(await COLLECTORS[h]({ nowMs: 0 })).toEqual({ harness: h, computed_at: new Date(0).toISOString(), windows: [] })
     expect(runnerArgv('qwen', 'm1')).toEqual(['qwen', '-p', '--model', 'm1', '--no-session-persistence', '--tools', ''])
     expect(runnerArgv('pi')).toEqual(['pi', '-p', '--no-session', '--no-tools', '--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-context-files'])
     expect(harnessProfile('agy').noStdinPrint).toBe(true)
-    expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--disable-slash-commands', '-p'])
+    expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', 'plan', '--sandbox'])
   })
 })
 

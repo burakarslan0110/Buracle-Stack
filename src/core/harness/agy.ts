@@ -12,6 +12,7 @@ export const agyProfile: HarnessProfile = {
   proc: { base: /^agy$/ },
   runtime: 'command',
   noStdinPrint: true,
+  runnerKeepsTools: true,
   statusLineCommand: true,
   editBudgetMs: 28_000,
   // The global customization root, found under HOME: `ANTIGRAVITY_CONFIG_REL_DIR` is named in the program, but with it set

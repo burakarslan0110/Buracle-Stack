@@ -13,6 +13,7 @@ import { listBackups } from './backup'
 import { brainSelfTest, cortexdbVersion, cortexdbVersionProblem } from './cortex-check'
 import { brainBackupsDir, brainDbFile } from './layout'
 import { corruptProjectsBackups, memoryExcludeConfig, memoryExcludeProblemText, projectExclusion, projectsCacheProblem, readProjectsCache, resolveProject } from './project'
+import { RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from './model'
 import { quietFinalizeMs } from './quiet'
 import { runnerHolds } from './runner'
 import { readSessionRecord } from './session-open'
@@ -166,6 +167,8 @@ export async function memDoctor(opts: { cwd: string, mcp?: boolean, leak?: boole
       for (const c of captureChecks(Date.now())) checks.push(c)
       const endCheck = sessionEndCheck()
       if (endCheck !== undefined) checks.push(endCheck)
+      const toolRunners = runnersLeftOut()
+      if (toolRunners.length > 0) checks.push({ level: 'info', check: 'model runner', detail: `${toolRunners.join(', ')}: ${RUNNER_KEEPS_TOOLS_WHY}` })
       // Only a brain whose every read above went through counts as answering.
       answered = true
     } catch (e) {
