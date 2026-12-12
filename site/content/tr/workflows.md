@@ -19,7 +19,7 @@ Harness'ını bir projede aç ve her zamanki gibi çalış. Aşağıdaki yollar�
 | İş akışı | Ne zaman | Ne elde edersin |
 |---|---|---|
 | `/plan-build` | Kod yazılmadan önce incelenmiş ve onaylanmış bir plan istiyorsan | `docs/plan-build/` içinde bir plan, her değişiklikten önce başarısız bir test, incelemeler, gerçek programın çalıştırılması ve senin onayın |
-| `/goal-build` | Varılacak durum belli, yol ise yaparken bulunacaksa | `docs/goal-build/` içinde en az üç geçti/kaldı ölçütü olan kilitli bir sözleşme, çalışan kanıta göre değerlendirilen en çok dört yapım turu ve son doğrulama |
+| `/goal-build` | Varılacak durum belli, yol ise yaparken bulunacaksa | `docs/goal-build/` içinde en az üç geçti/kaldı ölçütü olan kilitli bir sözleşme, çalışan kanıta göre değerlendirilen iki ila dört yapım turu ([çalışma boyutuna](#çalışma-boyutu-ve-bütçe) göre) ve son doğrulama |
 | `/bugfix` | Tek bir davranış bozuksa ve düzeldiğinin kanıtını istiyorsan | Yeniden üretilen hata, `file:line` olarak kök neden, başarısız bir test, düzeltme ve uçtan uca kontrol |
 | `/requirements` | Problem ya da kapsam henüz belirsizse | Birkaç tur soru ve `docs/requirements/` içinde, plan-build ya da goal-build'e verilmeye hazır onaylı bir PRD |
 
@@ -35,15 +35,15 @@ Her iş akışı aşamalarından sırayla geçer ve bir kontrol başarısız olu
 
 Kod yazılmadan önce incelenmiş bir planı onaylamak istediğinde kullan. Senaryo: [kapsamı bulanık bir özellik](flows.md#kapsamı-bulanık-bir-özellik).
 
-1. Plan. Ajan kodu inceler, her turda en çok üç soru sorar (en fazla iki tur) ve planı `docs/plan-build/` içine yazar.
-2. Plan incelemesi. `buracle plan validate` biçimi denetler, plan-build-review ajanı da kapsamı, riskleri, görev sırasını ve testleri inceler.
+1. Plan. Ajan kodu inceler, her turda en çok üç soru sorar (en fazla iki tur), [çalışma boyutunu](#çalışma-boyutu-ve-bütçe) seçer ve planı `docs/plan-build/` içine yazar. Her görev `New test:` satırında neyi hangi giriş noktasından test edeceğini ya da gerekçesiyle `none` yazar.
+2. Plan incelemesi. `buracle plan validate` biçimi ve boyutun sınırlarını denetler, tek bir plan-build-review çalışması da kapsamı, riskleri, görev sırasını ve testleri inceler.
 3. Senin onayın. Planı onaylarsın ya da inceleme sayfasında plana not iliştirip değişiklik istersin.
-4. Yapım. Her görev başarısız bir testle (RED) başlar, ardından o testi geçiren en küçük kod gelir (GREEN).
-5. Doğrulama. changes-review, testler, tipler, lint ve build çalışır. Ardından gerçek program değişen her yüzeyde denenir, E2E senaryoları ve son bir regresyon testi çalıştırılır.
+4. Yapım. `New test:` satırı bir davranış adlandıran görev o testin başarısız olmasıyla (RED) başlar, ardından testi geçiren en küçük kod gelir (GREEN). Her görev kendi `Verify:` komutunu ve etkilediği testleri çalıştırır. Tüm kontroller (test takımı, tipler, lint ve build) her dalganın sonunda bir kez çalışır.
+5. Doğrulama. Tek bir changes-review çalışır. Ardından son kod üzerinde gerçek program değişen her yüzeyde denenir, E2E senaryoları ve tüm kontrollerin son bir turu çalıştırılır.
 6. Son onayın. Sonucu onaylarsın, değişiklik istersin ya da önce kendin denersin. Worktree'deki iş onayından sonra birleştirilir.
 7. `VERIFIED`. `buracle plan verify` kanıt bölümlerini denetleyip çalışmayı kapatır.
 
-Bir kontrol başarısız olursa ajan plana düzeltme görevleri ekler ve Yapım aşamasına döner. Aynı eksik üç turdan sonra da sürüyorsa durup sana sorar.
+Bir kontrol başarısız olursa ve çalışma boyutunda düzeltme turu kaldıysa ajan plana düzeltme görevleri ekler ve Yapım aşamasına döner. Sonraki doğrulama yalnızca düzeltmenin dokunduğu yeri yeniden denetler. Sınıra gelindiğinde ajan açık kalan eksiklerle işi sana devreder: bir tur daha verirsin, eksikleri bilinen sorun olarak kabul edersin ya da durdurursun.
 
 ### goal-build
 
@@ -57,7 +57,7 @@ Varılacak nokta belli, yol ise yaparken bulunacaksa kullan. Senaryo: [ölçüle
 6. Doğrulama. changes-review ve tüm kontroller çalışır. `plan.goalVerification` bu aşamayı kapatabilir.
 7. Teslim. Tek bir sonuçla biten bir rapor: done (`VERIFIED`), tur sınırı, engellendi ya da ulaşılamaz.
 
-Geçemeyen ölçütler bir sonraki turun görevleri olur. Dört yargılama turundan sonra ajan, durum ne olursa olsun işi sana teslim eder.
+Geçemeyen ölçütler bir sonraki turun görevleri olur. Bir tur yalnızca önceki turdan bu yana değişeni yeniden kanıtlar. Yargılama turlarının sayısını çalışma boyutu sınırlar (small 2, standard 3, large 4). Sınıra gelindiğinde ajan, durum ne olursa olsun işi sana teslim eder.
 
 ### bugfix
 
@@ -88,6 +88,21 @@ Sorun ya da kapsam henüz netleşmediyse kullan. Senaryo: [kapsamı bulanık bir
 
 Değişiklik istediğinde ajan PRD'yi yerinde düzenleyip onayını yeniden ister, üç turdan sonra da sürdürmek isteyip istemediğini sorar. Onaydan önce kod yazılmaz.
 
+## Çalışma boyutu ve bütçe
+
+Her plan-build ve goal-build çalışmasının bir boyutu vardır: `small`, `standard` ya da `large`. Ajan boyutu plan yazarken seçer, `buracle plan set size <size>` ile değiştirebilirsin. Boyut belirtmeyen bir plan `plan.size` değerini alır, varsayılanı `standard`'dır. Boyut, çalışmanın bütçesini belirler:
+
+| Boyut | Etkin saat | Görev | Dalga | Tüm kontrol turu | İnceleme | Düzeltme turu | Yargılama turu |
+|---|---|---|---|---|---|---|---|
+| `small` | 2 | 6 | 1 | 3 | 2 | 1 | 2 |
+| `standard` | 6 | 16 | 3 | 5 | 3 | 1 | 3 |
+| `large` | 12 | 30 | 5 | 7 | 4 | 2 | 4 |
+
+- `buracle plan budget`, çalışmanın bu sınırlara karşı ne kadar harcadığını gösterir. `buracle plan status` aynı bilgiyi üç satırda verir: `Budget:` (boyut ve harcanan), `Phases:` (her aşamada geçen süre) ve `Tree:` (son tüm kontrol turundan bu yana bir dosyanın değişip değişmediği).
+- Ajan tüm kontrolleri her çalıştırdığında `buracle plan budget --full-check` ile bunu sayar ve kanıtladığı ağacı kaydeder. Ağaç değişmediyse son tur atlanır. Planın sona bıraktığı uzun kontroller yine de çalışır.
+- Bir planda boyutun izin verdiğinden çok görev ya da dalga varsa `buracle plan validate` uyarır. Bir sınır aşılınca öteki komutlar da uyarır.
+- Sınıra gelindiğinde ajan yeni bir tura başlamaz, durup işi sana devreder. Bir tur daha vermek senin kararındır. Ajan bunu `buracle plan budget --grant` ile kaydeder.
+
 ## İş nerede yapılır
 
 Dal yalıtımı açıkken (`plan.branchIsolation`, varsayılan) plan-build, goal-build ve bugfix işin nerede yapılacağını sorar. İsteğin ardından eklediğin bir bayrak bu soruyu önceden yanıtlar:
@@ -105,6 +120,22 @@ Worktree'deki iş doğrulandığında plan-build üç seçenek sunar: işi squas
 Kayıtlı bir plan `VERIFIED` olana kadar durdurma koruması ajanın turunu açık tutar. Böylece onaylanmış bir çalışma yarıda kalmaz. Ajan sana gerçek bir soru sormadan ya da işi sana devretmeden önce `buracle plan pause` ile bir duraklama kaydeder.
 
 Çalışmayı kendin duraklatmak için yalnızca "dur", "bekle", "stop", "wait" ya da "hold on" yazan bir mesaj gönder. Buracle Stack bu sözcükleri Türkçe ve İngilizce tanır. Devam etmek için "devam" de ya da `/plan-build resume` çalıştır. Bütün kontrol sözcükleri [Çalışmayı duraklat, sürdür ya da bırak](flows.md#çalışmayı-duraklat-sürdür-ya-da-bırak) bölümünde. Durdurma korumasını `buracle config set plan.stopGuard false` ile kapatabilirsin. Bir ajan bu ayarı değiştiremez.
+
+## Orkestratörler ve birden çok terminal
+
+Bir planın birbirinden bağımsız kulvarları harness'ın dışında da çalışabilir: bir orkestratörün işçi panellerinde ya da senin açtığın başka terminallerde. Buracle Stack, Orca ve herdr panellerini onların kendi değişkenlerinden tanır. Başka bir orkestratör ya da kendi terminallerin için oturumun ortamına `BURACLE_ORCHESTRATED` değişkenini koy:
+
+| Değer | Oturum |
+|---|---|
+| `worker` | Tek bir kulvar özetini çalıştırır. Turu sonunda hiçbir zaman açık tutulmaz ve lider oturumun plan durumunu değiştiremez (register, pause, set, verify ya da approve). Soruları ve geri alması zor komutlar için izin istekleri sana değil, koordinatörüne gider |
+| `lead` | Özetleri dağıtır, bütün bekletmeleri ve onayları korur |
+| `0`, `false`, `no` ya da `off` | Bir orkestratör panelinin içinde bile orkestre edilmiş sayılmaz |
+
+`buracle lanes brief <plan>`, planın açık görevlerinden her bağımsız kulvar için kendi başına yeten bir özet yazar. Ortak bir dosyaya yazan ya da birbirine bağlı görevler aynı kulvara düşer. Özetler `<git common dir>/buracle/lanes/<slug>/` klasörüne yazılır. Deponun her worktree'si bu klasörü okuyabilir, git ise onu izlemez.
+
+İşçiler çalışırken lider, raporlarını beklediğini tek satırla söyler ve turunu bitirir. Son mesaj beklediği işçileri, kulvarları ya da ajanları Türkçe ya da İngilizce adlandırıyorsa durdurma koruması turun bitmesine izin verir. Senin onayını beklemek ise yine bekletilir. AGY CLI son mesajı hook'larına iletmez, bu yüzden oradaki lider `buracle plan pause --kind manual` ile duraklar.
+
+Bir orkestratörün ya da `git worktree add` komutunun açtığı worktree'de de `buracle worktree detect`, `buracle worktree branch` ve `buracle review-scope` çalışır. Temel dalı dalın geçmişinden okurlar ve kendi worktree'lerini açmazlar.
 
 ## Diff'i planla karşılaştırmak
 
@@ -127,6 +158,12 @@ Kayıtlı bir plan `VERIFIED` olana kadar durdurma koruması ajanın turunu aç�
 | `/buracle-status` | Plan, iş akışı ve hafıza durumunu gösterir |
 
 Son dört komut her harness'ta yerleşik komut olarak bulunmaz. Ayrıntı için [harness'lara göre komutlar](harnesses.md#komutlar) bölümüne bak.
+
+## Alan skill'leri
+
+Buracle Stack, tek bir teknolojiye bağlı olmayan mühendislik yargısı taşıyan 12 alan skill'iyle gelir: `backend-engineering`, `cloud-infrastructure`, `data-engineering`, `devops-delivery`, `frontend-engineering`, `llmops`, `mlops`, `observability-reliability`, `performance-engineering`, `security-engineering`, `system-architecture` ve `testing-quality`. Bunları sen başlatmazsın, ajan yükler.
+
+İstem skill'in konusunu andığında ("kararsız testi düzelt"), ajan o işe ait bir dosyayı düzenlediğinde ya da yeni kod o alanın bir paketini içe aktardığında yönlendirme notu uygun skill'i adlandırır. Her skill bir oturumda en fazla bir kez adlandırılır, bir alt ajana hiç adlandırılmaz. İş akışları da kendi adımlarında bu skill'leri adlandırır: örneğin plan-build yapısal bir değişiklikte `system-architecture`, bugfix hatayı yeniden üretirken `testing-quality` skill'ini ister. `buracle config set skills.autoload false` yönlendirme notunu kapatır. Ajan o zaman skill'leri yalnızca açıklamalarına bakarak seçer.
 
 ## Kurallar ve senin dilin
 

@@ -19,7 +19,7 @@ Type the workflow and your request, for example `/plan-build add CSV export to t
 | Workflow | Use it when | What you get |
 |---|---|---|
 | `/plan-build` | You want a reviewed plan approved before any code is written | A plan in `docs/plan-build/`, a failing test before each change, reviews, a run of the real program and your sign-off |
-| `/goal-build` | The end state is clear and the path is found by building | A locked contract in `docs/goal-build/` with at least three pass/fail criteria, up to four build rounds judged on running evidence, and a final verification |
+| `/goal-build` | The end state is clear and the path is found by building | A locked contract in `docs/goal-build/` with at least three pass/fail criteria, two to four build rounds (by the [run size](#run-size-and-budget)) judged on running evidence, and a final verification |
 | `/bugfix` | One behavior is broken and you want proof that it is fixed | The failure reproduced, the root cause as `file:line`, a failing test, the fix and an end-to-end check |
 | `/requirements` | The problem or the scope is still unclear | A few rounds of questions and an approved PRD in `docs/requirements/`, ready to hand to plan-build or goal-build |
 
@@ -35,15 +35,15 @@ Each workflow moves through its phases in order and loops back when a check fail
 
 Use it when you want a reviewed plan approved before any code. Case: [a feature with a fuzzy scope](flows.md#a-feature-with-a-fuzzy-scope).
 
-1. Plan. The agent explores the code, asks up to three questions per round (two rounds at most) and writes the plan to `docs/plan-build/`.
-2. Plan review. `buracle plan validate` checks the format, and the plan-build-review agent checks coverage, risks, task order and tests.
+1. Plan. The agent explores the code, asks up to three questions per round (two rounds at most), picks the [run size](#run-size-and-budget) and writes the plan to `docs/plan-build/`. Each task names its `New test:`, the behavior it tests and the entry point, or `none` with the reason.
+2. Plan review. `buracle plan validate` checks the format and the size's limits, and one plan-build-review run checks coverage, risks, task order and tests.
 3. Your approval. You approve the plan, or pin notes to it on the review page and ask for changes.
-4. Build. Each task starts with a failing test (RED), then the smallest code that passes it (GREEN).
-5. Verify. changes-review, tests, types, lint and build, then the real program on every changed surface, the E2E scenarios and a final regression.
+4. Build. A task whose `New test:` names a behavior starts with that failing test (RED), then the smallest code that passes it (GREEN). A task runs its own `Verify:` and the tests it affects. The full checks (suite, types, lint and build) run once at the end of each wave.
+5. Verify. One changes-review, then, on the final code, the real program on every changed surface, the E2E scenarios and one final run of the full checks.
 6. Your sign-off. You approve the result, ask for changes or test it first. A worktree run is merged after your approval.
 7. `VERIFIED`. `buracle plan verify` checks the evidence sections and closes the run.
 
-When a check fails, the agent adds fix tasks to the plan and goes back to Build. When the same gap survives three iterations, it pauses and asks you.
+When a check fails and the run size has a fix round left, the agent adds fix tasks to the plan and goes back to Build. The next verify pass checks only what the fix touched. At the cap, the agent hands back with the open gaps: you grant one more round, accept them as known issues or stop.
 
 ### goal-build
 
@@ -57,7 +57,7 @@ Use it when the end state is clear and the path is found by building. Case: [a g
 6. Verify. changes-review and the full checks. `plan.goalVerification` can turn this phase off.
 7. Hand back. A report with one outcome: done (`VERIFIED`), round limit, blocked or not achievable.
 
-Failing criteria become the next round's tasks. After four judge rounds the agent hands back, whatever the state.
+Failing criteria become the next round's tasks. A round proves again only what changed since the last one. The run size caps the judge rounds (small 2, standard 3, large 4). At the cap the agent hands back, whatever the state.
 
 ### bugfix
 
@@ -88,6 +88,21 @@ Use it when the problem or the scope is still unclear. Case: [a feature with a f
 
 When you ask for changes, the agent edits the PRD in place and asks again. After three rounds it asks whether to keep going. No code is written before the approval.
 
+## Run size and budget
+
+Every plan-build and goal-build run has a run size: `small`, `standard` or `large`. The agent picks it while it plans, and `buracle plan set size <size>` changes it. A plan that names no size takes `plan.size`, which is `standard` by default. The size sets the run's budget:
+
+| Size | Active hours | Tasks | Waves | Full-check runs | Review launches | Fix rounds | Judge rounds |
+|---|---|---|---|---|---|---|---|
+| `small` | 2 | 6 | 1 | 3 | 2 | 1 | 2 |
+| `standard` | 6 | 16 | 3 | 5 | 3 | 1 | 3 |
+| `large` | 12 | 30 | 5 | 7 | 4 | 2 | 4 |
+
+- `buracle plan budget` shows what the run used against these limits. `buracle plan status` shows the same as three lines: `Budget:` (the size and the use), `Phases:` (the time spent in each phase) and `Tree:` (whether a file changed since the last full-check run).
+- The agent runs `buracle plan budget --full-check` after each run of the full checks, so the run counts it and records the tree it proved. When that tree has not changed, the final run is skipped. Long checks that the plan deferred to the end still run.
+- `buracle plan validate` warns when a plan has more tasks or waves than its size allows. The other commands warn when a limit is passed.
+- At a cap, the agent pauses and hands back instead of starting another round. One more round is your decision: the agent records it with `buracle plan budget --grant`.
+
 ## Where the work happens
 
 With branch isolation on (`plan.branchIsolation`, the default), plan-build, goal-build and bugfix ask where to work. A flag after the request answers that question in advance:
@@ -105,6 +120,22 @@ When work in a worktree is verified, plan-build offers to squash-merge it into t
 While a plan is registered and not yet `VERIFIED`, the stop guard keeps the agent's turn going, so an approved run does not stop halfway. Before the agent asks you a real question or hands work back, it records a pause with `buracle plan pause`.
 
 To pause the run yourself, send a message that is only "stop", "wait" or "hold on" (in English or Turkish). Say "continue" or run `/plan-build resume` to go on. [Pause, resume or drop a run](flows.md#pause-resume-or-drop-a-run) lists every control word. You can turn the guard off with `buracle config set plan.stopGuard false`. An agent cannot change that setting.
+
+## Orchestrators and several terminals
+
+A plan's independent lanes can run outside the harness: in an orchestrator's worker panes, or in other terminals you open yourself. Buracle Stack sees the panes of Orca and herdr by their own variables. For any other orchestrator, or for your own terminals, set `BURACLE_ORCHESTRATED` in the session's environment:
+
+| Value | The session |
+|---|---|
+| `worker` | Runs one lane brief. Its turn is never held at the end, and it cannot change the plan state of the lead (register, pause, set, verify or approve). Its questions and its requests for hard-to-undo commands go to its coordinator, not to you |
+| `lead` | Hands the briefs out and keeps every hold and approval |
+| `0`, `false`, `no` or `off` | Is not orchestrated, even inside an orchestrator's pane |
+
+`buracle lanes brief <plan>` writes one self-contained brief per independent lane of the plan's open tasks. Tasks that write a common file, or depend on each other, share a lane. The briefs go to `<git common dir>/buracle/lanes/<slug>/`, which every worktree of the repository can read and git does not track.
+
+While its workers run, the lead says in one line that it waits for their reports and ends its turn. The stop guard lets that turn end when the last message names the workers, lanes or agents it waits for, in English or Turkish. A wait for your approval is still held. AGY CLI does not pass the last message to its hooks, so a lead there pauses with `buracle plan pause --kind manual`.
+
+In a worktree that an orchestrator or `git worktree add` made, `buracle worktree detect`, `buracle worktree branch` and `buracle review-scope` work too. They read the base from the branch's history and create no worktree of their own.
 
 ## Check the diff against the plan
 
@@ -127,6 +158,12 @@ To pause the run yourself, send a message that is only "stop", "wait" or "hold o
 | `/buracle-status` | Shows the plan, workflow and memory status |
 
 The last four are not native commands in every harness. See [commands per harness](harnesses.md#commands-per-harness).
+
+## Domain skills
+
+Buracle Stack ships 12 domain skills with engineering judgment that does not depend on one technology: `backend-engineering`, `cloud-infrastructure`, `data-engineering`, `devops-delivery`, `frontend-engineering`, `llmops`, `mlops`, `observability-reliability`, `performance-engineering`, `security-engineering`, `system-architecture` and `testing-quality`. You do not start them yourself. The agent loads them.
+
+The routing note names the fitting skill when the prompt names its topic ("fix the flaky test"), when the agent edits a file of that work, or when new code imports one of its packages. Each skill is named at most once per session, and never to a subagent. The workflows name them at their own steps too: for example, plan-build names `system-architecture` for a structural change, and bugfix names `testing-quality` when it reproduces the bug. `buracle config set skills.autoload false` turns the routing note off, and the agent then picks skills from their descriptions only.
 
 ## Rules and your language
 

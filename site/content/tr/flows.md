@@ -15,7 +15,7 @@ Aşağıdaki her senaryo tek bir oturumdur: Ne yazdığını, ajanın her adımd
 | Küçük ve net bir değişiklik | Komut gerekmez, doğrudan iste | Aynı korumalar ve aynı hafıza altında yapılmış değişiklik |
 | Sorun ya da kapsam henüz net değil | `/requirements <idea>` | `docs/requirements/` içinde onaylı bir PRD ve sonraki adımın komutu |
 | Birden çok modüle dokunan ve önce onaylamak istediğin bir değişiklik | `/plan-build <task>` | `docs/plan-build/` içinde incelenmiş bir plan, testle başlayan görevler, gerçek programda bir çalıştırma, son onayın ve `VERIFIED` |
-| Varılacak noktayı geçti/kaldı ölçütleriyle yazabiliyorsun | `/goal-build <goal>` | `docs/goal-build/` içinde kilitli bir sözleşme, en çok dört yargılanan yapım turu ve doğrulanmış bir teslim |
+| Varılacak noktayı geçti/kaldı ölçütleriyle yazabiliyorsun | `/goal-build <goal>` | `docs/goal-build/` içinde kilitli bir sözleşme, iki ila dört yargılanan yapım turu (çalışma boyutuna göre) ve doğrulanmış bir teslim |
 | Tek bir davranış bozuk ve düzeldiğinin kanıtını istiyorsun | `/bugfix <symptom>` | `file:line` olarak kök neden, bu nedenle düşen bir test, düzeltme ve gerçek programda bir çalıştırma |
 | Kodu değiştirmeden önce anlaman gerekiyor | `/inspect <question>` | `file:line` kanıtlı bir yanıt. Hiçbir şey değişmez |
 | Dışarıdan bilgi, sürüm ya da karşılaştırma lazım | `/research <question>` | Her bulgunun kaynağını gösteren bir araştırma notu |
@@ -24,6 +24,7 @@ Aşağıdaki her senaryo tek bir oturumdur: Ne yazdığını, ajanın her adımd
 | Bir kural bundan sonra hep geçerli olsun | "Bundan sonra …" de | Her harness'ın yüklediği bir tercih hafızası |
 | Tekrarlanan bir iş için skill yok | `/find-skill <need>` ya da `/new-skill` | Denetlenip her harness için kurulan bir skill ya da yeni bir skill |
 | Bir planı ya da farkı okuyup not bırakmak istiyorsun | `/brain review` | [Konsol'un inceleme sayfası](console.md#inceleme-sayfası) |
+| Bir planın kulvarları başka terminallerde ya da bir orkestratörün panellerinde çalışacak | `buracle lanes brief <plan>` | `BURACLE_ORCHESTRATED=worker` ile başlatılan işçiler için her bağımsız kulvara bir özet ([orkestratörler](workflows.md#orkestratörler-ve-birden-çok-terminal)) |
 
 ## Altı senaryo
 
@@ -101,7 +102,7 @@ ajan:   Tur 1: açık görevlerin hepsini yapar, ardından her ölçütü çalı
 ajan:   Tur 2: geçemeyen ölçüt yeni görevlere dönüşür. Yeniden yargılanır, dördü de geçer.
 ajan:   Doğrulama: changes-review, tüm kontroller ve inceleme sayfasındaki notların.
 ajan:   İşi squash merge ile main'e birleştirir.
-        Search p95: done · rounds 2/4 · VERIFIED
+        Search p95: done · rounds 2/3 · VERIFIED
 ```
 
 Bütün sorular kilitten önce sorulur. Kilitten sonra ajan seninle yalnızca işi teslim ederken ya da çözümü sende olan bir engel çıktığında konuşur.
@@ -163,6 +164,7 @@ ajan:   buracle mem ui --open çalıştırır. Konsol bu hafızayı 4. bölgede,
 - Her depoda bir kez `buracle project sync` ve `/project-rules` çalıştır. Böylece her harness aynı `AGENTS.md` dosyasını izler.
 - Bulanık işe `/requirements` ile başla, PRD'yi `/plan-build` ya da `/goal-build` iş akışına ver.
 - Tek bozuk davranış için `/bugfix`, birden çok modüle dokunan iş için `/plan-build` kullan. Geçti/kaldı ölçütü yazabildiğinde `/goal-build` seç.
+- Çalışmaları küçük tut. Tek bir modül `small` bir çalışmadır. `large` boyutunu aşan bir değişiklik art arda birkaç planla daha iyi yürür. Bir çalışmanın ne kadar harcadığını `buracle plan budget` gösterir.
 - Plan-build ve goal-build'in worktree'de çalışmasına izin ver. Dal yalıtımı açıkken önerilen seçenek budur ve checkout'un birleştirmeye kadar olduğu gibi kalır.
 - Sonucu onaylamadan önce farkı inceleme sayfasında oku, notlarını oradaki satırlara iliştir. Ajan onay istemeden önce açık notların hepsini okur.
 - Onay sorusunu açık bir "onaylıyorum" ile yanıtla. Tek başına "devam" bir planı ya da sonucu hiçbir zaman onaylamaz.

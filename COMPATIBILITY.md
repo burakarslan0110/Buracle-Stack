@@ -45,13 +45,17 @@ Limits that matter most:
   agent is no approval, so the plan is captured as a draft. Buracle Stack turns on the experimental todo tool
   (`experimental.todo` in `opencode.jsonc`) and carries its open items into the handoff memory.
 - Oh My Pi: a second opinion cannot hold bash to read-only commands, so it gets read, grep and glob only.
-- AGY CLI: the memory context comes in at session start and is captured at every Stop.
+- AGY CLI: the memory context comes in at session start, and a session is captured 10 minutes after its last turn.
+  Its Stop payload has no last message, so an orchestrated coordinator that waits for its workers pauses with
+  `buracle plan pause --kind manual` (`agy.no-stop-message`, checked on AGY 1.5.30). AGY takes the memory's model call
+  only with `memory.runners.withTools`, because its headless mode cannot turn its tools off.
 - Claude Code: hooks are `bun <plugin>/bin/buracle.ts hook claude <Event>` commands with no shell, so `bun` must be on
   the `PATH` of the process that launches Claude Code. Without it, guarded PreToolUse calls fail closed with a message
   that names `buracle doctor`.
 
 A memory-enabled terminal runs the Bun MCP server (`buracle mcp memory`) and one CortexDB child over a single brain file.
-Session start, a prompt and a tool call start no detached process. Session end starts one bounded `buracle mem finalize`.
+Session start, a prompt and a tool call start no detached process. Session end starts one bounded `buracle mem finalize`,
+and a turn end arms one waiting `buracle mem finalize --when-quiet` per session, which runs after 10 quiet minutes.
 The Buracle Stack Console runs while a harness session is open.
 
 ## Platforms

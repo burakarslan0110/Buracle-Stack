@@ -57,6 +57,8 @@ Harness'ın bir penceresi varsa komut orada bekler. Claude Code'da Allow once, A
 
 Qwen Code ve AGY CLI'da, ayrıca `codex exec` gibi penceresi olmayan oturumlarda ret mesajı ajana sana sormasını söyler. Komuta izin vermek için "evet", "tamam", "yes", "ok" ya da "go ahead" diye yanıt ver. Her durum [harness sınırlarında](harnesses.md#harness-sınırları) listelenir.
 
+`BURACLE_ORCHESTRATED=worker` ile işaretlenmiş bir oturum hiçbir zaman pencere açmaz. Komut reddedilir ve ret mesajı işçiye isteği koordinatörüne göndermesini söyler. Ayrıntı için [orkestratörler ve birden çok terminal](workflows.md#orkestratörler-ve-birden-çok-terminal) bölümüne bak.
+
 ## Maskeleme
 
 Anahtarlar, token'lar ve parolalar araçların döndürdüğü çıktıda (dosya okumaları, shell çıktısı, arama sonuçları ve MCP sonuçları) model onları okumadan önce maskelenir. Bu davranışı `guards.redact` yönetir, varsayılan değeri `true`. Codex'te [harness sınırlarında](harnesses.md#harness-sınırları) yazan iki açık kalır: çalışan bir komutun canlı çıktısı ve başarısız bir MCP çağrısının çıktısı.

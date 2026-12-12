@@ -22,10 +22,23 @@ Bu başlangıç metni hazırlanırken hafıza yalnızca okunur. Hiçbir süreç 
 - Kalıcı bir kural olarak söylediğin tercih ("her zaman", "asla", "bundan sonra") hemen ve senin sözlerinle kaydedilir.
 - Harness bir konuşmayı sıkıştırmadan önce plan ve todo durumu bir devir hafızasına yazılır. Sonraki tur işi buradan sürdürür.
 - Oturum bitince `buracle mem finalize` bir kez çalışıp oturum hafızasını yazar. Ardından kullandığın harness'ın modelinden saklamaya değer kararları, tuzakları, prosedürleri ve tercihleri ister.
+- Her tur sonu da oturum için bekleyen tek bir yakalama kurar. Bu yakalama oturum 10 dakika sessiz kalınca çalışır. Böylece terminali kapatılan bir oturum ya da AGY CLI gibi oturum sonu olayı olmayan bir konaktaki oturum da hafızaya alınır.
 - Güvenilir bulgular çıkarım olarak kaydedilir, geri kalanı daha sonra dosyalanmak üzere yakalama olarak bekler. Bir bulgu senin yazdığın bir hafızayı hiçbir zaman değiştirmez. Onun yanına konur ve çelişen diye işaretlenir.
 - `/remember <text>` elle bir yakalama kaydeder.
 
-Oturum sonundaki işi istediğin anda yaptırmak için `buracle mem capture`, yakalaması hâlâ bekleyen oturumları görmek için `buracle mem doctor` çalıştır. Arka planda başka bir şey çalışmaz.
+Oturum sonundaki işi istediğin anda yaptırmak için `buracle mem capture` çalıştır. Bu yakalamalar dışında arka planda başka bir şey çalışmaz.
+
+## Bir yakalama beklediğinde
+
+Çağrıyı alabilecek bir model yoksa yakalama bekler ve daha sonra yeniden denenir. Geri çevrilen 8 denemeden sonra yakalamadan vazgeçilir, oturum hafızası yine de kalır.
+
+| Görmek ya da yapmak istediğin | Çalıştır |
+|---|---|
+| Bu projenin son yakalaması, ıskalanan son deneme ve nedeni, kaç oturumun hâlâ beklediği | `buracle mem status` |
+| Bekleyen her oturum, son denemenin nedeni ve bekleyen model çalıştırıcıları | `buracle mem doctor` |
+| Bekleyen en çok 50 oturumu hemen al | `buracle mem capture --pending --limit 50` |
+
+14 günden önce biten bir oturum artık kendiliğinden alınmaz. `buracle mem status` bu oturumları ayrı sayar, `buracle mem capture --session <id> --harness <h>` ise birini elle alır.
 
 ## Hafıza grafiği
 
@@ -63,6 +76,18 @@ Geri yükleme önce mevcut beyni ayrı bir yedek olarak saklar. Beyin senin bilg
 ## Model çağrıları ve kullanım sınırları
 
 Oturum sonundaki yakalama zaten kullandığın bir harness'ın CLI'ı üzerinden çalıştığı için API anahtarı istemez ve dışarıdaki hiçbir API'yi çağırmaz. Sıra önce oturumun harness'ındadır. Sonra bu hafta kullandığın diğer harness'lar gelir. Bir harness yalnızca 5 saatlik kullanımı %75'in, haftalık kullanımı %85'in altındayken seçilir. Model hata verirse, kullanım sınırına takılırsa ya da geçersiz yanıt döndürürse hiçbir şey yazılmaz.
+
+Hata veren bir harness CLI'ı, hatanın türüne göre bir sonraki çağrıdan önce bekler:
+
+| Hata | Ne olur |
+|---|---|
+| Oturum kapalı (giriş yapılmamış) | Çağrı sıradaki harness'a geçer, bu harness 6 saat bekler. Oturumun deneme hakkı harcanmaz |
+| Kalıcı ret | Çağrı sıradakine geçer, bu harness 7 gün bekler |
+| Diğer her şey (zaman aşımı, ağ ya da sunucu hatası) | Bu harness 30 dakika bekler |
+
+AGY CLI başsız kipte araçlarını kapatamaz. Bu yüzden çağrıyı yalnızca sen `buracle config set memory.runners.withTools true` ile izin verirsen alır. O zaman salt okunur, korumalı alanda ve son seçenek olarak çalışır. Bu ayarın dışarıda bıraktığı CLI'ı `buracle mem status` ve `buracle mem doctor` adıyla gösterir.
+
+Damıtılan hafızalar İngilizce yazılır. Denetim yalnızca düzyazı sözcüklerini sayar, bu yüzden başka bir dilde geçen bir ad, alıntı ya da kod sözcüğü bir hafızanın düşmesine yol açmaz.
 
 ## Gizlilik
 

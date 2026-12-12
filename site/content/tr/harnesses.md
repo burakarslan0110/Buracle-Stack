@@ -63,7 +63,7 @@ Her harness yerel hook'larını aynı yedi olaya eşler. Her hook'un ne yapacağ
 | Sıkıştırmadan önce | Konuşma sıkıştırılmadan önce |
 | Oturum sonu | Bir oturum kapanınca (hafıza yakalaması burada çalışır) |
 
-AGY CLI'da sıkıştırma olayı da oturum sonu olayı da yoktur. Hafıza bağlamı oturum başında gelir, yakalama ise her Stop'ta çalışır.
+Her Stop ayrıca oturum için bekleyen tek bir hafıza yakalaması kurar. Bu yakalama oturum 10 dakika sessiz kalınca çalışır. AGY CLI'da sıkıştırma olayı da oturum sonu olayı da yoktur. Hafıza bağlamı oturum başında gelir, oturum ise son turundan 10 dakika sonra hafızaya alınır.
 
 ## Harness sınırları
 
@@ -93,7 +93,7 @@ Bir konakta Buracle Stack'in ihtiyaç duyduğu bir şey eksikse [`src/adapters/s
 | `agy.no-compaction-event` | AGY CLI | Sıkıştırmadan önce ya da sonra çalışan bir olay yok | Hafıza bağlamı oturum başında gelir, bağlam boyutu her model çağrısından önce izlenir |
 | `agy.commands-without-turn` | AGY CLI | Model turu açmadan çalışan özel komut yok | İş akışları `/<id>` skill'leridir, kurallar `/remember`, `/brain`, `/aside` ve `/buracle-status` için CLI karşılıklarını söyler |
 | `agy.no-subagent-result` | AGY CLI | Hook alt ajanın sonucunu görmez, bu yüzden inceleme raporu denetimi (H19) yok | İnceleme adımları raporu kendileri denetler |
-| `agy.no-session-end` | AGY CLI | Konuşma sonu olayı yok, yalnızca her turda bir Stop var | Hafıza her Stop'ta yakalanır |
+| `agy.no-session-end` | AGY CLI | Konuşma sonu olayı yok, yalnızca her turda bir Stop var | Her Stop bekleyen yakalamayı kurar, yakalama son turdan 10 dakika sonra çalışır |
 | `agy.no-stop-message` | AGY CLI | Stop verisinde son mesaj yok, bu yüzden koordinatörün işçilerini beklediğini söylemesi görülmez | Koordinatör, işçileri çalışırken `buracle plan pause --kind manual` ile duraklar |
 | `pi.no-subagents` | Pi | Alt ajan aracı yok, bu yüzden inceleme ajanı da yok | Ajan kurulmaz, H19 bağlanmaz, incelemeler ana oturumda yapılır |
 | `pi.no-path-rules` | Pi | Dosya yoluna bağlı kural yok | `AGENTS.md` bloğu kuralları sayar, H03 eşleşen bir dosyanın ilk düzenlemesinde ilgili kuralı verir |

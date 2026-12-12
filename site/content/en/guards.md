@@ -57,6 +57,8 @@ Where the harness has a dialog, the command waits in it. In Claude Code you choo
 
 In Qwen Code and AGY CLI, and in sessions without a dialog such as `codex exec`, the denial tells the agent to ask you. Reply with "yes", "ok" or "go ahead" to allow the command. The [host limits](harnesses.md#host-limits) list each case.
 
+A session marked `BURACLE_ORCHESTRATED=worker` never opens a dialog. The command is denied, and the denial tells the worker to send the request to its coordinator. See [orchestrators and several terminals](workflows.md#orchestrators-and-several-terminals).
+
 ## Masking
 
 Keys, tokens and passwords are masked in what tools return (file reads, shell output, search results and MCP results) before the model reads them. `guards.redact` controls it, and its default is `true`. Codex has two gaps, listed in the [host limits](harnesses.md#host-limits): the live output of a running command and the output of a failed MCP call.

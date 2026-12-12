@@ -77,6 +77,8 @@ lsp gives Codex and OpenCode the diagnostics, hover, definitions, references and
 
 With `routing.strictness` at `enforce` (the default), a harness's built-in web search and web fetch are denied while the matching MCP server is healthy, and the denial names the tool to use. `nudge` allows the call with a note, and `off` turns routing off. A server that cannot start is marked down for 10 minutes, and routing lets the built-in tool through until then.
 
+The same routing note names a [domain skill](workflows.md#domain-skills) when the prompt or the files the agent edits call for one, once per skill and session. `skills.autoload` turns that part off.
+
 ## Shared servers
 
 Each session runs a thin forwarder per server. `context7`, `semble`, `web-search` and `web-fetch` share one backend per machine:

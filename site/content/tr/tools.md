@@ -77,6 +77,8 @@ lsp, altı [dil sunucusunun](#araç-zinciri) tanı, hover, tanım, başvuru ve s
 
 `routing.strictness` değeri `enforce` iken (varsayılan), eşleşen MCP sunucusu sağlıklı olduğu sürece harness'ın yerleşik web araması ve sayfa getirme araçları reddedilir. Ret mesajı hangi aracın kullanılacağını söyler. `nudge` çağrıya bir notla izin verir, `off` ise yönlendirmeyi kapatır. Başlayamayan bir sunucu 10 dakika boyunca çalışmıyor olarak işaretlenir ve yönlendirme bu süre içinde yerleşik araca izin verir.
 
+İstem ya da ajanın düzenlediği dosyalar bir [alan skill'i](workflows.md#alan-skillleri) gerektirdiğinde aynı yönlendirme notu o skill'i de adlandırır, her skill için oturumda bir kez. `skills.autoload` bu kısmı kapatır.
+
 ## Paylaşılan sunucular
 
 Her oturum her sunucu için ince bir yönlendirici çalıştırır. `context7`, `semble`, `web-search` ve `web-fetch` makine başına tek bir backend paylaşır:

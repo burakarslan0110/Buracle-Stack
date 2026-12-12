@@ -1,4 +1,8 @@
 notices:
+  - id: 1.1.0-skills-runs-memory
+    since: 1.1.0
+    until: 1.2.0
+    message: "Buracle Stack 1.1.0: 12 domain skills the agent is pointed to when the work calls for one. A skill you add to one harness by hand is offered to the others (`buracle skills share`). plan-build and goal-build runs have a run size that caps checks, reviews and fix rounds (`buracle plan budget`). A session is also captured 10 minutes after its last turn. Details: stack.buracle.dev."
   - id: 1.0.0-guide-site
     since: 1.0.0
     until: 1.1.0

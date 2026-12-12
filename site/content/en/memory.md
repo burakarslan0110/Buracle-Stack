@@ -22,10 +22,23 @@ Building this start text only reads the memory. It starts no process and writes 
 - A preference you state as a lasting rule ("always", "never", "from now on") is saved at once, in your words.
 - Before the harness compacts a conversation, the plan and todo state go into a handoff memory, so the next turn can pick up the work.
 - When a session ends, one `buracle mem finalize` run writes the session memory. It then asks the model of the harness you used for the decisions, gotchas, procedures and preferences worth keeping.
+- Each turn end also arms one waiting capture for the session. It runs once the session has been quiet for 10 minutes. So a session whose terminal was closed, or a session on a host with no session-end event such as AGY CLI, is captured too.
 - Confident findings are stored as inferred memories, and the rest wait as captures to be filed later. A finding never changes a memory you wrote: it is stored beside it and marked as contradicting.
 - `/remember <text>` saves a capture by hand.
 
-`buracle mem capture` does the session-end work on demand, and `buracle mem doctor` lists sessions whose capture is still owed. Nothing else runs in the background.
+`buracle mem capture` does the session-end work on demand. Apart from these captures, nothing runs in the background.
+
+## When a capture waits
+
+When no model can take the call, the capture waits and is tried again later. After 8 tries that were held back, it is given up, and the session memory stays.
+
+| To see or do | Run |
+|---|---|
+| The last capture of this project, the last try that missed and why, and how many sessions still wait | `buracle mem status` |
+| Every waiting session, with the reason of the last try and the model runners that wait | `buracle mem doctor` |
+| Take up to 50 waiting sessions now | `buracle mem capture --pending --limit 50` |
+
+A session that ended more than 14 days ago is not taken by itself any more. `buracle mem status` counts such sessions apart, and `buracle mem capture --session <id> --harness <h>` takes one by hand.
 
 ## The memory graph
 
@@ -63,6 +76,18 @@ A restore first saves the current brain as a backup of its own. The brain stays 
 ## Model calls and usage limits
 
 The session-end capture uses the CLI of a harness you already have, so it needs no API key and calls no external API. The session's own harness goes first, then another harness you used this week. A harness is used only while its 5-hour usage is under 75% and its weekly usage is under 85%. When the model fails, hits a rate limit or returns an invalid answer, nothing is written.
+
+A failed harness CLI waits before its next call, by the kind of failure:
+
+| Failure | What happens |
+|---|---|
+| Signed out | The call moves on to the next harness, and this one waits 6 hours. The session spends no try |
+| Refused for good | The call moves on, and this harness waits 7 days |
+| Anything else (a time-out, a network or server error) | This harness waits 30 minutes |
+
+AGY CLI cannot turn its tools off in headless mode, so it takes the call only when you allow it with `buracle config set memory.runners.withTools true`. It then runs read-only, sandboxed and as the last choice. `buracle mem status` and `buracle mem doctor` name a CLI that this setting leaves out.
+
+Distilled memories are written in English. The check counts the prose words only, so a name, a quote or a code word in another language does not drop a memory.
 
 ## Privacy
 

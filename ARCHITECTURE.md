@@ -27,7 +27,17 @@ Skills. A skill is a folder under `canonical/skills/` with a `SKILL.md` and opti
 `evals/`. The text is the same for every harness, with no placeholders or harness-only blocks (`buracle skills lint`
 rejects them). The build renders each skill once into `harness/agents-skills/<id>`, and `buracle install` writes it to
 `~/.agents/skills/<id>`, which Codex, OpenCode, Oh My Pi, Qwen Code and Pi read themselves. AGY CLI reads only its own
-skills folder, so the install links each skill into it. Claude Code reads the plugin's bundled copy.
+skills folder, so the install links each skill into it. Claude Code reads the plugin's bundled copy. The 12 domain
+skills are model-loaded, not commands: the `domains:` section of `canonical/skill-triggers.yaml` gives each one topic
+phrases, file globs and imports, and the routing hooks (H22 on the prompt, H24 on an edit) name a match once per session,
+recorded in the usage ledger as `skill:<id>` (`src/core/policy/skill-router.ts`; `skills.autoload` turns it off).
+
+Skill sharing finds skills the user put into one harness's own skill folder. `src/core/skill-share.ts` classifies the
+user-level folders the profiles name (`readsAgentsDir`, `readsClaudeUserDir`, AGY's link folder);
+`src/workflow/skill-share.ts` takes the session-start snapshot behind a stat-signature cache and keeps the answers in
+`state/skill-share.json`; `src/workflow/skill-share-apply.ts` runs `skills scan` and `skills share`. A share lints and
+audits the skill, then writes one transaction with owner `skill-share`: a copy into `~/.agents/skills` and links from
+the folders that hold links. It never writes over another skill of the same id, and a link out of the skill refuses it.
 
 Hooks. `canonical/hooks.yaml` lists 26 hooks (`H01` to `H28`; `H26` and `H27` are retired and ids are never reused).
 Each names what it does, whether it can block, whether it fails open or closed, and its binding per harness. Every
@@ -123,7 +133,32 @@ touched come from git. At session end one detached, bounded `buracle mem finaliz
 session memory, files stated preferences, asks a harness CLI with usage headroom for durable findings (validated as a
 whole) and settles up to three older sessions. It ends with CortexDB's `sweep_expired` and drops old records, stale
 spools and dead locks. A backup is a copy of the whole file (`src/memory/backup.ts`), taken at a session end when the
-newest is over a day old; the newest ten are kept. Nothing else runs in the background.
+newest is over a day old; the newest ten are kept.
+
+A turn end arms one waiting finalizer per session that runs `mem finalize` after 10 quiet minutes
+(`src/memory/quiet.ts`, `mem finalize --when-quiet`), so a host with no session-end event or a killed terminal is
+finalized too. Nothing is armed under `BURACLE_NO_AUTOSTART=1`, with capture off or in a runner child. A capture that a
+missing runner or a rate limit holds back counts its holds and is given up after `CAPTURE_HOLDS_MAX` (8), with the
+session memory kept. A failed runner is sorted by `runnerFailureKind` (`src/memory/runner.ts`): login, refused or
+transient, each with its own wait. A CLI whose headless mode keeps its tools (profile field `runnerKeepsTools`, AGY CLI)
+runs only with `memory.runners.withTools`. Nothing else runs in the background.
+
+## Plan budget and orchestrated sessions
+
+A plan-build or goal-build run has a run size (frontmatter `size:`, default `plan.size`). `BUDGETS` in
+`src/core/plan/budget.ts` maps it to limits on active hours, tasks, waves, full-check runs, review launches, fix rounds
+and judge rounds. `src/workflow/plan-budget.ts` measures the run against them from the run tally (phases, paused time,
+full checks with the tree fingerprint each proved, review launches, granted rounds), and `buracle plan status`,
+`validate`, `budget` and the stop guard warn when a limit is passed.
+
+`src/core/policy/orchestrator.ts` reads how a session is orchestrated: the markers Orca and herdr set, or
+`BURACLE_ORCHESTRATED` (`worker`, `lead`, another value for an unknown role, `0`/`false`/`no`/`off` for none). A worker
+is never held at Stop, the lane guard (H01) denies it plan, flow and worktree-cleanup state commands, and H20 denies
+its consent requests with a line that sends them to its coordinator. A lead keeps every hold; its turn may end when
+the last message reports a wait for its workers (`waitsOnWorkers`). `buracle lanes brief` (`src/workflow/lane-brief.ts`,
+`src/cli/commands/lanes.ts`) groups the open tasks into lanes by shared files and `Depends on:` lines and writes one
+brief per lane under the git common dir. `src/workflow/worktree.ts` reads the base of a worktree Buracle Stack did not
+create from its branch's reflog.
 
 ## Generation and drift
 

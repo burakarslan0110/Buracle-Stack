@@ -52,8 +52,10 @@ The exit code is the same for every command: `0` success, `1` error, `2` partial
 |---|---|
 | `buracle mem search "release process"` | The memories of this project and of you that match |
 | `buracle mem remember "we pin Bun in .bun-version"` | A capture, filed into the right kind later |
-| `buracle mem status` | The brain file with its buckets, the counts per region and the last write and capture |
+| `buracle mem status` | The brain file with its buckets, the counts per region, the last write and capture, and why a capture waits |
 | `buracle mem capture` | Runs the session-end capture for the newest session of this project now |
+| `buracle mem doctor` | Checks the memory and lists the sessions whose capture waits, with the reason of the last try |
+| `buracle mem capture --pending --limit 50` | Takes up to 50 sessions whose capture waits |
 | `buracle mem backup` | Copies the whole brain file into `~/.buracle/brain/backups/<id>/` and keeps the newest 10 copies |
 | `buracle mem restore <id> --project <slug>` | Restores one project's bucket from a backup and leaves the others alone |
 
@@ -89,17 +91,27 @@ On Linux, use `wl-paste` or `xclip -o` in place of `pbpaste`. [Tools](tools.md#m
 | `buracle skills add owner/repo --dry-run` | The audit of the skill (scripts, shell pipes, secrets, injection wording), with nothing installed |
 | `buracle skills add owner/repo` | Copies the skill to `~/.agents/skills/<id>` and links it into `~/.claude/skills/<id>`, so every harness reads it |
 | `buracle skills update` | Fetches the installed skills again and reinstalls what changed upstream |
-| `buracle skills remove <id>` | Removes a skill that `add` installed |
+| `buracle skills remove <id>` | Removes a skill that `add` installed, or takes back what `share` wrote |
+| `buracle skills scan` | The skills you put into one harness's skill folder by hand: which harnesses have each one, which lack it and your earlier answer |
+| `buracle skills share <id> --dry-run` | Shows where a share would write, and writes nothing |
+| `buracle skills share <id>` | Lints and audits the skill, copies it into `~/.agents/skills` and links it from Claude Code's and AGY CLI's skill folders. Your original stays where it is |
+| `buracle skills share <id> --no` | Records a no, so no session asks again until the skill changes |
 
 In a harness, `/find-skill <need>` runs the same search, audit and install for you.
 
+When you add a skill to one harness by hand, the next session start notices it, and the agent asks you once whether to share it with the harnesses that lack it. `--to <harness>` shares it with only the harnesses you name. A share never writes over another skill with the same name, and a skill with a link that leads outside its folder is refused. A lint error stops the share unless you pass `--force`. `buracle config set skills.share off` turns the question off, and `scan` and `share` still work.
+
 ## Used by your agents
 
-Your agents and hooks use more commands: `plan`, `flow`, `worktree`, `review-scope`, `rules`, `index`, `usage`, `hook`, `statusline`, `lsp` and `consent`. `buracle help --all` lists them all. A few help when you check on a run yourself:
+Your agents and hooks use more commands: `plan`, `flow`, `worktree`, `lanes`, `review-scope`, `rules`, `index`, `usage`, `hook`, `statusline`, `lsp` and `consent`. `buracle help --all` lists them all. A few help when you check on a run yourself:
 
 | Example | Result |
 |---|---|
+| `buracle plan status` | The bound plan, its phase and tasks, and the `Budget:`, `Phases:` and `Tree:` lines of its [run budget](workflows.md#run-size-and-budget) |
+| `buracle plan budget` | What the run used against the limits of its run size, and whether the tree changed since the last full-check run |
+| `buracle plan set size large` | Gives the bound plan the `large` run size and its budget |
 | `buracle plan audit` | Compares the files the plan lists with the diff. It exits with code 2 when planned work is missing or a change was not planned |
+| `buracle lanes brief docs/plan-build/2026-11-18-saved-searches.md` | One brief per independent lane, for workers in an orchestrator or in other terminals ([orchestrators](workflows.md#orchestrators-and-several-terminals)) |
 | `buracle worktree status` | Every plan worktree of the repository |
 | `buracle worktree diff saved-searches` | The commits, files and stats of that worktree's branch against its base |
 | `buracle lsp check` | Starts each language server and runs its handshake |

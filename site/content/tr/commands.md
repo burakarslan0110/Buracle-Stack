@@ -52,8 +52,10 @@ Terminal olmadan `buracle install` yalnızca `--yes` ile uygular. Kurulum betiğ
 |---|---|
 | `buracle mem search "release process"` | Bu projenin ve senin hafızalarından eşleşenler |
 | `buracle mem remember "we pin Bun in .bun-version"` | Daha sonra doğru türe dosyalanacak bir yakalama |
-| `buracle mem status` | Kovalarıyla birlikte beyin dosyası, bölge başına sayılar, son yazma ve son yakalama |
+| `buracle mem status` | Kovalarıyla birlikte beyin dosyası, bölge başına sayılar, son yazma ve son yakalama, bir yakalamanın neden beklediği |
 | `buracle mem capture` | Bu projenin en yeni oturumu için oturum sonu yakalamasını hemen çalıştırır |
+| `buracle mem doctor` | Hafızayı denetler, yakalaması bekleyen oturumları son denemenin nedeniyle listeler |
+| `buracle mem capture --pending --limit 50` | Yakalaması bekleyen en çok 50 oturumu alır |
 | `buracle mem backup` | Beyin dosyasının tamamını `~/.buracle/brain/backups/<id>/` içine kopyalar, en yeni 10 kopyayı tutar |
 | `buracle mem restore <id> --project <slug>` | Bir yedekten tek bir projenin kovasını geri yükler, ötekilere dokunmaz |
 
@@ -89,17 +91,27 @@ Linux'ta `pbpaste` yerine `wl-paste` ya da `xclip -o` kullan. Her sunucunun ne i
 | `buracle skills add owner/repo --dry-run` | Skill'in denetimi (betikler, shell pipe'ları, gizli bilgiler, enjeksiyon ifadeleri). Hiçbir şey kurulmaz |
 | `buracle skills add owner/repo` | Skill'i `~/.agents/skills/<id>` içine kopyalayıp `~/.claude/skills/<id>` içine bağlar, böylece her harness onu okur |
 | `buracle skills update` | Kurulu skill'leri yeniden çeker, kaynağında değişenleri yeniden kurar |
-| `buracle skills remove <id>` | `add` ile kurulan bir skill'i kaldırır |
+| `buracle skills remove <id>` | `add` ile kurulan bir skill'i kaldırır ya da `share` komutunun yazdıklarını geri alır |
+| `buracle skills scan` | Bir harness'ın skill klasörüne elle koyduğun skill'ler: her birinin hangi harness'larda olduğu, hangilerinde olmadığı ve önceki yanıtın |
+| `buracle skills share <id> --dry-run` | Paylaşımın nereye yazacağını gösterir, hiçbir şey yazmaz |
+| `buracle skills share <id>` | Skill'i lint'ten ve denetimden geçirir, `~/.agents/skills` içine kopyalar, Claude Code'un ve AGY CLI'ın skill klasörlerinden ona bağlantı verir. Asıl kopya olduğu yerde kalır |
+| `buracle skills share <id> --no` | Bir "hayır" kaydeder. Skill değişene kadar hiçbir oturum yeniden sormaz |
 
 Harness içinde `/find-skill <need>` aynı aramayı, denetimi ve kurulumu senin yerine yapar.
 
+Bir harness'a elle bir skill eklediğinde sonraki oturum başı bunu fark eder ve ajan, skill'i onu bulundurmayan harness'larla paylaşıp paylaşmayacağını sana bir kez sorar. `--to <harness>` paylaşımı yalnızca adını verdiğin harness'larla sınırlar. Paylaşım aynı adlı başka bir skill'in üzerine hiçbir zaman yazmaz, klasörünün dışına çıkan bir bağlantı içeren skill ise reddedilir. Lint hatası paylaşımı durdurur, `--force` verirsen sürer. `buracle config set skills.share off` soruyu kapatır, `scan` ve `share` yine çalışır.
+
 ## Ajanların kullandığı komutlar
 
-Ajanların ve hook'ların kullandığı başka komutlar da var: `plan`, `flow`, `worktree`, `review-scope`, `rules`, `index`, `usage`, `hook`, `statusline`, `lsp` ve `consent`. Hepsini `buracle help --all` listeler. Bir çalışmanın durumuna kendin bakarken şunlar işine yarar:
+Ajanların ve hook'ların kullandığı başka komutlar da var: `plan`, `flow`, `worktree`, `lanes`, `review-scope`, `rules`, `index`, `usage`, `hook`, `statusline`, `lsp` ve `consent`. Hepsini `buracle help --all` listeler. Bir çalışmanın durumuna kendin bakarken şunlar işine yarar:
 
 | Örnek | Sonuç |
 |---|---|
+| `buracle plan status` | Bağlı plan, aşaması ve görevleri, ayrıca [çalışma bütçesinin](workflows.md#çalışma-boyutu-ve-bütçe) `Budget:`, `Phases:` ve `Tree:` satırları |
+| `buracle plan budget` | Çalışmanın, boyutunun sınırlarına karşı ne kadar harcadığı ve son tüm kontrol turundan bu yana ağacın değişip değişmediği |
+| `buracle plan set size large` | Bağlı plana `large` boyutunu ve onun bütçesini verir |
 | `buracle plan audit` | Planda listelenen dosyaları diff ile karşılaştırır. Planlı bir iş eksikse ya da planlanmamış bir değişiklik varsa 2 koduyla çıkar |
+| `buracle lanes brief docs/plan-build/2026-11-18-saved-searches.md` | Bir orkestratördeki ya da başka terminallerdeki işçiler için her bağımsız kulvara bir özet ([orkestratörler](workflows.md#orkestratörler-ve-birden-çok-terminal)) |
 | `buracle worktree status` | Deponun bütün plan worktree'leri |
 | `buracle worktree diff saved-searches` | O worktree'nin dalındaki commit'ler, dosyalar ve istatistikler, temel dala göre |
 | `buracle lsp check` | Her dil sunucusunu başlatıp el sıkışmasını çalıştırır |
