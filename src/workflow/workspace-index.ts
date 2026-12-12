@@ -12,7 +12,7 @@ import { run, type RunResult } from '../engine/proc'
 import { binArgv } from '../engine/toolchain/packages'
 import { packageKey, readToolchainState } from '../engine/toolchain/state'
 import { buracleArgv } from '../usage/bar-info'
-import { git, updateExclude } from './gitx'
+import { acquireRepoLock, git, updateExclude } from './gitx'
 import {
   codegraphDataDir, codegraphIndexPresent, codegraphWriting, corruptDir, INDEX_ENV, INDEX_LOCK_STALE_MS, indexLockFile, indexLockHolder,
   indexRecordFile, indexTag, pidAlive, projectRootFor, pruneCorruptCopies, readIndexRecord, spawnIndexIfDue, startIndexRun, workspaceInfo,
@@ -396,13 +396,20 @@ export async function excludeLocally(root: string, pattern: string): Promise<boo
     const common = await revParse(root, '--path-format=absolute', '--git-common-dir')
     if (common === undefined || common.trim() === '') return false
     const file = join(common.trim(), 'info', 'exclude')
-    let text = ''
-    try { text = readFileSync(file, 'utf8') } catch {  }
-    if (text.split(/\r?\n/).some(l => l.trim() === pattern)) return true
-    mkdirSync(join(common.trim(), 'info'), { recursive: true })
-    const add = `${text !== '' && !text.endsWith('\n') ? '\n' : ''}# Buracle Stack: code index (codegraph)\n${pattern}\n`
-    atomicWriteSync(file, text + add)
-    return true
+    // The file is shared by every worktree, and `buracle worktree create` rewrites it under the repository lock: read and
+    // write it under the same lock, so neither write drops the other's lines.
+    const lock = await acquireRepoLock(common.trim(), 'index exclude')
+    try {
+      let text = ''
+      try { text = readFileSync(file, 'utf8') } catch {  }
+      if (text.split(/\r?\n/).some(l => l.trim() === pattern)) return true
+      mkdirSync(join(common.trim(), 'info'), { recursive: true })
+      const add = `${text !== '' && !text.endsWith('\n') ? '\n' : ''}# Buracle Stack: code index (codegraph)\n${pattern}\n`
+      atomicWriteSync(file, text + add)
+      return true
+    } finally {
+      lock.release()
+    }
   } catch (e) {
     log('warn', 'index: could not add the local git exclude', { root, error: e })
     return false

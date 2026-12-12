@@ -13,6 +13,7 @@ import {
 import { codegraphLiveWriter, codegraphStartGate, ensureIndexes, ensureWorkspace, excludeLocally, indexChecks } from '../../src/workflow/workspace-index'
 import { fakeExe } from '../helpers/fake-exe'
 import { withEnv, withSandbox } from '../helpers/sandbox'
+import { acquireRepoLock } from '../../src/workflow/gitx'
 import { g, makeRepo } from './fixture'
 
 const MIN = 60_000
@@ -645,6 +646,24 @@ describe('ensureIndexes', () => {
       expect(await excludeLocally(repo, '/.codegraph/')).toBe(true)
       const text = readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8')
       expect(text.split('\n').filter(l => l === '/.codegraph/')).toHaveLength(1)
+    })
+  })
+
+  test('excludeLocally waits for the repository lock, so a writer that holds it (worktree create) does not drop the index line', async () => {
+    await withSandbox(async ({ root }) => {
+      const repo = join(root, 'repo')
+      await gitInit(repo)
+      const file = join(repo, '.git', 'info', 'exclude')
+      // The lock holder reads the shared file, works, then writes its block, as a read-merge-write under the lock may.
+      const held = await acquireRepoLock(join(repo, '.git'), 'worktree create test')
+      const before = readFileSync(file, 'utf8')
+      const indexing = excludeLocally(repo, '/.codegraph/')
+      await Bun.sleep(400)
+      writeFileSync(file, `${before}/.worktrees/\n`)
+      held.release()
+      expect(await indexing).toBe(true)
+      const lines = readFileSync(file, 'utf8').split('\n')
+      expect({ worktrees: lines.includes('/.worktrees/'), index: lines.includes('/.codegraph/') }).toEqual({ worktrees: true, index: true })
     })
   })
 })
