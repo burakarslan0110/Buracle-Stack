@@ -4,6 +4,8 @@ Exit gate: (1) a reproduction that fails reliably, and (2) a root-cause statemen
 
 ## Reproduce first
 
+Load the `testing-quality` skill before you write the reproduction.
+
 1. Run exactly what was reported:
    - a failing test: the project's runner on that file or test name;
    - a CLI: the exact command and arguments;

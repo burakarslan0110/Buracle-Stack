@@ -115,7 +115,7 @@ remain.
 
 ## Phase 3: Ideate (skip when the user brought a concrete solution)
 
-`buracle flow phase ideate`. Skip it when the user already named what to build, when Phase 1 found
+`buracle flow phase ideate`. Load the `system-architecture` skill when the directions differ in structure. Skip it when the user already named what to build, when Phase 1 found
 code that answers it, or when research produced a chosen direction; pitching alternatives to a user
 who decided is noise.
 

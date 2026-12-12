@@ -69,7 +69,7 @@ A failing scenario is in scope: fix it, run the tests that cover the fix, and re
 
 ## V6. Final run and DoD audit
 
-1. **Final run.** On the final tree, run the full checks once: the full test suite, the type check, lint and the build, plus every long check the plan deferred to the end. Record each as an `## Evidence` row and count it with `buracle plan budget --full-check`. Skip it only when the last wave's run covers the tree: `git status --porcelain` and `git diff --stat` print the same as when that row was recorded. A V4 or V5 row recorded before a later fix that touched its surface is re-run, or marked "superseded" with the new row next to it.
+1. **Final run.** On the final tree, run the long checks the plan deferred to the end, always, and the full checks once: the full test suite, the type check, lint and the build. Record each as an `## Evidence` row and count the run with `buracle plan budget --full-check`, which records the tree it proved. Skip the full checks only when `buracle plan budget` prints `Tree: unchanged since the full-check run` of the last wave; git's status and diff stat do not show a committed edit. A V4 or V5 row recorded before a later fix that touched its surface is re-run, or marked "superseded" with the new row next to it.
 2. **DoD audit.** Check every DoD bullet of every task, and the plan's "Done when" lines, against the evidence you now hold. Add one row per mitigation in `## Risks` (the code or check that shows it is in place; an accepted risk or "None." needs no row) and one row per `## Inventory` row (the test or run that shows the old behavior still works where its task keeps it):
 
 ```markdown
@@ -88,7 +88,7 @@ Everything green: the user's code notes and the result review below, then V8. Ot
 
 1. Add or extend `## Gaps` with one line per failure, prefixed with the iteration: `- Iteration 1: SC-2 fails, 429 missing Retry-After (Evidence row 7)`.
 2. **Budget left** (`iterations` below the size's fix rounds in `buracle plan budget`): append fix tasks at the end of `## Tasks` (`### Task N: Fix …`, with Files and a DoD that ends in `Verify:`), raise `iterations` by one (`buracle plan set iterations <n>`), run `buracle plan set status IN_PROGRESS` and `buracle plan set phase implement`, and continue with [implement.md](implement.md). No user prompt is needed. The next verify pass re-checks only what the fix tasks touched, then V6 once.
-3. **At the cap**, or when closing a gap needs a product decision: hand back. `buracle plan pause --kind decision --reason "budget: <the open gaps>"`, show the gaps with their evidence, and ask: one more fix round / accept them as known issues (they move to `## Unverified`) / stop. A raised budget (a larger `buracle plan set size`) is the user's choice, never yours.
+3. **At the cap**, or when closing a gap needs a product decision: hand back. `buracle plan pause --kind decision --reason "budget: <the open gaps>"`, show the gaps with their evidence, and ask: one more fix round / accept them as known issues (they move to `## Unverified`) / stop. One more round is the user's grant, never yours: record it with `buracle plan budget --grant`, which raises the limits by one round and ends the stop guard's hand-back note, then go back to step 2.
 
 ### The user's code notes
 
@@ -102,7 +102,7 @@ While `plan.resultApproval` is on (the default), the user reviews the verified r
 2. Show at most 15 lines: what changed, the checks that passed (command → result), the runtime evidence, `## Unverified`, the review findings you declined and the `Budget:` line. In a worktree run, put the V8 merge choice into the same structured-question tool call.
 3. Ask with your structured-question tool: approve the result (recommended) / request changes / I will test it first.
    - Approve: `buracle plan approve-result` (it ends the pause), then V8 and V9.
-   - Request changes (in the reply, or as notes on the review page; read them as above): `buracle plan resume`. Make a small in-scope fix, run the tests that cover it and record them in `## Evidence`; send anything larger through the loop back above. Then ask again from step 1.
+   - Request changes (in the reply, or as notes on the review page; read them as above): `buracle plan resume`. Make a small in-scope fix and run the tests that cover it; send anything larger through the loop back above. The edit makes the final run stale (`buracle plan budget` says `Tree: changed`), so run V6 step 1 again after the last edit, then ask again from step 1. `approve-result` and `verify` warn while the tree changed after the last full-check run.
    - Test first: keep the pause and end the turn; ask again when the user reports back.
 
 Only an explicit approval of this result counts. A bare "continue", silence or green checks are no approval, and Buracle Stack keeps the pause on a bare "continue".

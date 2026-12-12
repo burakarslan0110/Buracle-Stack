@@ -61,7 +61,7 @@ The task loop applies with these overrides:
 
 1. `buracle plan status --json` must show every task done.
 2. `buracle plan audit --json` compares the tasks' Files with the diff (codes in [verify.md](verify.md) V0). Clear every warning: do the missing work, or add the path to its task's Files with a `## Deviations` line, or leave out a path the user changed and say so. Every `## Inventory` row must name a ticked task or a reason for dropping it.
-3. The last wave's full checks cover this tree when no file changed after them. Otherwise run the checks the later changes touch.
+3. The last wave's full checks cover this tree while `buracle plan budget` prints `Tree: unchanged since the full-check run`. Otherwise run the checks the later changes touch; verification's final run covers the tree.
 4. `buracle plan complete` (status COMPLETE).
 5. `buracle plan set phase verify`.
 6. Continue in the same run with [verify.md](verify.md) for a Feature plan or [bugfix-verify.md](bugfix-verify.md) for a Bugfix plan.

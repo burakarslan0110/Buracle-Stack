@@ -28,7 +28,7 @@ Record each item as a row in `## Evidence`.
 
 ## BV3. Quality checks
 
-The full checks of Task 3 stand while no file changed after them (`git status --porcelain` and `git diff --stat` print the same). Otherwise run them once, recorded in `## Evidence` and counted with `buracle plan budget --full-check`. Add the diff hygiene checks of [verify.md](verify.md) V2.
+The full checks of Task 3 stand while `buracle plan budget` prints `Tree: unchanged since the full-check run` (Task 3 records its run with `buracle plan budget --full-check`). Otherwise run them once, recorded in `## Evidence` and counted with `buracle plan budget --full-check`. Add the diff hygiene checks of [verify.md](verify.md) V2.
 
 ## BV4. Review triage
 
@@ -48,7 +48,7 @@ This step is mandatory. A passing unit test alone does not verify a bugfix.
 
 ## BV6. Final run
 
-As [verify.md](verify.md) V6: when a fix landed after BV3, run the full checks once on the final tree and re-run BV5; otherwise the BV3 rows stand.
+As [verify.md](verify.md) V6: when `buracle plan budget` says the tree changed after the last full-check run (a review fix, a requested change), run the full checks once on the final tree and re-run BV5; otherwise the BV3 rows stand.
 
 ## BV7. Decide
 

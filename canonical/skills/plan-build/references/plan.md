@@ -30,7 +30,7 @@ Outcome: an approved plan of a known run size, in which every task has a known l
 
 ## P3. Explore (read-only)
 
-Keep going until every future task has a location, an approach and a verification command. When the change touches more than one area, run steps 1 to 7 as 2 to 4 read-only lanes (SKILL.md, *Lanes and documents*) and merge their `path:line` facts yourself.
+Keep going until every future task has a location, an approach and a verification command. For a structural change (a new module, a boundary, a data flow), load the `system-architecture` skill first, then the domain skill of the touched area. When the change touches more than one area, run steps 1 to 7 as 2 to 4 read-only lanes (SKILL.md, *Lanes and documents*) and merge their `path:line` facts yourself.
 
 1. Current behavior and entry points: semble `search` with the intent in plain words, then read the best hits.
 2. Structure: codegraph for every symbol you expect to change (callers, callees, implementations). Callers you could break need test coverage in the plan.
