@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { BUDGETS, judgeRoundCap, type Budget } from '../core/plan/budget'
 import type { PlanType } from '../core/plan/format'
@@ -196,25 +196,59 @@ export function grantBase(v: BudgetView): GrantBase {
 export type TreeState = { state: 'unchanged' | 'changed', at: number } | { state: 'unknown', reason: string }
 
 /**
- * A digest of the tree the checks run on: every file git does not ignore (tracked and untracked), by path and content,
- * so a commit, a staged or an unstaged edit and a new file all change it. The plan file and its folder's run files are
- * left out: they record evidence and change after every check.
+ * A digest of the tree the checks run on, at the cost of the changed files only. Every path git does not ignore
+ * enters with a git blob id: the index's id (`git ls-files -s`, so a commit or a staged edit changes it) for a file
+ * the working tree leaves as it is, and the id of the working-tree content (`git hash-object`) for a file
+ * `git diff-files` reports and for every untracked file. A file git reports only for its timestamps hashes to the
+ * index's id again, so it does not count as a change. The plan file is left out: it records the evidence.
  */
+const HASH_BATCH = 200
+
 export async function treeFingerprint(dir: string, exclude: readonly string[]): Promise<{ root: string, fingerprint: string } | undefined> {
   const top = await git(dir, ['rev-parse', '--show-toplevel'], { readOnly: true })
   if (!top.ok || top.out === '') return undefined
   const root = top.out
-  const ls = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { readOnly: true })
-  if (!ls.ok) return undefined
   const real = (p: string): string => { try { return realPath(p) } catch { return p } }
   const skip = new Set(exclude.map(p => relative(real(root), real(p))))
-  const files = [...new Set(ls.stdout.split('\0').filter(f => f !== '' && !skip.has(f)))].sort()
-  const h = createHash('sha256')
-  for (const f of files) {
-    let digest = '-'
-    try { digest = createHash('sha256').update(readFileSync(join(root, f))).digest('hex') } catch {  }
-    h.update(`${f}\0${digest}\n`)
+  const [index, dirty, untracked] = await Promise.all([
+    git(root, ['ls-files', '-s', '-z'], { readOnly: true }),
+    // A permission change moves the ctime, not the content: only size, mtime and inode send a file to be hashed.
+    git(root, ['-c', 'core.trustctime=false', 'diff-files', '--name-only', '-z'], { readOnly: true }),
+    git(root, ['ls-files', '-z', '--others', '--exclude-standard'], { readOnly: true }),
+  ])
+  if (!index.ok || !dirty.ok || !untracked.ok) return undefined
+  const paths = (out: string): string[] => out.split('\0').filter(p => p !== '' && !skip.has(p))
+  const ids = new Map<string, string>()
+  for (const entry of paths(index.stdout)) {
+    const tab = entry.indexOf('\t')
+    const [mode, oid, stage] = entry.slice(0, tab).split(' ')
+    const path = entry.slice(tab + 1)
+    if (!skip.has(path)) ids.set(path, `${ids.has(path) ? `${ids.get(path)}+` : ''}${mode}:${oid}:${stage}`)
   }
+  const reread = [...new Set([...paths(dirty.stdout), ...paths(untracked.stdout)])]
+  const files: string[] = []
+  for (const p of reread) {
+    const abs = join(root, p)
+    try {
+      if (!statSync(abs).isFile()) { ids.set(p, 'not-a-file'); continue }
+      accessSync(abs, constants.R_OK)
+      files.push(p)
+    } catch (e) {
+      ids.set(p, (e as { code?: string }).code === 'ENOENT' ? 'missing' : `unreadable:${statSync(abs, { throwIfNoEntry: false })?.mtimeMs ?? 0}`)
+    }
+  }
+  for (let i = 0; i < files.length; i += HASH_BATCH) {
+    const batch = files.slice(i, i + HASH_BATCH)
+    const hashed = await git(root, ['hash-object', '--', ...batch], { readOnly: true })
+    const out = hashed.stdout.split('\n').filter(l => l !== '')
+    if (!hashed.ok || out.length !== batch.length) return undefined
+    batch.forEach((p, k) => {
+      const old = ids.get(p)
+      ids.set(p, `${old !== undefined && /^\d/.test(old) ? old.split(':')[0] : 'new'}:${out[k]}:0`)
+    })
+  }
+  const h = createHash('sha256')
+  for (const p of [...ids.keys()].sort()) h.update(`${p}\0${ids.get(p)}\n`)
   return { root, fingerprint: h.digest('hex') }
 }
 

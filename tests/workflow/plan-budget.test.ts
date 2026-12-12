@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runFlow } from '../../src/cli/commands/flow'
 import { runPlan } from '../../src/cli/commands/plan'
@@ -170,11 +170,15 @@ describe('a spent budget in the stop guard, in every harness', () => {
 })
 
 describe('review fixes: the tree a full check proved, paused time, fix tasks and waves', () => {
-  test('the full-check run records the tree: a committed edit of the same size, a new file or an unstaged edit makes it stale, a plan edit does not', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {
+  test('the full-check run records the tree: a committed, a staged or an unstaged edit and a new file make it stale; a plan edit does not, and an unchanged tracked file is never read', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {
     const { repo, plan } = await planRepo(root, planDoc({ n: 1, done: 1, approved: true, status: 'COMPLETE', evidence: true }))
     const b = cli(repo)
     await b.plan(T0, 'register', plan, '--phase', 'verify')
     write(join(repo, 'src', 'limit.ts'), 'export const limit = 100\n')
+    // A large tracked file the run never touches, with times well before the commit so git's stat cache trusts it.
+    const weights = join(repo, 'data', 'weights.bin')
+    write(weights, 'w'.repeat(4096))
+    utimesSync(weights, (T0 - HOUR) / 1000, (T0 - HOUR) / 1000)
     await g(repo, 'add', '-A')
     await g(repo, 'commit', '-q', '-m', 'task 1')
     const tree = async () => ((await b.plan(T0, 'status')).data['budget'] as { tree: { state: string } }).tree.state
@@ -199,6 +203,25 @@ describe('review fixes: the tree a full check proved, paused time, fix tasks and
     await b.plan(T0, 'budget', '--full-check')
     write(join(repo, 'README.md'), '# demo!\n')
     expect(await tree()).toBe('changed')
+
+    // A staged edit counts.
+    await b.plan(T0, 'budget', '--full-check')
+    write(join(repo, 'src', 'limit.ts'), 'export const limit = 300\n')
+    await g(repo, 'add', 'src/limit.ts')
+    expect(await tree()).toBe('changed')
+
+    // The fingerprint takes an unchanged tracked file from git's index: a file nobody can read still proves nothing changed.
+    await b.plan(T0, 'budget', '--full-check')
+    chmodSync(weights, 0o000)
+    try {
+      expect(await tree()).toBe('unchanged')
+      const full = await b.plan(T0, 'budget', '--full-check')
+      expect(full.code).toBe(0)
+      expect(await tree()).toBe('unchanged')
+    } finally {
+      chmodSync(weights, 0o644)
+    }
+    write(join(repo, 'README.md'), '# demo!!\n')
     expect((await b.plan(T0, 'verify')).warnings.join('\n')).toContain('the tree changed after the last full-check run')
   })))
 
