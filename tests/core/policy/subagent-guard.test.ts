@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { SUBAGENT_FLOW_COMMANDS, SUBAGENT_PLAN_COMMANDS, SUBAGENT_WORKTREE_COMMANDS, subagentCodeDenial, subagentStateDenial, subagentStateDenialAll } from '../../../src/core/policy/subagent-guard'
+import { SUBAGENT_FLOW_COMMANDS, SUBAGENT_PLAN_COMMANDS, SUBAGENT_WORKTREE_COMMANDS, laneStateDenial, subagentCodeDenial, subagentStateDenial, subagentStateDenialAll } from '../../../src/core/policy/subagent-guard'
 
 describe('subagentStateDenial (H01 for subagents)', () => {
   test('denies every state-changing plan and flow command, however the CLI is reached', () => {
@@ -95,5 +95,15 @@ describe('subagentStateDenial (H01 for subagents)', () => {
       ['js', "console.log('buracle plan resume')"],
       ['python', 'print(1 + 1)'],
     ] as const) expect({ code, denied: subagentCodeDenial(code, language) !== undefined }).toEqual({ code, denied: false })
+  })
+
+  test('plan budget --full-check raises the lead\'s tally, so a subagent and a marked worker cannot run it; the plain read stays allowed', () => {
+    for (const command of ['buracle plan budget --full-check', 'buracle plan budget --full-check --session s1 --harness codex', 'buracle --json plan budget --session s1 --full-check', 'bun src/cli/main.ts plan budget --full-check=true']) {
+      expect({ command, subagent: subagentStateDenial(command) !== undefined, worker: laneStateDenial(command, 'worker') !== undefined }).toEqual({ command, subagent: true, worker: true })
+    }
+    expect(subagentStateDenial('buracle plan budget --full-check')).toContain('`buracle plan budget --full-check`')
+    for (const command of ['buracle plan budget', 'buracle plan budget --json --session s1']) {
+      expect({ command, denied: subagentStateDenial(command) !== undefined }).toEqual({ command, denied: false })
+    }
   })
 })

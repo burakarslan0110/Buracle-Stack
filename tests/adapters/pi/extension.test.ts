@@ -96,6 +96,14 @@ describe('pi extension: tool_call (H01, H02, H20)', () => {
     expect(f?.reason).toStartWith('Buracle Stack H01: ')
   }))
 
+  test.skipIf(defaultDeps().evalGuard === undefined)('a session marked BURACLE_ORCHESTRATED=worker cannot change the lead\'s plan state from a codemode script (H01); unmarked it can', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, realGuards())
+    const script = { code: "require('child_process').execSync('buracle plan register docs/plan-build/x.md')" }
+    expect(await fp.emit('tool_call', call('codemode', script), ctx)).toBeUndefined()
+    const worker = await withEnv({ BURACLE_ORCHESTRATED: 'worker' }, () => fp.emit('tool_call', call('codemode', script, '2'), ctx)) as Verdict
+    expect({ block: worker?.block, reason: worker?.reason?.slice(0, 50) }).toEqual({ block: true, reason: 'Buracle Stack H01: a dispatched worker (BURACLE_OR' })
+  }))
+
   test('H20 holds a push; the TUI question lets it through once the user agrees, and a refusal is final', () => withSandbox(async sb => {
     const base = { policy: { ...testDeps().deps.policy!, checkBash, checkWrite, detectIntent, isGuardContinuation } }
     const asked = setup(sb, base, { answer: 'Allow once' })

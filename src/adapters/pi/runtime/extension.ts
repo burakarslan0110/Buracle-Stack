@@ -2,7 +2,9 @@ import './bun-shim'
 import { join } from 'node:path'
 import type { HookId, StopInput, ToolCall, ToolKind } from '../../../core/events'
 import { classifyTool } from '../../../core/events'
+import { laneWorker } from '../../../core/policy/orchestrator'
 import { mcpUnavailable } from '../../../core/policy/routing'
+import { subagentCodeDenial } from '../../../core/policy/subagent-guard'
 import { skillOf } from '../../../core/policy/usage'
 import { contextWatch } from '../../../core/status/context'
 import { log } from '../../../engine/log'
@@ -81,7 +83,10 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
         const extraDeny = bashOptions(d.ctx, ctx.cwd, d.realpath).extraDeny
         const verdict = deps.evalGuard(code, 'js', await writeGuardContext(d, ctx.cwd), extraDeny !== undefined ? { extraDeny } : {})
         const hook = verdict.hook === 'H02' ? 'H02' : 'H01'
-        return verdict.deny ? { reason: denyReason(hook, verdict.deny), hook } : undefined
+        if (verdict.deny) return { reason: denyReason(hook, verdict.deny), hook }
+        // Pi runs no subagents; a session marked as a dispatched lane worker keeps the lane guard in its code cells too.
+        const lane = laneWorker(process.env) ? subagentCodeDenial(code, 'js', 'worker') : undefined
+        return lane !== undefined ? { reason: lane, hook: 'H01' } : undefined
       } catch (e) {
         report('H01 guard', e)
         return { reason: guardFailed('H01', e), hook: 'H01' }

@@ -27,6 +27,8 @@ function userApproval(sub: string, rest: readonly string[]): boolean {
 function stateCommand(args: readonly string[]): string | undefined {
   const [group, sub, ...rest] = positionals(args)
   if (sub === undefined) return undefined
+  // `plan budget` reads the run budget; with --full-check it records a full-suite run in the lead's tally.
+  if (group === 'plan' && sub === 'budget') return args.some(a => a === '--full-check' || a.startsWith('--full-check=')) ? 'buracle plan budget --full-check' : undefined
   if (group === 'plan' && SUBAGENT_PLAN_COMMANDS.includes(sub)) {
     if (sub === 'review' && rest[0] === 'status') return undefined
     const approval = userApproval(sub, rest)
