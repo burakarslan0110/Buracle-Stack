@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
+import * as Core from '../../../src/core/index'
 
 const PATH = join(import.meta.dir, '..', '..', '..', 'src', 'adapters', 'claude', 'template', 'register.tsx')
 const FILE = ts.createSourceFile(PATH, readFileSync(PATH, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -208,6 +209,22 @@ describe('register.tsx source rules', () => {
   test('each event without a matcher is registered once', () => {
     const plain = REGS.filter(r => r.matcher === '').map(r => r.event)
     expect(new Set(plain).size).toBe(plain.length)
+  })
+
+  test('a session marked BURACLE_ORCHESTRATED=worker opens no consent dialog: the check returns before $.ui.ask', () => {
+    const dialog = FILE.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'consentDialog')
+    expect(dialog).toBeDefined()
+    const inside = nodes(dialog).filter(ts.isCallExpression)
+    const ask = inside.find(c => dollarCallee(c) === 'ui.ask')
+    const mark = inside.find(c => dollarCallee(c) === 'env.get' && c.arguments[0]?.getText(FILE) === "'BURACLE_ORCHESTRATED'")
+    const check = inside.find(c => c.expression.getText(FILE) === 'Core.laneWorker')
+    expect({ ask: ask !== undefined, mark: mark !== undefined, check: check !== undefined }).toEqual({ ask: true, mark: true, check: true })
+    expect((check as ts.CallExpression).getStart(FILE)).toBeLessThan((ask as ts.CallExpression).getStart(FILE))
+    // The guarded statement ends the dialog: `if (Core.laneWorker(…)) return undefined`.
+    const guard = (check as ts.CallExpression).parent
+    expect(ts.isIfStatement(guard) && guard.thenStatement.getText(FILE)).toBe('return undefined')
+    expect(Core.laneWorker({ BURACLE_ORCHESTRATED: 'worker' })).toBe(true)
+    expect(Core.laneWorker({ BURACLE_ORCHESTRATED: undefined })).toBe(false)
   })
 
   test('everything the mod shows is English: no Turkish letters in its strings', () => {

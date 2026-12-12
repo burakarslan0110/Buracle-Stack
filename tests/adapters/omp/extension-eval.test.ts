@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createBuracleExtension, defaultDeps } from '../../../src/adapters/omp/runtime/extension'
-import { withSandbox } from '../../helpers/sandbox'
+import { withEnv, withSandbox } from '../../helpers/sandbox'
 import { fakeCtx, fakePi, testDeps, testGenerated } from './fakes'
 
 const SID = '01a118a8-8d01-740c-9360-f4f796699f4b'
@@ -30,5 +30,19 @@ describe("omp eval cells and the user's guards.bash.extraDeny", () => {
       expect({ input, block: r?.block, reason: r?.reason }).toEqual({ input, block: true, reason: expect.stringContaining('Buracle Stack H01: Blocked by the guards.bash.extraDeny pattern') })
     }
     expect(await call({ language: 'py', code: "import os; os.system('kubectl get pods')" })).toBeUndefined()
+  }))
+
+  test.skipIf(defaultDeps().evalGuard === undefined)('a main session marked BURACLE_ORCHESTRATED=worker cannot change the lead\'s plan state from a cell (H01); unmarked it can', () => withSandbox(async sb => {
+    const cwd = join(sb.root, 'work')
+    mkdirSync(cwd, { recursive: true })
+    const t = testDeps({ evalGuard: defaultDeps().evalGuard, policy: { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' as const }) } })
+    const fp = fakePi({ thinking: 'high' })
+    createBuracleExtension(testGenerated(), t.deps)(fp.pi)
+    const ctx = fakeCtx({ cwd, sid: SID })
+    const cell = { language: 'py', code: "import os; os.system('buracle plan register docs/plan-build/x.md')" }
+    const call = async () => await fp.emit('tool_call', { type: 'tool_call', toolCallId: 'x', toolName: 'eval', input: cell }, ctx) as Verdict
+    expect(await call()).toBeUndefined()
+    const worker = await withEnv({ BURACLE_ORCHESTRATED: 'worker' }, call)
+    expect({ block: worker?.block, reason: worker?.reason?.slice(0, 50) }).toEqual({ block: true, reason: 'Buracle Stack H01: a dispatched worker (BURACLE_OR' })
   }))
 })

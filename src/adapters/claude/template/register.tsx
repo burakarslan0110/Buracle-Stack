@@ -520,6 +520,8 @@ function segmentStyle(s: Core.Segment): { color?: string; dimColor?: boolean; bo
 
 async function consentDialog($: EngineInterface, S: ModState, commands: readonly string[]): Promise<string | undefined> {
   if (commands.length === 0) return undefined
+  // A dispatched worker's pane has nobody to answer a dialog: the PreToolUse hook denies instead, and its reason sends the question to the coordinator.
+  if (Core.laneWorker({ BURACLE_ORCHESTRATED: str(await $.env.get('BURACLE_ORCHESTRATED').catch(() => undefined)) })) return undefined
   const rt = await runtime($, S)
   const sid = await sessionId($, S)
   if (sid === '' || rt.buracleHome === '') return undefined

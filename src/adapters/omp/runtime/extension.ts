@@ -139,7 +139,9 @@ export function createBuracleExtension(data: OmpGenerated = emptyGenerated(), ov
           const verdict = guard(code, language, await writeGuardContext(d, ctx.cwd), extraDeny !== undefined ? { extraDeny } : {})
           const hook = verdict.hook === 'H02' ? 'H02' : 'H01'
           if (verdict.deny) return { reason: denyReason(hook, verdict.deny), hook }
-          const lane = isMain(ctx) ? undefined : corePolicy.subagentCodeDenial(code, language)
+          // A subagent's cell, or the main session's when it is a dispatched lane worker (BURACLE_ORCHESTRATED=worker).
+          const lane = !isMain(ctx) ? corePolicy.subagentCodeDenial(code, language)
+            : corePolicy.laneWorker(process.env) ? corePolicy.subagentCodeDenial(code, language, 'worker') : undefined
           if (lane !== undefined) return { reason: lane, hook: 'H01' }
         } catch (e) {
           report('H01 guard', e, 'blocked')
