@@ -343,7 +343,7 @@ hooks:
 
   - id: H22
     name: route.prompt
-    description: The prompt router. An exact invocation the harness did not run itself (a slash, `$` or `@` command of another harness, a `<command-name>`) gets a deterministic load instruction; no phrase loads or suggests a skill, and no phrase raises a memory line, because the agent decides those under its rules. The MCP servers the prompt calls for (library docs for project dependencies, codegraph, semble, web search, public code) get one line each, from the categories in canonical/skill-triggers.yaml. A prompt with no match gets nothing, so the prompt prefix stays cache-stable. Buracle Stack's own continuations and subagent prompts are never routed.
+    description: The prompt router. An exact invocation the harness did not run itself (a slash, `$` or `@` command of another harness, a `<command-name>`) gets a deterministic load instruction; no phrase loads or suggests a skill, and no phrase raises a memory line, because the agent decides those under its rules. The MCP servers the prompt calls for (library docs for project dependencies, codegraph, semble, web search, public code) get one line each, from the categories in canonical/skill-triggers.yaml. A domain skill (its `domains:` entry there) gets one line, once per session and at most two per note, when the prompt uses one of its few topic phrases or names a project file of its work (`skills.autoload`). A prompt with no match gets nothing, so the prompt prefix stays cache-stable. Buracle Stack's own continuations and subagent prompts are never routed.
     blocking: none
     failure: open
     contract_test: tests/core/policy/skill-router.test.ts
@@ -373,7 +373,7 @@ hooks:
 
   - id: H24
     name: usage.ledger
-    description: The per-session usage ledger (sessions/<harness>/<session>/ledger.json) records skill loads, MCP calls and built-in searches and reads. It drives the tool-time reminders (semble for questions about intent, codegraph after many reads or searches, context7 for documentation pages fetched by web-fetch), the deny-once gate of H03 (on Codex and OpenCode the path-rule gate, which counts a read of a rule file as delivery), the H23 check, and measurement. An MCP server whose last two calls in the session failed counts as down for the rest of the session until a call succeeds, so H03 routes the built-in tool it stands in for to the next fallback.
+    description: The per-session usage ledger (sessions/<harness>/<session>/ledger.json) records skill loads, MCP calls and built-in searches and reads. It drives the tool-time reminders (semble for questions about intent, codegraph after many reads or searches, context7 for documentation pages fetched by web-fetch), the domain-skill note (an edit of a file of a domain skill's work, a second such file read in one turn, or new code that imports one of its packages names the skill once per session, never to a subagent), the deny-once gate of H03 (on Codex and OpenCode the path-rule gate, which counts a read of a rule file as delivery), the H23 check, and measurement. An MCP server whose last two calls in the session failed counts as down for the rest of the session until a call succeeds, so H03 routes the built-in tool it stands in for to the next fallback.
     blocking: none
     failure: open
     contract_test: tests/core/policy/usage.test.ts

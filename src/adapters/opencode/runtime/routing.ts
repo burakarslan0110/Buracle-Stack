@@ -2,7 +2,7 @@ import type { BuracleConfig } from '../../../core/config'
 import { flowDef } from '../../../core/flow/catalog'
 import type { McpHealth, RoutingPolicy } from '../../../core/policy/routing'
 import { mcpUnavailable } from '../../../core/policy/routing'
-import type { CompiledTriggers, PromptRoute } from '../../../core/policy/skill-router'
+import type { CompiledTriggers, DomainState, PromptRoute } from '../../../core/policy/skill-router'
 import { compileTriggers, PROMPT_CONTEXT_MAX_CHARS, routePrompt, routeText } from '../../../core/policy/skill-router'
 import { fitParts } from '../../shared/pipeline/index'
 import type { BakedData } from './baked'
@@ -63,6 +63,8 @@ export interface PromptRouteInput {
   available: readonly string[]
   deps?: readonly string[]
   known: ReadonlySet<string> | undefined
+  /** The session's domain-skill state; absent when `skills.autoload` is off. */
+  domain?: DomainState
 }
 
 export interface PromptRouteResult {
@@ -83,7 +85,7 @@ function uniq(xs: readonly string[]): string[] {
 export function routeUserPrompt(input: PromptRouteInput, baked: BakedData, cfg: Pick<BuracleConfig, 'routing'>): PromptRouteResult {
   const compiled = compiledTriggers(baked)
   const policy: RoutingPolicy = { ...baked.routing, strictness: cfg.routing.strictness }
-  const opts = { harness: HARNESS, loaded: input.loaded, available: input.available, ...(input.deps !== undefined ? { deps: input.deps } : {}) }
+  const opts = { harness: HARNESS, loaded: input.loaded, available: input.available, ...(input.deps !== undefined ? { deps: input.deps } : {}), ...(input.domain !== undefined ? { domain: input.domain } : {}) }
   let route = routePrompt(routeInputText(input.text, input.command), compiled, opts)
   const command = input.command
   if (command !== undefined && !input.attached.includes(command)) {

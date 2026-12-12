@@ -47,7 +47,7 @@ assertType<Equals<PromptSignals, { control: 'pause' | 'resume' | 'stop' | null; 
 const compile: (skills: CatalogSkill[], policy: RoutingPolicy) => CompiledTriggers = core.compileTriggers
 void compile
 assertType<Equals<typeof core.routePrompt, (text: string, t: CompiledTriggers, o: RouteOptions) => PromptRoute>>(true)
-assertType<Equals<RouteOptions, { harness: Harness; loaded: readonly string[]; available: readonly string[]; deps?: readonly string[] }>>(true)
+assertType<Equals<RouteOptions, { harness: Harness; loaded: readonly string[]; available: readonly string[]; deps?: readonly string[]; domain?: core.DomainState }>>(true)
 assertType<Equals<typeof core.routeText, (r: PromptRoute, h: Harness, policy: RoutingPolicy, opts?: RouteTextOptions) => string | undefined>>(true)
 assertType<Equals<Pick<PromptRoute, 'invoked' | 'load' | 'candidates' | 'categories'>, { invoked: string[]; load: string[]; candidates: string[]; categories: string[] }>>(true)
 assertType<Equals<typeof core.ledgerPrompt, (l: UsageLedger, route: PromptRoute, now: number) => UsageLedger>>(true)

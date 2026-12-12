@@ -44,6 +44,9 @@ skills:
   sources:
     - name: buracle
       path: canonical/skills
+  # Name the fitting domain skill (testing-quality, security-engineering, ...) from the prompt and the files the
+  # session edits, once per skill and session. false: the agent picks skills from their descriptions only.
+  autoload: true
 
 update:
   minReleaseAgeDays: 0

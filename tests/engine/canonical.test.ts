@@ -134,10 +134,14 @@ describe('the real canonical/ tree', () => {
     expect(skills.map(s => s.id)).toEqual(bundle.skills.map(s => s.id).sort())
   })
 
-  test('skills carry their short description and invocation, and no phrase triggers (PRD follow-up 2026-11-06)', () => {
+  test('skills carry their short description and invocation; only the implicit domain skills carry triggers, and never ask phrases (PRD follow-up 2026-11-06)', () => {
     const skills = catalogSkills(bundle.skills)
+    const domains = Object.keys(bundle.triggers?.domains ?? {}).sort()
+    expect(domains).toEqual(['backend-engineering', 'cloud-infrastructure', 'data-engineering', 'devops-delivery', 'frontend-engineering', 'llmops', 'mlops', 'observability-reliability', 'performance-engineering', 'security-engineering', 'system-architecture', 'testing-quality'])
     for (const s of skills) {
-      expect({ id: s.id, short: typeof s.short === 'string', invocation: s.invocation === 'explicit' || s.invocation === 'implicit', phrases: s.triggers?.ask === undefined && s.triggers?.topic === undefined }).toEqual({ id: s.id, short: true, invocation: true, phrases: true })
+      const domain = domains.includes(s.id)
+      expect({ id: s.id, short: typeof s.short === 'string', invocation: s.invocation === 'explicit' || s.invocation === 'implicit', triggers: s.triggers !== undefined, ask: s.triggers?.ask }).toEqual({ id: s.id, short: true, invocation: true, triggers: domain, ask: undefined })
+      if (domain) expect(s.invocation).toBe('implicit')
     }
     expect(bundle.triggers).toBeDefined()
     expect(bundle.routing.categories.filter(c => c.triggers !== undefined).map(c => c.id).sort()).toEqual(['browser', 'code-examples', 'code-search', 'code-structure', 'language-server', 'library-docs', 'memory', 'web-search'])
@@ -168,10 +172,12 @@ describe('loader on fixture trees', () => {
     expect(b.triggers).toBeUndefined()
   }))
 
-  test('skill-triggers.yaml: attached to skills and routing categories, findings are warnings', () => withSandbox(({ root }) => {
+  test('skill-triggers.yaml: domains attach to skills, categories to routing categories, skill phrases attach nowhere, findings are warnings', () => withSandbox(({ root }) => {
     const dir = fixture(root)
     mkdirSync(join(dir, 'skills', 'alpha'), { recursive: true })
     writeFileSync(join(dir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: Alpha workflow\ninvocation: explicit\n---\n# Alpha\n')
+    mkdirSync(join(dir, 'skills', 'beta'), { recursive: true })
+    writeFileSync(join(dir, 'skills', 'beta', 'SKILL.md'), '---\nname: beta\ndescription: Beta judgment\ninvocation: implicit\n---\n# Beta\n')
     writeFileSync(join(dir, 'routing.yaml'), 'strictness: enforce\ncategories:\n  - { id: library-docs, intent: docs, prefer: [mcp:context7/query-docs], fallback: [], deny_builtin: [], reminder: use context7 }\n')
     writeFileSync(join(dir, 'skill-triggers.yaml'), [
       'version: 1',
@@ -180,19 +186,23 @@ describe('loader on fixture trees', () => {
       '  ghost: { ask: [boo] }',
       'categories:',
       '  library-docs: { topic: [official docs], deps: [api] }',
+      'domains:',
+      '  beta: { topic: { en: [beta work] }, paths: ["**/*.beta"], skip_paths: ["**/fixtures/**"], imports: [beta-sdk] }',
+      '  alpha: { topic: [alpha work] }',
       '',
     ].join('\n'))
     const b = loadCanonicalSync(dir)
-    expect(b.skills[0]?.triggers).toEqual({ ask: ['run alpha now', 'alpha ile yap'] })
+    expect(b.skills.find(s => s.id === 'alpha')?.triggers).toEqual({ topic: ['alpha work'] })
+    expect(b.skills.find(s => s.id === 'beta')?.triggers).toEqual({ topic: ['beta work'], paths: ['**/*.beta'], skipPaths: ['**/fixtures/**'], imports: ['beta-sdk'] })
     expect(b.triggers?.skills['ghost']).toEqual({ ask: ['boo'] })
     expect(b.routing.categories[0]?.triggers).toEqual({ topic: ['official docs'], deps: ['api'] })
     expect(b.routing.categories[0]?.reminder).toBe('use context7')
-    expect(catalogSkills(b.skills)[0]).toEqual({ id: 'alpha', description: 'Alpha workflow', userInvocable: true, invocation: 'explicit', triggers: { ask: ['run alpha now', 'alpha ile yap'] } })
+    expect(catalogSkills(b.skills)[0]).toEqual({ id: 'alpha', description: 'Alpha workflow', userInvocable: true, invocation: 'explicit', triggers: { topic: ['alpha work'] } })
     const removed = (id: string) => `skill-triggers.yaml: skills.${id}: skill phrase triggers were removed; a skill loads from an exact invocation only`
-    expect(b.warnings.filter(w => w.startsWith('skill-triggers.yaml'))).toEqual([removed('alpha'), removed('ghost'), 'skill-triggers.yaml: skills.ghost: no canonical skill has this id'])
+    expect(b.warnings.filter(w => w.startsWith('skill-triggers.yaml'))).toEqual([removed('alpha'), removed('ghost'), 'skill-triggers.yaml: skills.ghost: no canonical skill has this id', 'skill-triggers.yaml: domains.alpha: alpha is explicit-only, so it is never named as a domain skill'])
 
     writeFileSync(join(dir, 'skill-triggers.yaml'), '- not a mapping\n')
-    expect(problemsOf(() => loadCanonicalSync(dir))).toContain('skill-triggers.yaml: expected a mapping with version, skills and categories')
+    expect(problemsOf(() => loadCanonicalSync(dir))).toContain('skill-triggers.yaml: expected a mapping with version, categories and domains')
   }))
 
   test('required files and YAML syntax', () => withSandbox(({ root }) => {

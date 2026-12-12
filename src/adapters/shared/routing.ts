@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { catalogMcp, catalogSkills } from '../../core/catalog'
 import type { Harness } from '../../core/events'
 import { capabilityCard, mcpUnavailable, type McpHealth, type RoutingPolicy } from '../../core/policy/routing'
-import { compileTriggers, routePrompt, routeText, type CompiledTriggers, type PromptRoute } from '../../core/policy/skill-router'
+import { compileTriggers, domainState, routePrompt, routeText, type CompiledTriggers, type PromptRoute } from '../../core/policy/skill-router'
 import type { UsageLedger } from '../../core/policy/usage'
 import type { AdapterContext } from '../registry'
 import { mcpHealth, routingPolicy } from './pipeline/index'
@@ -30,6 +30,8 @@ export function promptRouting(ctx: AdapterContext, h: Harness, prompt: string, o
   const compiled: CompiledTriggers = compileTriggers(catalogSkills(ctx.canonical.skills), policy)
   const opts: Parameters<typeof routePrompt>[2] = { harness: h, loaded: Object.keys(o.ledger.skills), available: o.available }
   if (o.deps !== undefined) opts.deps = o.deps
+  const domain = domainState(o.ledger, ctx.config.skills?.autoload)
+  if (domain !== undefined) opts.domain = domain
   const route = routePrompt(prompt, compiled, opts)
   const text = routeText(route, h, policy, { triggers: compiled, skillFile: id => join(o.skillsDir, id, 'SKILL.md') })
   return text !== undefined ? { route, text } : { route }

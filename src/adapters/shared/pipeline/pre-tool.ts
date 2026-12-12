@@ -1,10 +1,12 @@
+import { catalogSkills } from '../../../core/catalog'
 import type { HookId, ToolCall } from '../../../core/events'
 import type { BashGuardOptions } from '../../../core/policy/bash-guard'
 import { mcpWritePaths } from '../../../core/policy/mcp-paths'
 import { coordinatorLine, laneWorker } from '../../../core/policy/orchestrator'
 import type { McpHealth } from '../../../core/policy/routing'
+import { compileDomain, domainCallText, domainsForCall, domainState, type CompiledSkill, type CompiledTriggers } from '../../../core/policy/skill-router'
 import { laneStateDenial } from '../../../core/policy/subagent-guard'
-import type { ReminderContext, ReminderResult } from '../../../core/policy/usage'
+import { markDomainNamed, type ReminderContext, type ReminderResult, type UsageLedger } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { log } from '../../../engine/log'
 import { updateLedger } from '../../../workflow/ledger'
@@ -85,8 +87,40 @@ export async function writeGuardContext(d: Guarded & Pick<PipelineDeps, 'step' |
   }
 }
 
+const domainCache = new WeakMap<object, Pick<CompiledTriggers, 'skills'>>()
+
+/** The domain skills of the skill catalog (the host's own, or the canonical skill list), compiled once per list. */
+function domainSkills(d: Pick<PipelineDeps, 'ctx' | 'skills'>): Pick<CompiledTriggers, 'skills'> | undefined {
+  const list = Array.isArray(d.skills) ? d.skills : d.ctx.canonical?.skills
+  if (!Array.isArray(list)) return undefined
+  let c = domainCache.get(list)
+  if (c === undefined) {
+    const skills: CompiledSkill[] = []
+    for (const s of Array.isArray(d.skills) ? d.skills : catalogSkills(d.ctx.canonical.skills)) {
+      const domain = compileDomain(s)
+      if (domain !== undefined) skills.push({ id: s.id, explicit: false, userInvocable: s.userInvocable, short: '', domain })
+    }
+    c = { skills }
+    domainCache.set(list, c)
+  }
+  return c
+}
+
+/**
+ * The domain-skill file signal (H24): an edit of a file of a domain skill's work, or a second such file read in one
+ * turn, names the skill once per session. Never for a subagent, and never while `skills.autoload` is off.
+ */
+function domainStep(l: UsageLedger, call: ToolCall, d: PipelineDeps, facts: ReminderContext['facts']): { next: UsageLedger, text: string } | undefined {
+  const state = domainState(l, d.ctx.config.skills?.autoload)
+  if (state === undefined) return undefined
+  const base = { ...(facts?.root !== undefined ? { root: facts.root } : {}), cwd: call.cwd, ...(facts?.caseInsensitive === true ? { caseInsensitive: true } : {}) }
+  const hits = domainsForCall(call, domainSkills(d), { base, loaded: Object.keys(l.skills), state, reads: l.turnTools.read })
+  const text = domainCallText(hits, d.harness)
+  return text !== undefined ? { next: markDomainNamed(l, hits.map(h => h.id)), text } : undefined
+}
+
 /** The usage reminders (H24) for one call: count it in the ledger and judge it. */
-export async function usageVerdict(input: Pick<PreToolInput, 'call'>, d: PipelineDeps & Pick<PreToolPorts, 'usage' | 'usageDone'>, health: McpHealth): Promise<UsageVerdict> {
+export async function usageVerdict(input: Pick<PreToolInput, 'call'> & { subagent?: boolean }, d: PipelineDeps & Pick<PreToolPorts, 'usage' | 'usageDone'>, health: McpHealth): Promise<UsageVerdict> {
   const plan = d.usage(input.call, health)
   if (plan === undefined) return {}
   const { call, ledgerId, ...rest } = plan
@@ -95,6 +129,11 @@ export async function usageVerdict(input: Pick<PreToolInput, 'call'>, d: Pipelin
   let result: ReminderResult | undefined
   updateLedger(d.harness, ledgerId, l => {
     result = d.core.reminders(l, call, context)
+    if (input.subagent !== true && result.deny === undefined) {
+      let named: { next: UsageLedger, text: string } | undefined
+      try { named = domainStep(result.next, call, d, context.facts) } catch (e) { log('warn', `${d.harness} hook: domain skill step failed; skipped`, { error: e }) }
+      if (named !== undefined) result = { ...result, next: named.next, context: result.context !== undefined ? `${result.context}\n\n${named.text}` : named.text }
+    }
     return result.next
   })
   if (result?.deny === undefined) await d.usageDone?.(plan)

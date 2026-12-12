@@ -10,7 +10,7 @@ import * as corePolicy from '../../../core/policy/index'
 import { offServersFor, withOffServers } from '../../../core/policy/mcp-off'
 import type { McpHealth, RoutingPolicy } from '../../../core/policy/routing'
 import type { PromptRoute } from '../../../core/policy/skill-router'
-import { PROMPT_CONTEXT_MAX_CHARS, routeText } from '../../../core/policy/skill-router'
+import { domainState, PROMPT_CONTEXT_MAX_CHARS, routeText } from '../../../core/policy/skill-router'
 import type { UsageLedger } from '../../../core/policy/usage'
 import { ledgerPrompt } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
@@ -251,7 +251,7 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
 
   /** What the shared pipeline needs from the host for one session. */
   const pipe = (sid: string, lc: LiveConfig = liveOrDefaults()): PipelineDeps => ({
-    harness: H, ctx: actx(lc), core: coreFns, step, ui,
+    harness: H, ctx: actx(lc), core: coreFns, step, ui, skills: data.skills,
     // The session's capture decision (an injected one in tests) is what the pipeline reads as BURACLE_NO_CAPTURE.
     env: { ...process.env, BURACLE_NO_CAPTURE: sid === '' || captureOn(sid) ? undefined : '1' },
     memory: async name => memFns[name],
@@ -308,7 +308,10 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
   /** The routing of one prompt: the skills the session loaded and the servers that are up decide what is offered. */
   const route = (sid: string, text: string, lc: LiveConfig): PromptRouting => {
     const strictness = lc.config.routing.strictness
-    const o2: Parameters<typeof promptRouting>[2] = { harness: H, loaded: Object.keys(deps.ledger.load(sid).skills), available: availableServers(data.mcp, healthFor(sid)), strictness }
+    const ledger = deps.ledger.load(sid)
+    const o2: Parameters<typeof promptRouting>[2] = { harness: H, loaded: Object.keys(ledger.skills), available: availableServers(data.mcp, healthFor(sid)), strictness }
+    const domain = domainState(ledger, lc.config.skills?.autoload)
+    if (domain !== undefined) o2.domain = domain
     const pd = deps.projectDeps(readWorkspace(actx(lc), H, sid)?.root)
     if (pd !== undefined) o2.deps = pd
     return promptRouting(text, routerFor(strictness), o2)

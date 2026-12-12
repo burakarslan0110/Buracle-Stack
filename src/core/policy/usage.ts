@@ -7,7 +7,7 @@ import { matchPathRules, pathRuleNote, projectRelative, ruleFileId } from './pat
 import type { McpHealth, RoutingPolicy } from './routing'
 import { isDocsUrl } from './routing'
 import type { PromptRoute } from './skill-router'
-import { categoryReminder } from './skill-router'
+import { categoryReminder, domainKey } from './skill-router'
 import type { ShellWord } from './shell'
 import { commandName, DYN, HOME, parseShell, simpleCommands, unwrap } from './shell'
 
@@ -121,7 +121,15 @@ export function ledgerPrompt(l: UsageLedger, route: PromptRoute, now: number): U
   const turn = l.turn + 1
   let skills = l.skills
   for (const id of route.invoked) skills = bump(skills, id, turn)
-  return { ...l, turn, skills, prompt: { turn, at: now, route }, turnTools: emptyTurn() }
+  return markDomainNamed({ ...l, turn, skills, prompt: { turn, at: now, route }, turnTools: emptyTurn() }, route.domain ?? [])
+}
+
+/** Records domain skills a note named, so the session is told about each one once (H22, H24). */
+export function markDomainNamed(l: UsageLedger, ids: readonly string[]): UsageLedger {
+  if (!Array.isArray(ids) || ids.length === 0) return l
+  const shown = { ...l.shown }
+  for (const id of ids) if (typeof id === 'string' && id !== '') shown[domainKey(id)] = { turn: l.turn, n: (shown[domainKey(id)]?.n ?? 0) + 1 }
+  return { ...l, shown }
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/

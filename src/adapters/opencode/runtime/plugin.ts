@@ -9,7 +9,7 @@ import { bandSummary } from '../../../core/flow/band'
 import { flowDef } from '../../../core/flow/catalog'
 import { FOLD_AFTER_SEC } from '../../../core/flow/state'
 import type { FlowSource } from '../../../core/flow/record'
-import { capabilityCard, isGuardContinuation, questionAnswered, reviewerShellDenial, skillOf } from '../../../core/policy/index'
+import { capabilityCard, domainState, isGuardContinuation, questionAnswered, reviewerShellDenial, skillOf } from '../../../core/policy/index'
 import { opencodeOffServers } from '../../shared/native-off'
 import type { McpHealth } from '../../../core/policy/routing'
 import { mcpUnavailable } from '../../../core/policy/routing'
@@ -297,7 +297,7 @@ export class BuracleRuntime {
       refreshWorkspace: (info, ctx, now) => refreshWorkspaceInfo(info, indexSettings(ctx.config), now),
     }
     return {
-      harness: HARNESS, ctx: this.actx(), core, workspace,
+      harness: HARNESS, ctx: this.actx(), core, workspace, skills: this.baked.skills,
       // The session's capture decision (an injected one in tests) is what the pipeline reads as BURACLE_NO_CAPTURE.
       env: { ...process.env, BURACLE_NO_CAPTURE: capture && !runner ? undefined : '1' },
       ...(profile !== undefined ? { hostEnv: { ...process.env, ...profile } } : {}),
@@ -653,7 +653,8 @@ export class BuracleRuntime {
     if (!paths.isValidSessionId(e.sessionID)) return
     const call = this.callOf(e.tool, e.input, e.sessionID)
     const d = this.deps(s)
-    const verdict = await d.step('H24 usage', {} as UsageVerdict, () => usageVerdict({ call }, {
+    const subagent = await this.subagentSession(s)
+    const verdict = await d.step('H24 usage', {} as UsageVerdict, () => usageVerdict({ call, subagent }, {
       ...d,
       usage: (c, health) => this.usagePlan(c, health),
       usageDone: async plan => {
@@ -991,11 +992,14 @@ export class BuracleRuntime {
   private async routeWords(s: SessionRuntime, e: SessionPromptEvent, words: string, command: string | undefined, at: number): Promise<PromptRouteResult> {
     const attached = attachedSkills(e.prompt.skills)
     const deps = projectDeps(readWorkspace(this.actx(), HARNESS, s.sid)?.root)
+    const ledger = loadLedger(HARNESS, s.sid)
+    const domain = domainState(ledger, this.cfg().skills?.autoload)
     const route = routeUserPrompt({
       text: words,
       ...(command !== undefined ? { command } : {}),
+      ...(domain !== undefined ? { domain } : {}),
       attached,
-      loaded: Object.keys(loadLedger(HARNESS, s.sid).skills),
+      loaded: Object.keys(ledger.skills),
       available: availableServers(this.baked, this.health(s.sid)),
       ...(deps.length > 0 ? { deps } : {}),
       known: await this.knownSkills(this.cwdOf(s)),

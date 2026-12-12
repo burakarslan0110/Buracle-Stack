@@ -78,7 +78,7 @@ describe('canonical/skill-triggers.yaml', () => {
     for (const needle of ['(root).extra: unknown key', 'skills.ghost: no canonical skill', 'lower case', 'skills.plan-build.topic: plan-build is explicit-only', 'invalid regular expression', '* may only end a word', 'skills.bugfix: skill phrase triggers were removed', 'categories.nowhere: no routing category', 'categories.library-docs.deps: expected a list']) {
       expect(errs).toContain(needle)
     }
-    expect(parseSkillTriggers(null).errors).toEqual(['(root): expected a mapping with version, skills and categories'])
+    expect(parseSkillTriggers(null).errors).toEqual(['(root): expected a mapping with version, categories and domains'])
   })
 })
 

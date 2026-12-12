@@ -129,7 +129,7 @@ export function loadCanonicalSync(root: string = paths.canonicalDir()): Canonica
   const rawTriggers = readData('skill-triggers.yaml', false)
   if (rawTriggers !== undefined) {
     if (rawTriggers !== null && typeof rawTriggers === 'object' && !Array.isArray(rawTriggers)) triggers = parseSkillTriggers(rawTriggers).table
-    else problems.push('skill-triggers.yaml: expected a mapping with version, skills and categories')
+    else problems.push('skill-triggers.yaml: expected a mapping with version, categories and domains')
   }
   let statusline: StatuslineCatalog = {}
   const rawStatus = readData('statusline.yaml', false)
@@ -218,7 +218,8 @@ export function loadCanonicalSync(root: string = paths.canonicalDir()): Canonica
     }
     for (const e of validateSkillTriggers(rawTriggers, known)) warnings.push(`skill-triggers.yaml: ${e}`)
     const table = triggers
-    for (const s of skills) { const t = table.skills[s.id]; if (t !== undefined) s.triggers = t }
+    // A skill carries its domain triggers (`domains:`), which every harness's router compiles from the skill list.
+    for (const s of skills) { const t = table.domains[s.id]; if (t !== undefined) s.triggers = t }
     if (routing.categories.some(c => table.categories[c.id] !== undefined && c.triggers === undefined)) {
       routing = { ...routing, categories: routing.categories.map(c => (table.categories[c.id] !== undefined && c.triggers === undefined ? { ...c, triggers: table.categories[c.id] } : c)) }
     }

@@ -2,7 +2,9 @@ version: 1
 
 # Phrase triggers for skills were removed (PRD follow-up 2026-11-06): a skill loads from an exact
 # invocation only, and the agent picks skills from their descriptions. The categories below route
-# a prompt to the MCP server built for it.
+# a prompt to the MCP server built for it. The domain skills (`domains:` at the end) are the one
+# exception, built for precision: each names itself at most once per session, from a few topic
+# phrases that only its work uses, the project files of its work, or a package its new code imports.
 categories:
   library-docs:
     topic:
@@ -136,3 +138,727 @@ categories:
     topic:
       en: [memory note*, vault note*, the memory vault, the memory brain]
       tr: [hafiza not*, hafiza kayd*, kasa not*]
+
+# Domain skills: the routing note names one (H22) when the prompt uses a topic phrase or a project path
+# of its work, and the tool-time note (H24) when the agent edits a file of its work, reads a second one in
+# a turn, or writes code that imports one of its packages. `paths` and `skip_paths` are project-relative
+# globs (case-insensitive); `imports` are package names (`*` ends a prefix). Keep topics to phrases only
+# this kind of work uses: a broad word ("test", "deploy", "api") names a skill on the wrong prompts.
+domains:
+  testing-quality:
+    topic:
+      en:
+        - flaky test*
+        - unit test*
+        - integration test*
+        - end-to-end test*
+        - e2e test*
+        - test coverage
+        - code coverage
+        - test strategy
+        - test double*
+        - test fixture*
+        - mutation test*
+        - property-based test*
+        - "re:\\b(?:write|writing|add|adding|fix|fixing|review|reviewing|refactor|refactoring|rewrite)\\s+(?:the\\s+|some\\s+|more\\s+|a\\s+|an\\s+|new\\s+|missing\\s+)?(?:failing\\s+|broken\\s+|regression\\s+)?tests?\\b"
+      tr:
+        - "test* yaz*"
+        - "test* ekle*"
+        - "test* duzelt*"
+        - birim test*
+        - entegrasyon test*
+        - uctan uca test*
+        - kirilgan test*
+        - test kapsam*
+        - test stratejisi
+    paths:
+      - "**/*.test.*"
+      - "**/*.spec.*"
+      - "**/*_test.go"
+      - "**/*_test.py"
+      - "**/test_*.py"
+      - "**/conftest.py"
+      - "**/*Test.java"
+      - "**/*Tests.java"
+      - "**/*Test.kt"
+      - "**/*Tests.cs"
+      - "**/*Test.cs"
+      - "**/*_spec.rb"
+      - "**/tests/**"
+      - "**/test/**"
+      - "**/__tests__/**"
+      - "**/e2e/**"
+      - "**/cypress/**"
+      - "**/jest.config.*"
+      - "**/vitest.config.*"
+      - "**/playwright.config.*"
+      - "**/pytest.ini"
+    skip_paths:
+      - "**/fixtures/**"
+      - "**/__snapshots__/**"
+
+  devops-delivery:
+    topic:
+      en:
+        - ci/cd
+        - ci pipeline*
+        - ci workflow*
+        - ci job*
+        - github actions
+        - gitlab ci
+        - dockerfile*
+        - docker image*
+        - container image*
+        - docker compose
+        - helm chart*
+        - kubernetes manifest*
+        - k8s manifest*
+        - deploy script*
+        - deployment pipeline*
+        - release pipeline*
+        - blue-green deploy*
+        - canary release*
+        - canary deploy*
+        - feature flag*
+        - roll back the deploy*
+      tr:
+        - ci hatt*
+        - dagitim hatt*
+        - dagitim betig*
+        - surekli entegrasyon
+        - surekli dagitim
+        - konteyner imaj*
+        - canliya al*
+    paths:
+      - "**/.github/workflows/**"
+      - "**/.github/actions/**"
+      - "**/.gitlab-ci.yml"
+      - "**/.gitlab-ci/**"
+      - "**/Jenkinsfile"
+      - "**/.circleci/**"
+      - "**/azure-pipelines.yml"
+      - "**/bitbucket-pipelines.yml"
+      - "**/.buildkite/**"
+      - "**/Dockerfile"
+      - "**/Dockerfile.*"
+      - "**/*.dockerfile"
+      - "**/Containerfile"
+      - "**/docker-compose*.yml"
+      - "**/docker-compose*.yaml"
+      - "**/compose.yml"
+      - "**/compose.yaml"
+      - "**/Chart.yaml"
+      - "**/charts/**"
+      - "**/helm/**"
+      - "**/k8s/**"
+      - "**/kubernetes/**"
+      - "**/kustomization.yaml"
+      - "**/skaffold.yaml"
+      - "**/deploy/**"
+      - "**/deploy.sh"
+      - "**/deploy-*.sh"
+      - "**/release.sh"
+      - "**/.goreleaser.yml"
+      - "**/.goreleaser.yaml"
+      - "**/Procfile"
+      - "**/fly.toml"
+      - "**/argocd/**"
+
+  cloud-infrastructure:
+    topic:
+      en:
+        - terraform
+        - opentofu
+        - pulumi
+        - cloudformation
+        - aws cdk
+        - bicep template*
+        - landing zone*
+        - iam polic*
+        - iam role*
+        - vpc
+        - private subnet*
+        - multi-region
+        - multi-account
+        - disaster recovery
+        - cloud cost*
+        - finops
+        - data residency
+        - infrastructure as code
+      tr:
+        - bulut altyapi*
+        - bulut maliyet*
+        - felaket kurtarma
+        - kod olarak altyapi
+        - veri yerlesim*
+    paths:
+      - "**/*.tf"
+      - "**/*.tfvars"
+      - "**/*.tf.json"
+      - "**/terragrunt.hcl"
+      - "**/Pulumi.yaml"
+      - "**/Pulumi.*.yaml"
+      - "**/cdk.json"
+      - "**/*.bicep"
+      - "**/cloudformation/**"
+      - "**/*.cfn.yaml"
+      - "**/*.cfn.yml"
+      - "**/*.cfn.json"
+      - "**/serverless.yml"
+      - "**/terraform/**"
+      - "**/infra/**"
+      - "**/infrastructure/**"
+    imports:
+      - "@pulumi/*"
+      - pulumi
+      - pulumi_*
+      - aws-cdk-lib
+      - "@aws-cdk/*"
+      - aws_cdk
+
+  data-engineering:
+    topic:
+      en:
+        - database migration*
+        - schema migration*
+        - db migration*
+        - migration script*
+        - database schema
+        - sql query
+        - sql queries
+        - etl
+        - elt
+        - data pipeline*
+        - data warehouse
+        - dbt model*
+        - backfill*
+        - data quality
+        - change data capture
+        - star schema
+        - slowly changing dimension*
+        - foreign key*
+        - "re:\\b(?:write|add|create|generate)\\s+(?:a|an|the|new)\\s+(?:database\\s+|db\\s+|schema\\s+)?migration\\b"
+      tr:
+        - veritabani sema*
+        - veritabani goc*
+        - veritabani migration*
+        - sema degisiklig*
+        - sql sorgu*
+        - veri ambari
+        - veri hatt*
+        - veri kalitesi
+    paths:
+      - "**/migrations/**"
+      - "**/migrate/**"
+      - "**/alembic/**"
+      - "**/*.sql"
+      - "**/schema.prisma"
+      - "**/prisma/migrations/**"
+      - "**/db/schema.rb"
+      - "**/dbt_project.yml"
+      - "**/dags/**"
+      - "**/etl/**"
+      - "**/*.avsc"
+      - "**/drizzle/**"
+      - "**/drizzle.config.*"
+      - "**/knexfile.*"
+      - "**/liquibase/**"
+      - "**/flyway/**"
+    skip_paths:
+      - "**/*.test.*"
+      - "**/tests/**"
+
+  frontend-engineering:
+    topic:
+      en:
+        - accessibility
+        - a11y
+        - screen reader*
+        - keyboard navigation
+        - focus management
+        - wcag
+        - aria attribute*
+        - core web vitals
+        - largest contentful paint
+        - layout shift
+        - hydration error*
+        - responsive layout
+        - ui component*
+        - react component*
+        - vue component*
+        - svelte component*
+        - css layout
+        - dark mode
+      tr:
+        - erisilebilirlik
+        - ekran okuyucu
+        - klavye ile gezinme
+        - arayuz bilesen*
+        - react bilesen*
+        - duyarli tasarim
+    paths:
+      - "**/*.tsx"
+      - "**/*.jsx"
+      - "**/*.vue"
+      - "**/*.svelte"
+      - "**/*.astro"
+      - "**/*.css"
+      - "**/*.scss"
+      - "**/*.sass"
+      - "**/*.less"
+      - "**/*.html"
+      - "**/*.razor"
+      - "**/components/**"
+      - "**/tailwind.config.*"
+    skip_paths:
+      - "**/*.test.*"
+      - "**/*.spec.*"
+      - "**/*.stories.*"
+      - "**/tests/**"
+      - "**/__tests__/**"
+
+  backend-engineering:
+    topic:
+      en:
+        - rest api
+        - api endpoint*
+        - graphql resolver*
+        - grpc service*
+        - idempoten*
+        - retry polic*
+        - exponential backoff
+        - rate limit*
+        - message queue*
+        - dead letter queue*
+        - dead-letter queue*
+        - background job*
+        - job queue*
+        - webhook handler*
+        - outbox pattern
+        - circuit breaker*
+        - request handler*
+        - api contract*
+      tr:
+        - api uc nokta*
+        - mesaj kuyrug*
+        - arka plan is*
+        - arka plan gorev*
+        - yeniden deneme
+        - hiz sinir*
+    paths:
+      - "**/handlers/**"
+      - "**/controllers/**"
+      - "**/routes/**"
+      - "**/endpoints/**"
+      - "**/middleware/**"
+      - "**/resolvers/**"
+      - "**/consumers/**"
+      - "**/producers/**"
+      - "**/queues/**"
+      - "**/jobs/**"
+      - "**/workers/**"
+      - "**/webhooks/**"
+      - "**/*.proto"
+      - "**/openapi*.yaml"
+      - "**/openapi*.yml"
+      - "**/openapi*.json"
+      - "**/swagger*.yaml"
+      - "**/swagger*.json"
+    skip_paths:
+      - "**/*.test.*"
+      - "**/*.spec.*"
+      - "**/*_test.*"
+      - "**/test_*"
+      - "**/tests/**"
+      - "**/__tests__/**"
+      - "**/*.tsx"
+      - "**/*.jsx"
+    imports:
+      - express
+      - fastify
+      - koa
+      - hono
+      - "@nestjs/*"
+      - "@hapi/*"
+      - fastapi
+      - flask
+      - django
+      - bullmq
+      - amqplib
+      - kafkajs
+      - celery
+
+  llmops:
+    topic:
+      en:
+        - prompt engineering
+        - system prompt*
+        - prompt template*
+        - llm eval*
+        - eval set*
+        - eval suite*
+        - eval harness
+        - llm-as-a-judge
+        - llm as a judge
+        - llm judge*
+        - rag pipeline*
+        - retrieval-augmented
+        - retrieval augmented
+        - vector store*
+        - tool calling
+        - function calling
+        - agent loop*
+        - token cost*
+        - context window
+        - llm app*
+        - llm call*
+        - llm client*
+      tr:
+        - prompt muhendislig*
+        - sistem promptu
+        - prompt sablon*
+        - degerlendirme seti
+        - llm uygulama*
+        - rag hatt*
+    paths:
+      - "**/prompts/**"
+      - "**/*.prompt"
+      - "**/*.prompty"
+      - "**/evals/**"
+      - "**/llm/**"
+      - "**/rag/**"
+      - "**/promptfooconfig.*"
+      - "**/langgraph.json"
+    imports:
+      - openai
+      - anthropic
+      - "@anthropic-ai/*"
+      - "@ai-sdk/*"
+      - ai
+      - langchain*
+      - "@langchain/*"
+      - llama_index
+      - llamaindex
+      - litellm
+      - "@google/genai"
+      - google.genai
+      - mistralai
+      - cohere
+      - ollama
+      - dspy
+
+  mlops:
+    topic:
+      en:
+        - model training
+        - train a model
+        - training pipeline*
+        - training data
+        - feature store*
+        - feature engineering
+        - data leakage
+        - train/test split
+        - train-test split
+        - cross-validation
+        - model drift
+        - data drift
+        - concept drift
+        - model serving
+        - model registry
+        - batch inference
+        - inference pipeline*
+        - hyperparameter*
+        - fine-tun*
+        - retrain*
+        - machine learning model*
+        - ml model*
+      tr:
+        - model egit*
+        - egitim verisi
+        - egitim hatt*
+        - ozellik muhendislig*
+        - veri sizintisi
+        - model kaymasi
+        - veri kaymasi
+        - yeniden egit*
+        - makine ogrenmesi model*
+        - ince ayar
+    paths:
+      - "**/*.ipynb"
+      - "**/train.py"
+      - "**/train_*.py"
+      - "**/training/**"
+      - "**/inference/**"
+      - "**/serving/**"
+      - "**/feature_store/**"
+      - "**/MLproject"
+      - "**/dvc.yaml"
+      - "**/*.dvc"
+    imports:
+      - torch
+      - tensorflow
+      - keras
+      - sklearn
+      - xgboost
+      - lightgbm
+      - catboost
+      - mlflow
+      - wandb
+      - optuna
+      - "@tensorflow/*"
+
+  observability-reliability:
+    topic:
+      en:
+        - observability
+        - opentelemetry
+        - distributed tracing
+        - structured logging
+        - slo
+        - slos
+        - sli
+        - slis
+        - error budget*
+        - burn rate
+        - burn-rate
+        - alert rule*
+        - alerting rule*
+        - on-call
+        - incident response
+        - postmortem*
+        - post-mortem*
+        - runbook*
+        - chaos engineering
+        - game day*
+        - metric cardinality
+        - high cardinality
+      tr:
+        - gozlemlenebilirlik
+        - dagitik izleme
+        - hata butcesi
+        - alarm kural*
+        - olay mudahale*
+        - olay sonrasi
+        - nobet*
+    paths:
+      - "**/prometheus*.yml"
+      - "**/prometheus*.yaml"
+      - "**/alertmanager*.yml"
+      - "**/alertmanager*.yaml"
+      - "**/*.rules.yml"
+      - "**/*.rules.yaml"
+      - "**/alerts/**"
+      - "**/alerting/**"
+      - "**/grafana/**"
+      - "**/dashboards/**"
+      - "**/slo*.yaml"
+      - "**/slo*.yml"
+      - "**/slos/**"
+      - "**/otel*.yaml"
+      - "**/otel*.yml"
+      - "**/telemetry/**"
+      - "**/tracing/**"
+      - "**/runbooks/**"
+      - "**/postmortems/**"
+    imports:
+      - "@opentelemetry/*"
+      - opentelemetry
+      - prom-client
+      - prometheus_client
+      - "@sentry/*"
+      - sentry_sdk
+
+  performance-engineering:
+    topic:
+      en:
+        - performance regression*
+        - latency budget*
+        - p99
+        - p95
+        - p999
+        - tail latenc*
+        - load test*
+        - stress test*
+        - soak test*
+        - benchmarks
+        - benchmarking
+        - microbenchmark*
+        - run a benchmark
+        - write a benchmark
+        - flame graph*
+        - flamegraph*
+        - profiling
+        - cpu profile*
+        - heap profile*
+        - memory profile*
+        - memory leak*
+        - slow query
+        - slow queries
+        - slow endpoint*
+        - capacity planning
+        - n+1 quer*
+        - throughput
+      tr:
+        - performans regresyon*
+        - performans iyilestir*
+        - yuk test*
+        - stres test*
+        - gecikme butcesi
+        - darbogaz*
+        - profil cikar*
+        - yavas sorgu*
+        - bellek sizintisi
+        - kapasite planlama*
+    paths:
+      - "**/bench/**"
+      - "**/benches/**"
+      - "**/benchmark/**"
+      - "**/benchmarks/**"
+      - "**/*.bench.*"
+      - "**/*_bench.*"
+      - "**/*_benchmark.*"
+      - "**/load-tests/**"
+      - "**/loadtest/**"
+      - "**/loadtests/**"
+      - "**/k6/**"
+      - "**/locustfile.py"
+      - "**/*.jmx"
+      - "**/artillery*.yml"
+      - "**/artillery*.yaml"
+      - "**/gatling/**"
+      - "**/*.cpuprofile"
+      - "**/*.pprof"
+      - "**/perf/**"
+    imports:
+      - k6
+      - locust
+      - autocannon
+      - tinybench
+      - mitata
+      - pytest_benchmark
+
+  security-engineering:
+    topic:
+      en:
+        - security review
+        - security audit
+        - threat model*
+        - vulnerabilit*
+        - xss
+        - csrf
+        - ssrf
+        - sql injection
+        - command injection
+        - injection attack*
+        - prompt injection
+        - authentication flow*
+        - authorization check*
+        - access control
+        - least privilege
+        - privilege escalation
+        - secret management
+        - secrets management
+        - hardcoded secret*
+        - leaked secret*
+        - leaked key*
+        - password hashing
+        - content security policy
+        - supply chain
+        - supply-chain
+        - sbom
+        - penetration test*
+        - pentest*
+        - owasp
+      tr:
+        - guvenlik incelemesi
+        - guvenlik denetimi
+        - tehdit model*
+        - guvenlik acig*
+        - zafiyet*
+        - yetkilendirme
+        - kimlik dogrulama
+        - sir yonetimi
+        - parola hash*
+        - en az yetki
+    paths:
+      - "**/auth/**"
+      - "**/authn/**"
+      - "**/authz/**"
+      - "**/authentication/**"
+      - "**/authorization/**"
+      - "**/oauth/**"
+      - "**/sso/**"
+      - "**/crypto/**"
+      - "**/security/**"
+      - "**/permissions/**"
+      - "**/rbac/**"
+      - "**/secrets/**"
+      - "**/sanitizers/**"
+      - "**/validators/**"
+      - "**/auth.*"
+      - "**/*-auth.*"
+      - "**/*_auth.*"
+      - "**/jwt.*"
+      - "**/csp.*"
+      - "**/.gitleaks.toml"
+      - "**/.semgrep.yml"
+      - "**/.snyk"
+      - "**/codeql/**"
+    skip_paths:
+      - "**/*.test.*"
+      - "**/*.spec.*"
+      - "**/tests/**"
+      - "**/__tests__/**"
+    imports:
+      - jsonwebtoken
+      - jose
+      - bcrypt
+      - bcryptjs
+      - argon2
+      - passport*
+      - helmet
+      - dompurify
+      - isomorphic-dompurify
+      - cryptography
+      - jwt
+      - passlib
+      - bleach
+
+  system-architecture:
+    topic:
+      en:
+        - system design
+        - software architecture
+        - architecture decision*
+        - decision record*
+        - adr
+        - adrs
+        - design the architecture
+        - architecture review
+        - design review
+        - high-level design
+        - microservice*
+        - monolith*
+        - event-driven architecture
+        - service boundar*
+        - bounded context*
+        - c4 model
+        - "re:\\bsplit\\b.{0,40}\\binto\\s+(?:separate\\s+|micro)?services\\b"
+      tr:
+        - sistem tasarim*
+        - yazilim mimarisi
+        - mimari karar*
+        - mimari tasarim*
+        - mimariyi tasarla*
+        - mikroservis*
+        - monolit*
+        - servis sinir*
+        - yuksek seviye tasarim
+    paths:
+      - "**/adr/**"
+      - "**/adrs/**"
+      - "**/architecture/**"
+      - "**/ARCHITECTURE.md"
+      - "**/*.c4"
+      - "**/workspace.dsl"
+      - "**/structurizr*.dsl"

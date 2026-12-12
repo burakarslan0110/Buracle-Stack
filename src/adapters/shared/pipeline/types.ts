@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import type { CatalogSkill } from '../../../core/catalog'
 import type * as CoreNs from '../../../core/index'
 import type { Harness, HookId } from '../../../core/events'
 import type { SpoolEntry } from '../../../core/memory/spool'
@@ -57,6 +58,8 @@ export interface PipelineDeps {
   realpath?(p: string): string | undefined
   buracleRepo?(cwd: string, ctx: AdapterContext): Promise<string | undefined>
   assetsSpawn?: AssetsSpawner
+  /** The skill catalog, where `ctx.canonical` holds no skills (an in-process host's baked data): the domain skills of H24 come from it. */
+  skills?: readonly CatalogSkill[]
 }
 
 export function memoryOff(d: Pick<PipelineDeps, 'env'>): boolean {

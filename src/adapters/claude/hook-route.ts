@@ -6,7 +6,7 @@ import type { BuracleConfig } from '../../core/config'
 import type { McpHealth, RoutingPolicy } from '../../core/policy/routing'
 import { capabilityCard, mcpUnavailable } from '../../core/policy/routing'
 import type { CompiledTriggers, PromptRoute } from '../../core/policy/skill-router'
-import { compileTriggers, routePrompt, routeText } from '../../core/policy/skill-router'
+import { compileTriggers, domainState, routePrompt, routeText } from '../../core/policy/skill-router'
 import type { UsageLedger } from '../../core/policy/usage'
 import type { WorkspaceInfo } from '../../core/workspace'
 import { atomicWriteSync, ensureDirSync, readJsonSafeSync } from '../../engine/fsx'
@@ -50,13 +50,13 @@ export function projectDeps(root: string | undefined): string[] | undefined {
   return deps.length > 0 ? deps : undefined
 }
 
-export interface RouterData { compiled: CompiledTriggers; policy: RoutingPolicy }
+export interface RouterData { compiled: CompiledTriggers; policy: RoutingPolicy; autoload?: boolean }
 
 export function routerData(ctx: AdapterContext): RouterData {
   const strictness = ctx.config.routing.strictness
   const policy: RoutingPolicy = { ...ctx.canonical.routing, strictness, ...(strictness === 'off' ? { categories: [] } : {}) }
   const skills: CatalogSkill[] = catalogSkills(ctx.canonical.skills)
-  return { compiled: compileTriggers(skills, policy), policy }
+  return { compiled: compileTriggers(skills, policy), policy, autoload: ctx.config.skills?.autoload !== false }
 }
 
 export interface PromptRouting {
@@ -67,6 +67,8 @@ export interface PromptRouting {
 export function promptRouting(prompt: string, data: RouterData, o: { ledger: UsageLedger, available: readonly string[], deps?: readonly string[], pluginRoot: string }): PromptRouting {
   const opts: Parameters<typeof routePrompt>[2] = { harness: H, loaded: Object.keys(o.ledger.skills), available: o.available }
   if (o.deps !== undefined) opts.deps = o.deps
+  const domain = domainState(o.ledger, data.autoload)
+  if (domain !== undefined) opts.domain = domain
   let route = routePrompt(prompt, data.compiled, opts)
   const text = routeText(route, H, data.policy, { triggers: data.compiled, skillFile: id => join(o.pluginRoot, 'skills', id, 'SKILL.md') })
   return text !== undefined ? { route, text } : { route }

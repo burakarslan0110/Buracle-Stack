@@ -1,7 +1,7 @@
 import { readOnlyStartNotice } from '../../../core/plan/plan-mode'
 import type { RoutingPolicy } from '../../../core/policy/routing'
 import type { CompiledTriggers, PromptRoute } from '../../../core/policy/skill-router'
-import { ROUTE_CAPS, routeText } from '../../../core/policy/skill-router'
+import { mergeDomain, ROUTE_CAPS, routeText } from '../../../core/policy/skill-router'
 
 export interface PendingPrompt {
   id: string
@@ -68,6 +68,8 @@ export function mergeRoutes(routes: readonly PromptRoute[], compiled: CompiledTr
   const merged: PromptRoute = { invoked, load, candidates, categories }
   const libs = union(routes.flatMap(r => r.libs ?? []))
   if (libs.length > 0 && categories.some(id => compiled.categories.some(c => c.id === id && c.deps !== undefined))) merged.libs = libs.slice(0, 3)
+  const domain = mergeDomain(routes)
+  if (domain !== undefined) merged.domain = domain
   return merged
 }
 

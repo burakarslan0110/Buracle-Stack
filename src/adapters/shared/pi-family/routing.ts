@@ -1,8 +1,8 @@
 import type { CatalogMcp, CatalogSkill } from '../../../core/catalog'
 import type { McpHealth, RoutingPolicy } from '../../../core/policy/routing'
 import { mcpUnavailable } from '../../../core/policy/routing'
-import type { CompiledTriggers, PromptRoute } from '../../../core/policy/skill-router'
-import { compileTriggers, ROUTE_CAPS, routePrompt, routeText } from '../../../core/policy/skill-router'
+import type { CompiledTriggers, DomainState, PromptRoute } from '../../../core/policy/skill-router'
+import { compileTriggers, mergeDomain, ROUTE_CAPS, routePrompt, routeText } from '../../../core/policy/skill-router'
 import type { UsageLedger } from '../../../core/policy/usage'
 import { sessionMcpHealth } from '../../../core/policy/usage'
 import type { Harness } from '../../../core/events'
@@ -22,6 +22,8 @@ export function mergeRoutes(routes: readonly PromptRoute[], compiled: CompiledTr
   const merged: PromptRoute = { invoked, load, candidates, categories }
   const libs = union(routes.flatMap(r => r.libs ?? []))
   if (libs.length > 0 && categories.some(id => compiled.categories.some(c => c.id === id && c.deps !== undefined))) merged.libs = libs.slice(0, 3)
+  const domain = mergeDomain(routes)
+  if (domain !== undefined) merged.domain = domain
   return merged
 }
 
@@ -47,9 +49,10 @@ export interface PromptRouting {
   text?: string
 }
 
-export function promptRouting(prompt: string, data: RouterData, o: { harness: Harness, loaded: readonly string[], available: readonly string[], deps?: readonly string[], strictness: RoutingPolicy['strictness'] }): PromptRouting {
+export function promptRouting(prompt: string, data: RouterData, o: { harness: Harness, loaded: readonly string[], available: readonly string[], deps?: readonly string[], strictness: RoutingPolicy['strictness'], domain?: DomainState }): PromptRouting {
   const opts: Parameters<typeof routePrompt>[2] = { harness: o.harness, loaded: o.loaded, available: o.available }
   if (o.deps !== undefined) opts.deps = o.deps
+  if (o.domain !== undefined) opts.domain = o.domain
   let route = routePrompt(prompt, data.compiled, opts)
   if (o.strictness === 'off' && route.categories.length > 0) {
     const { libs: _libs, ...rest } = route
