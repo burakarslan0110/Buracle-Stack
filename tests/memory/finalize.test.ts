@@ -357,6 +357,22 @@ describe('finalize', () => {
     })
   }, 60_000)
 
+  test('the in-flight retry mark keeps the holds counted so far: a finalizer killed during its call does not start the count again', async () => {
+    await withBrain(async ({ repo }) => {
+      await spooled(repo, SID)
+      const nobody: DistillRunner = async () => ({ ok: false, text: '', error: 'codex: codex is not on PATH', unavailable: true })
+      await finalize('codex', SID, { pending: false, runner: nobody })
+      const rec = readSessionRecord('codex', SID)
+      writeSessionRecord({ ...(rec as NonNullable<typeof rec>), capture: { state: 'retry', tries: 0, holds: CAPTURE_HOLDS_MAX - 1, lastTryMs: Date.now() } })
+      let during: unknown
+      // What a kill during the call leaves behind is the record as it stands while the runner runs.
+      const watching: DistillRunner = async () => { during = readSessionRecord('codex', SID)?.capture; return { ok: false, text: '', error: 'codex: down', unavailable: true } }
+      await finalize('codex', SID, { pending: false, runner: watching, force: true })
+      expect(during).toMatchObject({ state: 'retry', holds: CAPTURE_HOLDS_MAX - 1, detail: 'the model call is running' })
+      expect(readSessionRecord('codex', SID)?.capture).toMatchObject({ state: 'gave-up', holds: CAPTURE_HOLDS_MAX })
+    })
+  })
+
   test('the next session end takes up to three stale sessions whose capture is owed, once their age is a few hours', async () => {
     await withBrain(async ({ repo }) => {
       const t0 = Date.now()

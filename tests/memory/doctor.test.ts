@@ -7,7 +7,8 @@ import { finalize } from '../../src/memory/finalize'
 import { projectsFile, statusFile } from '../../src/memory/layout'
 import { markRunnerUnavailable } from '../../src/memory/runner'
 import { resolveProject } from '../../src/memory/project'
-import { sessionStart } from '../../src/memory/session-record'
+import { readSessionRecord, sessionStart, writeSessionRecord } from '../../src/memory/session-record'
+import { pendingSessions } from '../../src/memory/capture'
 import { projectRef, saveItem } from '../../src/memory/store'
 import { sessionRecordsDir, spoolDir } from '../../src/memory/layout'
 import { appendSpool } from '../../src/memory/spool'
@@ -68,6 +69,24 @@ describe('mem doctor', () => {
       expect(out).toContain('Model runners held: claude')
     })
   }, 60_000)
+
+  test('a retry of a session that ended over 14 days ago is not owed in `mem status` either: it is reported apart as expired, as the pending scan leaves it out', async () => {
+    await withBrain(async ({ repo }) => {
+      const sid = '0199a213-81c0-7800-8aa1-bbab2a035a95'
+      await sessionStart('codex', sid, repo)
+      appendSpool('codex', sid, [{ ts: Date.now(), ev: 'prompt' }, { ts: Date.now() + 1, ev: 'stop', excerpt: 'Done.' }])
+      await finalize('codex', sid, { pending: false, runner: async () => ({ ok: false, text: '', error: 'codex: no answer within 300 s' }) })
+      const rec = readSessionRecord('codex', sid)
+      writeSessionRecord({ ...(rec as NonNullable<typeof rec>), finalizedMs: Date.now() - 20 * 86_400_000 })
+      expect(pendingSessions(Date.now(), { afterMs: 0 }).map(p => p.sid)).not.toContain(sid)
+      const { main } = await import('../../src/cli/router')
+      let out = ''
+      const io = { stdout: { write: (s: string) => { out += s } }, stderr: { write: () => undefined }, stdin: { isTTY: false, text: async () => '' } }
+      expect(await main(['mem', 'status', '--cwd', repo], io)).toBe(0)
+      expect(out).not.toContain('Capture owed: 1')
+      expect(out).toContain('Capture expired: 1 session(s) of this project')
+    })
+  })
 
   test('the fix the warning names, `buracle mem capture --pending`, takes the owed session at once (no 3-hour wait)', async () => {
     await withBrain(async ({ repo }) => {

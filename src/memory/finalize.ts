@@ -370,7 +370,7 @@ async function captureStep(h: Harness, sid: string, pass: FinalizePass, opts: Fi
   }
   // The capture is owed from here on: a death during the model call leaves a retry the pending scan takes up (PRD R1).
   // The sha of a completed distill survives, so a retry of the same material still lands on already-distilled.
-  writeSessionRecord({ ...rec, capture: { state: 'retry', tries, lastTryMs: now, ...(prior?.sha !== undefined ? { sha: prior.sha } : {}), detail: 'the model call is running' } })
+  writeSessionRecord({ ...rec, capture: { state: 'retry', tries, ...((prior?.holds ?? 0) > 0 ? { holds: prior?.holds } : {}), lastTryMs: now, ...(prior?.sha !== undefined ? { sha: prior.sha } : {}), detail: 'the model call is running' } })
   let distill: DistillResult | undefined
   try {
     distill = await distillSession(h, sid, { nowMs: now, ...(opts.runner !== undefined ? { runner: opts.runner } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), force: opts.redistill === true })

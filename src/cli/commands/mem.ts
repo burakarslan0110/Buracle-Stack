@@ -316,15 +316,19 @@ async function dispatch(sub: string, rest: string[], p: Parsed, io: CommandIO, j
         out(io, json, { detached: pid !== undefined, pid }, pid !== undefined ? `finalizer started (pid ${pid})` : 'could not start the finalizer')
         return pid !== undefined ? 0 : 1
       }
+      const detached = process.env['BURACLE_FINALIZER'] === '1'
+      // The detached finalizer is bounded: it starts no new work after the budget, and a model call ends at its own timeout; this stops anything stuck beyond both.
+      // The armed quiet finalizer (--when-quiet) is detached too and gets the same bound.
+      const limitRaw = process.env['BURACLE_FINALIZER_WATCHDOG_MS']
+      const limit = limitRaw !== undefined && /^\d{1,9}$/.test(limitRaw) ? Number(limitRaw) : fin.FINALIZE_BUDGET_MS + 10 * 60_000
+      const watchdog = detached ? setTimeout(() => process.exit(1), limit) : undefined
+      watchdog?.unref()
       if (p.bools.has('when-quiet')) {
         const q = await fin.finalizeWhenQuiet(hs.h, hs.sid)
+        if (watchdog !== undefined) clearTimeout(watchdog)
         out(io, json, q, q.state === 'finalized' && q.result !== undefined ? finalizeText(q.result) : `${q.state}${q.detail !== undefined ? `: ${q.detail}` : ''}`)
         return 0
       }
-      const detached = process.env['BURACLE_FINALIZER'] === '1'
-      // The detached finalizer is bounded: it starts no new work after the budget, and a model call ends at its own timeout; this stops anything stuck beyond both.
-      const watchdog = detached ? setTimeout(() => process.exit(1), fin.FINALIZE_BUDGET_MS + 10 * 60_000) : undefined
-      watchdog?.unref()
       const r = await fin.finalize(hs.h, hs.sid, detached ? { graceMs: FINALIZER_GRACE_MS, settleMs: FINALIZER_SETTLE_MS } : {})
       if (watchdog !== undefined) clearTimeout(watchdog)
       if (detached && r.skipped === undefined) {

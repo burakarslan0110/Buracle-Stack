@@ -16,9 +16,22 @@ export const PENDING_GIVE_UP_MS = 14 * 86_400_000
  */
 export const CAPTURE_HOLDS_MAX = 8
 
-/** Whether a capture still owes a model call: neither its failed tries nor its holds are used up. */
-export function captureOwed(c: { state: string, tries: number, holds?: number } | undefined): boolean {
+/** Whether a capture still has tries and holds left (its age aside). */
+function captureLeft(c: { state: string, tries: number, holds?: number } | undefined): boolean {
   return c?.state === 'retry' && c.tries < CAPTURE_BUDGET.maxTries && (c.holds ?? 0) < CAPTURE_HOLDS_MAX
+}
+
+/** A retry whose session ended longer ago than `PENDING_GIVE_UP_MS`: nothing takes it any more. */
+export function captureExpired(finalizedMs: number | undefined, nowMs: number): boolean {
+  return nowMs - (finalizedMs ?? 0) >= PENDING_GIVE_UP_MS
+}
+
+/**
+ * Whether a capture still owes a model call: neither its failed tries nor its holds are used up, and its session ended
+ * within `PENDING_GIVE_UP_MS`. The pending scan and `mem status` count by this one rule.
+ */
+export function captureOwed(c: { state: string, tries: number, holds?: number } | undefined, finalizedMs: number | undefined, nowMs: number): boolean {
+  return captureLeft(c) && !captureExpired(finalizedMs, nowMs)
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const RECORDS_SCANNED = 200
@@ -97,7 +110,7 @@ export function pendingSessions(nowMs: number, opts: { skip?: { h: Harness, sid:
     if (tooRecent(nowMs, last, afterMs)) continue
     if (rec.status === 'ended') {
       const c = rec.capture
-      const waiting = c !== undefined && captureOwed(c) && nowMs - (rec.finalizedMs ?? 0) < PENDING_GIVE_UP_MS && nowMs - (c.lastTryMs ?? 0) >= afterMs
+      const waiting = c !== undefined && captureOwed(c, rec.finalizedMs, nowMs) && nowMs - (c.lastTryMs ?? 0) >= afterMs
       if (waiting) add({ h, sid, why: 'retry', lastMs: c.lastTryMs ?? last })
       else if (mine.length > 0) add({ h, sid, why: 'stale', lastMs: last })
       // A crash before any capture state was written: the spool already sits in done, so only the record
@@ -126,6 +139,8 @@ export interface ProjectCaptureInfo {
   /** Ended sessions whose capture is still owed (a retry with tries and holds left). */
   owed: number
   gaveUp: number
+  /** Retries whose session ended too long ago (`PENDING_GIVE_UP_MS`): no pending capture takes them any more. */
+  expired: number
 }
 
 /**
@@ -133,8 +148,8 @@ export interface ProjectCaptureInfo {
  * and how many sessions still owe one. The status file only knows the captures since it was written; the records know
  * every session of the last 30 days.
  */
-export function projectCaptureInfo(slug: string): ProjectCaptureInfo {
-  const info: ProjectCaptureInfo = { owed: 0, gaveUp: 0 }
+export function projectCaptureInfo(slug: string, nowMs: number = Date.now()): ProjectCaptureInfo {
+  const info: ProjectCaptureInfo = { owed: 0, gaveUp: 0, expired: 0 }
   let names: string[] = []
   try { names = readdirSync(sessionRecordsDir()) } catch { return info }
   for (const n of names) {
@@ -152,7 +167,8 @@ export function projectCaptureInfo(slug: string): ProjectCaptureInfo {
     }
     if (c.state === 'done') continue
     if (c.state === 'gave-up') info.gaveUp++
-    else if (captureOwed(c)) info.owed++
+    else if (captureOwed(c, rec.finalizedMs, nowMs)) info.owed++
+    else if (c.state === 'retry' && captureExpired(rec.finalizedMs, nowMs)) info.expired++
     if (info.lastMiss === undefined || c.lastTryMs > info.lastMiss.atMs) info.lastMiss = { atMs: c.lastTryMs, h, state: c.state, ...(c.detail !== undefined ? { detail: c.detail } : {}) }
   }
   return info
