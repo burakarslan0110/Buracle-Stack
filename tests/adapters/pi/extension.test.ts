@@ -11,7 +11,7 @@ import { detectIntent, isGuardContinuation } from '../../../src/core/policy/inte
 import { validatePlan } from '../../../src/core/plan/format'
 import { stopGuardVerdict } from '../../../src/core/plan/state'
 import { loadState, saveState } from '../../../src/workflow/session-store'
-import { withSandbox, type Sandbox } from '../../helpers/sandbox'
+import { withEnv, withSandbox, type Sandbox } from '../../helpers/sandbox'
 import { planState } from '../omp/fakes'
 import { fakeCtx, fakePi, SID, testDeps, testGenerated } from './fakes'
 
@@ -221,6 +221,16 @@ describe('pi extension: agent_before_settle (H08, H11, H23)', () => {
     expect(String(r.entries[1]?.['content'])).toContain('stop guard')
     expect(loadState('pi', SID).guard.blocksForPlan).toBe(1)
     expect(memory.spool.flatMap(s => s.entries).some(e => e.ev === 'stop' && e.excerpt === 'Done with task 2.')).toBe(true)
+  }))
+
+  test('a marked worker (BURACLE_ORCHESTRATED=worker) ends its turn where the same session unmarked is held', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, blocker())
+    saveState('pi', SID, planState())
+    await fp.emit('turn_end', turn, ctx)
+    expect(((await fp.emit('agent_before_settle', settle(), ctx)) as { continue: boolean }).continue).toBe(true)
+    saveState('pi', SID, planState())
+    await fp.emit('turn_end', turn, ctx)
+    expect(await withEnv({ BURACLE_ORCHESTRATED: 'worker' }, () => fp.emit('agent_before_settle', settle(), ctx))).toBeUndefined()
   }))
 
   test('an aborted or failed run is never blocked, and a failing guard allows the stop', () => withSandbox(async sb => {

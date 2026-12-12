@@ -20,7 +20,7 @@ export const ISOLATED_ENV: readonly string[] = [
   // An MCP server's API key in the developer's shell would change which backend a forwarder uses.
   'CONTEXT7_API_KEY',
   // An orchestrator pane (Orca, herdr) around the test run would switch off the stop pipeline's turn audit (H23).
-  'ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'HERDR_PANE_ID',
+  'ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'HERDR_PANE_ID', 'BURACLE_ORCHESTRATED',
 ]
 
 export const TEST_DEFAULT_ENV: Readonly<Record<string, string>> = {

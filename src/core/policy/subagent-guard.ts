@@ -37,7 +37,18 @@ function stateCommand(args: readonly string[]): string | undefined {
   return undefined
 }
 
+/**
+ * Who runs a lane: a subagent of the lead's own session, or a worker session something outside the harness started
+ * from a lane brief (`BURACLE_ORCHESTRATED=worker`). Both leave the lead's state alone.
+ */
+export type LaneRunner = 'subagent' | 'worker'
+
 export function subagentStateDenial(command: string): string | undefined {
+  return laneStateDenial(command, 'subagent')
+}
+
+/** `subagentStateDenial` for either kind of lane runner; the denial names the runner. */
+export function laneStateDenial(command: string, who: LaneRunner): string | undefined {
   if (typeof command !== 'string' || !MENTIONS_BURACLE.test(command)) return undefined
   let hit: string | undefined
   visitShellCommands(command, argv => {
@@ -46,13 +57,17 @@ export function subagentStateDenial(command: string): string | undefined {
     return hit !== undefined
   })
   if (hit === undefined) return undefined
-  return `Buracle Stack H01: a subagent does not run \`${hit}\`, because the plan, the workflow state and the worktree merges belong to the lead. Return status \`blocked\` with the question and its options; the lead asks the user and changes the state. Read-only commands such as \`buracle plan status\`, \`buracle plan review status\` and \`buracle plan validate\` stay allowed.`
+  const readOnly = 'Read-only commands such as `buracle plan status`, `buracle plan review status` and `buracle plan validate` stay allowed.'
+  if (who === 'worker') {
+    return `Buracle Stack H01: a dispatched worker (BURACLE_ORCHESTRATED=worker) does not run \`${hit}\`, because the plan, the workflow state and the worktree merges belong to the lead that wrote your brief. Finish your lane and report \`done\`, \`blocked\` or \`no_progress\` with evidence; a question goes into a \`blocked\` report with its options, and the lead asks the user and changes the state. ${readOnly}`
+  }
+  return `Buracle Stack H01: a subagent does not run \`${hit}\`, because the plan, the workflow state and the worktree merges belong to the lead. Return status \`blocked\` with the question and its options; the lead asks the user and changes the state. ${readOnly}`
 }
 
-export function subagentStateDenialAll(commands: readonly string[]): string | undefined {
+export function subagentStateDenialAll(commands: readonly string[], who: LaneRunner = 'subagent'): string | undefined {
   try {
     for (const c of Array.isArray(commands) ? commands : []) {
-      const d = subagentStateDenial(c)
+      const d = laneStateDenial(c, who)
       if (d !== undefined) return d
     }
   } catch {
@@ -61,10 +76,10 @@ export function subagentStateDenialAll(commands: readonly string[]): string | un
   return undefined
 }
 
-export function subagentCodeDenial(code: string, language: string): string | undefined {
+export function subagentCodeDenial(code: string, language: string, who: LaneRunner = 'subagent'): string | undefined {
   if (typeof code !== 'string' || !MENTIONS_BURACLE.test(code)) return undefined
   try {
-    return subagentStateDenialAll(scanCode(code, codeLang(typeof language === 'string' ? language : 'js')).flatMap(s => s.kind === 'shell' ? [s.command] : []))
+    return subagentStateDenialAll(scanCode(code, codeLang(typeof language === 'string' ? language : 'js')).flatMap(s => s.kind === 'shell' ? [s.command] : []), who)
   } catch {
     return undefined
   }

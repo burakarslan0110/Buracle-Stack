@@ -1,3 +1,5 @@
+import { reportsWaiting } from './intents'
+
 /**
  * Orchestrators that run a coding agent as a worker in one of their panes. Such a host treats the end of a turn as
  * the worker's signal and sends its own task and wake messages, so Buracle Stack must not force another round after
@@ -14,11 +16,74 @@ export const ORCHESTRATOR_MARKERS: ReadonlyArray<{ orchestrator: string, variabl
   { orchestrator: 'herdr', variable: 'HERDR_PANE_ID' },
 ]
 
-/** The orchestrator whose marker is set and non-empty in `env`, or undefined when the session runs on its own. */
-export function orchestratedSession(env: Readonly<Record<string, string | undefined>>): string | undefined {
+/**
+ * The neutral marker: set it in a session's environment to say that something outside the harness runs the session
+ * (an orchestrator without a marker, or the user with several terminals). `worker` marks a session that runs one
+ * lane brief for a lead; `lead` marks the session that hands the briefs out; any other value (`1`, `true`) marks the
+ * session as orchestrated with no role. `0`, `false`, `no` or `off` says the session is not orchestrated, even where
+ * an orchestrator's marker is set.
+ */
+export const ORCHESTRATED_ENV = 'BURACLE_ORCHESTRATED'
+
+/** The role an orchestrated session plays; `unknown` when only an orchestrator's marker or a bare mark says so. */
+export type OrchestratedRole = 'worker' | 'lead' | 'unknown'
+
+export interface Orchestration {
+  /** The orchestrator whose marker is set, or `marked` for the neutral variable alone. */
+  by: string
+  role: OrchestratedRole
+}
+
+const OFF = new Set(['0', 'false', 'no', 'off'])
+
+function filled(env: Readonly<Record<string, string | undefined>>, name: string): string | undefined {
+  const v = env[name]
+  return typeof v === 'string' && v.trim() !== '' ? v.trim().toLowerCase() : undefined
+}
+
+/** How the session is orchestrated, read from `env`; undefined when it runs on its own. */
+export function orchestration(env: Readonly<Record<string, string | undefined>>): Orchestration | undefined {
+  if (env === null || typeof env !== 'object') return undefined
+  const mark = filled(env, ORCHESTRATED_ENV)
+  if (mark !== undefined && OFF.has(mark)) return undefined
+  const role: OrchestratedRole = mark === 'worker' ? 'worker' : mark === 'lead' ? 'lead' : 'unknown'
   for (const m of ORCHESTRATOR_MARKERS) {
-    const v = env[m.variable]
-    if (typeof v === 'string' && v.trim() !== '') return m.orchestrator
+    if (filled(env, m.variable) !== undefined) return { by: m.orchestrator, role }
   }
-  return undefined
+  return mark !== undefined ? { by: 'marked', role } : undefined
+}
+
+/** The orchestrator whose marker is set (`marked` for the neutral variable alone), or undefined when the session runs on its own. */
+export function orchestratedSession(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  return orchestration(env)?.by
+}
+
+/** True when the session is marked as a dispatched lane worker (`BURACLE_ORCHESTRATED=worker`). */
+export function laneWorker(env: Readonly<Record<string, string | undefined>>): boolean {
+  return orchestration(env)?.role === 'worker'
+}
+
+/**
+ * A worker cannot get the user's yes: the line its denials and holds end with. A session with no known role reads
+ * it as a condition, because the same marker sits on the coordinator's pane.
+ */
+export function coordinatorLine(role: OrchestratedRole): string {
+  const how = 'send the question, with its options and your recommendation, to the coordinator that dispatched you as your report (status `blocked`) and end the turn; never wait here for an answer'
+  return role === 'worker'
+    ? `This session is a dispatched worker, so the user cannot answer it here: ${how}.`
+    : `This session runs under an orchestrator. If you are a dispatched worker, the user cannot answer you here: ${how}.`
+}
+
+function endsWithQuestion(message: string): boolean {
+  return /[?？]\s*(?:[*_)"'\]]+)?\s*$/.test(message.trim())
+}
+
+/**
+ * An orchestrated session whose last message says it waits (for its workers, lanes or their reports) and asks
+ * nothing: the orchestrator wakes it when they report, so the stop guard treats the stop as a wait for background
+ * work, the way it treats a wait for the harness's own subagents.
+ */
+export function waitsOnWorkers(lastMessage: string | undefined): boolean {
+  if (typeof lastMessage !== 'string' || lastMessage.trim() === '' || endsWithQuestion(lastMessage)) return false
+  return reportsWaiting(lastMessage)
 }

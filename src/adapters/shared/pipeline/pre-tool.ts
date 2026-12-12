@@ -1,7 +1,9 @@
 import type { HookId, ToolCall } from '../../../core/events'
 import type { BashGuardOptions } from '../../../core/policy/bash-guard'
 import { mcpWritePaths } from '../../../core/policy/mcp-paths'
+import { coordinatorLine, laneWorker } from '../../../core/policy/orchestrator'
 import type { McpHealth } from '../../../core/policy/routing'
+import { laneStateDenial } from '../../../core/policy/subagent-guard'
 import type { ReminderContext, ReminderResult } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { log } from '../../../engine/log'
@@ -114,6 +116,7 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
     return { action: 'deny', reason: guardFailed(hook, error), hook }
   }
   let held: { command: string, reason: string } | undefined
+  const worker = !input.subagent && laneWorker(d.hostEnv ?? d.env)
   if (call.kind === 'bash' && call.command !== undefined) {
     const command = call.command
     let verdict: { deny?: string }
@@ -126,10 +129,13 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
     if (verdict.deny !== undefined && verdict.deny !== '') return deny('H01', verdict.deny)
     const shell = await d.shellDenial?.(command)
     if (shell !== undefined) return deny('H01', shell)
-    const guarded = input.subagent ? await d.step('H01 subagent guard', undefined as string | undefined, () => d.core.subagentStateDenial(command)) : undefined
+    const guarded = input.subagent ? await d.step('H01 subagent guard', undefined as string | undefined, () => d.core.subagentStateDenial(command))
+      : worker ? await d.step('H01 worker guard', undefined as string | undefined, () => laneStateDenial(command, 'worker')) : undefined
     if (guarded !== undefined) return { action: 'deny', reason: guarded, hook: 'H01' }
     const consent = await d.step('H20 consent', undefined as string | undefined, () => consentGate(H, sid, command, now, d.core.consentVerdict))
     if (consent !== undefined) {
+      // A dispatched worker's pane has nobody to answer a consent question: the denial sends it to the coordinator.
+      if (worker) return deny('H20', `${consent} ${coordinatorLine('worker')}`)
       if (d.holdConsent === undefined || !await d.holdConsent(command, consent)) return deny('H20', consent)
       held = { command, reason: consent }
     }
@@ -169,6 +175,7 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
       return changed
     })
     if (!input.subagent) context.push(paused ? d.core.ASYNC_QUESTION_PAUSED : r.context)
+    if (worker) context.push(`Buracle Stack H09: ${coordinatorLine('worker')}`)
   }
   if (input.usage !== false) {
     const ran = input.usage

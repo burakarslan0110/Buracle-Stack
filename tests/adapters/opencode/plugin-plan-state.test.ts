@@ -10,7 +10,7 @@ import type { SessionState } from '../../../src/core/plan/state'
 import type { WorkspaceInfo } from '../../../src/core/workspace'
 import * as paths from '../../../src/engine/paths'
 import { loadState, saveState } from '../../../src/workflow/session-store'
-import { withSandbox } from '../../helpers/sandbox'
+import { withEnv, withSandbox } from '../../helpers/sandbox'
 import { fakeMemory, fakeServerContext, testBaked } from './helpers'
 
 const SID = 'ses_w2state1'
@@ -248,5 +248,19 @@ describe('read-only plan agent and edits before approval on OpenCode (HOOKS-WORK
     expect(await edit('call_e2', join(root, 'src', 'app.ts'))).toContain('is still in its plan phase')
     expect(loadState('opencode', SID).guard.earlyEditNoted).toBe(true)
     expect(await edit('call_e3', join(root, 'src', 'b.ts'))).not.toContain('plan phase')
+  }))
+})
+
+describe('OpenCode under an orchestrator (H08)', () => {
+  test('a marked worker (BURACLE_ORCHESTRATED=worker) ends its turn where the same session unmarked is continued', () => withSandbox(async ({ root }) => {
+    saveState('opencode', SID, planState())
+    const plain = await runtime(root)
+    await cycle(plain.rt)
+    expect(plain.f.prompts.length).toBe(1)
+    saveState('opencode', SID, planState())
+    const worker = await runtime(root)
+    await withEnv({ BURACLE_ORCHESTRATED: 'worker' }, () => cycle(worker.rt))
+    expect(worker.f.prompts).toEqual([])
+    expect(loadState('opencode', SID).guard.blocksForPlan).toBe(0)
   }))
 })

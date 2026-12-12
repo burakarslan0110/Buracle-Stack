@@ -14,7 +14,7 @@ import { applyIntent, stopGuardVerdict, type SessionState } from '../../../src/c
 import * as paths from '../../../src/engine/paths'
 import { loadState, readTelemetry, saveState } from '../../../src/workflow/session-store'
 import { fakeExe } from '../../helpers/fake-exe'
-import { withSandbox, type Sandbox } from '../../helpers/sandbox'
+import { withEnv, withSandbox, type Sandbox } from '../../helpers/sandbox'
 import { testWhenImplemented } from '../../helpers/not-implemented'
 import { sandboxSelfPaths } from '../shared/self-paths-fixture'
 import { compactRecord, fakeCtx, fakeMemory, fakePi, planState, testDeps, testGenerated } from './fakes'
@@ -480,6 +480,14 @@ describe('omp extension: session_stop (H08/H11)', () => {
     expect(r.reason).toStartWith('Buracle Stack stop guard:')
     saveState('omp', SID, planState({ phase: 'plan' }, { interaction: { state: 'paused', kind: 'decision', since: 1 } }))
     expect(await fp.emit('session_stop', stopEvent, ctx)).toBeUndefined()
+  }))
+
+  test('real core: a marked worker (BURACLE_ORCHESTRATED=worker) ends its turn where the same session unmarked is held', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, { plan: realPlan })
+    saveState('omp', SID, planState())
+    expect(((await fp.emit('session_stop', stopEvent, ctx)) as { reason: string }).reason).toStartWith('Buracle Stack stop guard:')
+    saveState('omp', SID, planState())
+    expect(await withEnv({ BURACLE_ORCHESTRATED: 'worker' }, () => fp.emit('session_stop', stopEvent, ctx))).toBeUndefined()
   }))
 
   test('stopReason keeps a Buracle Stack guard text verbatim and prefixes anything else', () => {

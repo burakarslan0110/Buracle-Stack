@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import type { StopDecision, StopInput } from '../../../core/events'
 import type { PlanDoc, SessionState, StopGuardResult, StopWhy } from '../../../core/plan/state'
-import { orchestratedSession } from '../../../core/policy/orchestrator'
+import { coordinatorLine, orchestration, waitsOnWorkers, type Orchestration } from '../../../core/policy/orchestrator'
 import { readTextSync } from '../../../engine/fsx'
 import { loadLedger, updateLedger } from '../../../workflow/ledger'
 import { BUDGET_HANDBACK, budgetView } from '../../../workflow/plan-budget'
@@ -74,27 +74,45 @@ export function budgetSpentNote(state: SessionState | undefined, now: number): s
 }
 
 /**
+ * An orchestrated session whose last message reports a wait for its workers: the orchestrator wakes it when they
+ * report, so the stop counts as a wait for background work (the stop guard lets it through, as for subagents).
+ */
+function orchestratedInput(input: StopInput, orch: Orchestration | undefined): StopInput {
+  if (orch === undefined || input.backgroundWait === true || !waitsOnWorkers(input.lastMessage)) return input
+  return { ...input, backgroundWait: true }
+}
+
+/** A hold in an orchestrated session ends with where a question goes; the lead's own session (role lead) keeps the plain text. */
+function orchestratedBlock(decision: StopDecision, orch: Orchestration | undefined): StopDecision {
+  if (orch === undefined || orch.role === 'lead' || decision.action !== 'block') return decision
+  return { ...decision, reason: `${decision.reason} ${coordinatorLine(orch.role)}` }
+}
+
+/**
  * stop: the project's link run (H28), the stop guard (H08, H11) and, for a stop it lets through, the turn audit
  * (H23). A guard that fails lets the stop through. The audit never forces a round when the host already continues
- * the turn (`hookActive`) or an orchestrator runs the session as a worker (`orchestratedSession`): such a host
- * takes the end of the turn as the worker's signal.
+ * the turn (`hookActive`) or an orchestrator runs the session (`orchestration`): such a host takes the end of the
+ * turn as the session's signal. In an orchestrated session the guard counts a reported wait for workers as a
+ * background wait and ends each hold with where a question goes. A marked lane worker (`BURACLE_ORCHESTRATED=worker`)
+ * owns no plan state, cannot pause (H01) and is never held: its turn end is its report.
  */
 export async function stop(input: StopInput, d: PipelineDeps & StopPorts): Promise<StopResult> {
   const { sessionId: sid, now } = input
   const sub = input.subagent === true
   if (!sub) await d.step('H28 project assets', false, () => startLinkRun(readWorkspace(d.ctx, d.harness, sid)?.root, assetsOptions(now, d.assetsSpawn)))
-  const g = await d.step('stop guard', { failed: true } as Guard, () => guard(input, d))
+  const orch = orchestration(d.hostEnv ?? d.env)
+  const g = orch?.role === 'worker' && !sub ? { why: 'disabled' as const } : await d.step('stop guard', { failed: true } as Guard, () => guard(orchestratedInput(input, orch), d))
   if (g.failed === true) return { decision: { action: 'allow' }, failed: true }
   if (g.result?.decision.action === 'block') {
     const spent = await d.step('plan budget', undefined as string | undefined, () => budgetSpentNote(g.result?.next, now))
     const decision = spent !== undefined && g.result.decision.action === 'block' ? { ...g.result.decision, reason: `${g.result.decision.reason}\n\n${spent}` } : g.result.decision
-    return { decision, blockedBy: 'guard' }
+    return { decision: orchestratedBlock(decision, orch), blockedBy: 'guard' }
   }
   const out: StopResult = { decision: { action: 'allow' } }
   if (g.why !== undefined) out.why = g.why
   const notice = g.result !== undefined && g.before !== undefined ? await d.stopNotice?.(g.result, g.before) : undefined
   if (notice !== undefined) out.notice = notice
-  const leaveTurnEnd = input.hookActive === true || orchestratedSession(d.hostEnv ?? d.env) !== undefined
+  const leaveTurnEnd = input.hookActive === true || orch !== undefined
   if (!sub && !leaveTurnEnd && d.core.routeAuditAllowed(g.why, d.ctx.config.routing.strictness)) {
     const reason = await d.step('H23 route.audit', undefined as string | undefined, () => turnAuditReason(d, sid))
     if (reason !== undefined) { out.decision = { action: 'block', reason, hook: 'H23' }; out.blockedBy = 'audit' }
