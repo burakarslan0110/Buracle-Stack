@@ -182,7 +182,7 @@ describe('plan register and status', () => {
     const st = loadState('claude', S.sessionId)
     expect(st.plan).toEqual({ path: plan, slug: 'rate-limit', status: 'PENDING', type: 'Feature', phase: 'plan', registeredAt: ctx.now })
 
-    const s = planStatus(ctx, S)
+    const s = await planStatus(ctx, S)
     expect(s.code).toBe(0)
     expect(s.data['plan']).toMatchObject({ path: plan, slug: 'rate-limit', type: 'Feature', status: 'PENDING', phase: 'plan' })
     expect(s.data['tasks']).toEqual({ done: 0, total: 2 })
@@ -235,10 +235,10 @@ describe('plan register and status', () => {
 
   test('status without a binding, and drift between file and session is reported, not adopted', () => withPlanRepo(async ({ repo, plan }) => {
     const ctx = ctxAt(repo)
-    expect(planStatus(ctx, S).data).toMatchObject({ plan: null, tasks: { done: 0, total: 0 }, interaction: { state: 'running' } })
+    expect((await planStatus(ctx, S)).data).toMatchObject({ plan: null, tasks: { done: 0, total: 0 }, interaction: { state: 'running' } })
     await planRegister(plan, undefined, ctx, S)
     writeFileSync(plan, planDoc({ status: 'VERIFIED' }))
-    const s = planStatus(ctx, S)
+    const s = await planStatus(ctx, S)
     expect(s.data['plan']).toMatchObject({ status: 'PENDING' })
     expect(s.data['file']).toEqual({ status: 'VERIFIED' })
     expect(s.errors.some(e => e.includes('plan set status'))).toBe(true)
@@ -365,7 +365,7 @@ describe('plan pause / resume', () => {
     expect(r.data['changed']).toBe(true)
     expect(loadState('claude', S.sessionId).interaction).toEqual({ state: 'running', since: ctx.now + 99 })
     expect(loadState('claude', S.sessionId).guard).toEqual({ blocksForPlan: 0, blocksInChain: 0, lastBlockAt: 5 })
-    expect(planStatus(ctx, S).data).toMatchObject({ interaction: { state: 'running', since: ctx.now + 99 }, status: 'PENDING', phase: 'plan' })
+    expect((await planStatus(ctx, S)).data).toMatchObject({ interaction: { state: 'running', since: ctx.now + 99 }, status: 'PENDING', phase: 'plan' })
   }))
 
   test('pause and resume write exactly what core applyIntent writes for the same transition', () => withPlanRepo(async ({ repo, plan }) => {
@@ -596,7 +596,7 @@ describe('plan complete / verify', () => {
     const r = await planComplete(ctx, S)
     expect(r.code).toBe(1)
     expect(r.data['error']).toBe('plan_missing')
-    expect(planStatus(ctx, S).data['fileMissing']).toBe(true)
+    expect((await planStatus(ctx, S)).data['fileMissing']).toBe(true)
   }))
 })
 

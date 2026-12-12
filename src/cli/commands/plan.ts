@@ -53,8 +53,13 @@ export const usage = `Usage: buracle plan <subcommand> [args…] [--json]
                           tasks: {done, total}, interaction, budget, session}; the budget line
                           shows the run size and active time, tasks, full checks, reviews and
                           fix (or judge) rounds against its limits, and the time per phase
-  budget [--full-check]   the run budget alone; --full-check records one run of the full suite,
-                          type check and build together; warns when a limit is passed
+  budget [--full-check] [--grant]
+                          the run budget alone, and whether the tree changed since the last
+                          full-check run; --full-check records one run of the full suite, type
+                          check and build together and the tree it proved (every file git does
+                          not ignore, the plan file left out); --grant records the user's grant
+                          of one more round at a cap; warns when a limit is passed. 'verify' and
+                          'approve-result' warn when the tree changed after the last full check
   set status <PENDING|APPROVED|IN_PROGRESS|COMPLETE|VERIFIED>
   set phase <plan|implement|verify|done>
   set approved <true|false>
@@ -138,7 +143,7 @@ const SPECS: Record<string, Record<string, FlagKind>> = {
   register: { phase: 'string', ...SESSION },
   'prepare-native': { cancel: 'bool', ...SESSION },
   status: SESSION,
-  budget: { 'full-check': 'bool', ...SESSION },
+  budget: { 'full-check': 'bool', grant: 'bool', ...SESSION },
   set: SESSION,
   pause: { kind: 'string', reason: 'string', ...SESSION },
   resume: SESSION,
@@ -247,8 +252,8 @@ export async function runPlan(argv: string[], io: CommandIO, ctx: WorkflowCtx): 
   switch (sub) {
     case 'register': return out(await planRegister(pos[0], strFlag(flags, 'phase'), ctx, s))
     case 'prepare-native': return out(planPrepareNative(pos[0], { cancel: boolFlag(flags, 'cancel') }, loadConfigSync().config.plan, ctx, s))
-    case 'status': return out(planStatus(ctx, s))
-    case 'budget': return out(planBudget({ fullCheck: boolFlag(flags, 'full-check') }, ctx, s))
+    case 'status': return out(await planStatus(ctx, s))
+    case 'budget': return out(await planBudget({ fullCheck: boolFlag(flags, 'full-check'), grant: boolFlag(flags, 'grant') }, ctx, s))
     case 'review': {
       const o: { role?: string, handle?: string, provider?: string, verdict?: string, slug?: string } = {}
       for (const k of ['role', 'handle', 'provider', 'verdict'] as const) { const v = strFlag(flags, k); if (v !== undefined) o[k] = v }

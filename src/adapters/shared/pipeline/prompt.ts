@@ -3,6 +3,7 @@ import { spoolPromptExcerpt } from '../../../core/memory/spool'
 import type { PromptSignals } from '../../../core/policy/intents'
 import { PROMPT_CONTEXT_MAX_CHARS, type PromptRoute } from '../../../core/policy/skill-router'
 import { updateLedger } from '../../../workflow/ledger'
+import { notePauseChange } from '../../../workflow/plan-budget'
 import { loadState, updateState } from '../../../workflow/session-store'
 import { recordPromptGrants } from '../consent-store'
 import { readOnlyStart, startedWorkflow } from '../plan-mode'
@@ -41,11 +42,14 @@ function interaction(input: PromptInput, control: PromptSignals['control'], d: P
   const before = loadState(H, sid)
   if (before.plan === undefined) return d.core.promptInteraction(before, control, prompt, opts).guidance
   let guidance: string | undefined
-  updateState(H, sid, s => {
+  let prev: typeof before | undefined
+  const after = updateState(H, sid, s => {
+    prev = s
     const r = d.core.promptInteraction(s, control, prompt, opts)
     guidance = r.guidance
     return r.next
   })
+  notePauseChange(prev, after, input.now)
   return guidance
 }
 

@@ -4,7 +4,7 @@ import type { PlanDoc, SessionState, StopGuardResult, StopWhy } from '../../../c
 import { coordinatorLine, orchestration, waitsOnWorkers, type Orchestration } from '../../../core/policy/orchestrator'
 import { readTextSync } from '../../../engine/fsx'
 import { loadLedger, updateLedger } from '../../../workflow/ledger'
-import { BUDGET_HANDBACK, budgetView } from '../../../workflow/plan-budget'
+import { BUDGET_HANDBACK, budgetView, notePauseChange } from '../../../workflow/plan-budget'
 import { readPlanFile } from '../../../workflow/plan-file'
 import { loadState, updateState } from '../../../workflow/session-store'
 import { assetsOptions, startLinkRun } from '../project-assets'
@@ -54,12 +54,13 @@ async function guard(input: StopInput, d: PipelineDeps & StopPorts): Promise<Gua
     return { exists: true, findings: s.plan.phase === 'plan' ? d.core.validatePlan(text.value) : [], text: text.value }
   }
   const g: Guard = {}
-  updateState(H, sid, s => {
+  const after = updateState(H, sid, s => {
     g.before = s
     g.result = d.core.stopGuardVerdict(s, stop, d.ctx.config.plan, planDoc(s))
     g.why = g.result.why
     return g.result.next
   })
+  notePauseChange(g.before, after, input.now)
   return g
 }
 

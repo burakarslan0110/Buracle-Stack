@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import { runFlow } from '../../src/cli/commands/flow'
 import { runPlan } from '../../src/cli/commands/plan'
 import { HARNESSES, type Harness } from '../../src/core/events'
-import { stop } from '../../src/adapters/shared/pipeline/index'
+import { prompt, stop } from '../../src/adapters/shared/pipeline/index'
 import { userConfigFile } from '../../src/engine/paths'
 import { analyzePlan } from '../../src/workflow/plan-file'
 import { withEnv, withSandbox } from '../helpers/sandbox'
 import { fakeDeps } from '../adapters/shared/pipeline/helpers'
-import { ctxAt, makeRepo, memIO, planDoc, write } from './fixture'
+import { ctxAt, g, makeRepo, memIO, planDoc, write } from './fixture'
 
 const T0 = Date.UTC(2026, 9, 8, 9, 0, 0)
 const MIN = 60_000
@@ -158,6 +158,87 @@ describe('a spent budget in the stop guard, in every harness', () => {
 
       await b.plan(T0 + 3 * HOUR, 'pause', '--kind', 'decision', '--reason', 'budget: two tasks open')
       expect((await stop({ harness: h, sessionId: sid, cwd: repo, now: T0 + 3 * HOUR + MIN }, d)).decision.action).toBe('allow')
+
+      // The user grants one more round: the guard holds the run again, without the hand-back note.
+      await b.plan(T0 + 3 * HOUR + 2 * MIN, 'resume')
+      await b.plan(T0 + 3 * HOUR + 2 * MIN, 'budget', '--grant')
+      const granted = await stop({ harness: h, sessionId: sid, cwd: repo, now: T0 + 3 * HOUR + 10 * MIN }, d)
+      expect(granted.decision.action).toBe('block')
+      expect(granted.decision.action === 'block' ? granted.decision.reason : '').not.toContain('run budget')
     })))
   }
+})
+
+describe('review fixes: the tree a full check proved, paused time, fix tasks and waves', () => {
+  test('the full-check run records the tree: a committed edit of the same size, a new file or an unstaged edit makes it stale, a plan edit does not', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {
+    const { repo, plan } = await planRepo(root, planDoc({ n: 1, done: 1, approved: true, status: 'COMPLETE', evidence: true }))
+    const b = cli(repo)
+    await b.plan(T0, 'register', plan, '--phase', 'verify')
+    write(join(repo, 'src', 'limit.ts'), 'export const limit = 100\n')
+    await g(repo, 'add', '-A')
+    await g(repo, 'commit', '-q', '-m', 'task 1')
+    const tree = async () => ((await b.plan(T0, 'status')).data['budget'] as { tree: { state: string } }).tree.state
+    expect(await tree()).toBe('unknown')
+
+    await b.plan(T0, 'budget', '--full-check')
+    expect(await tree()).toBe('unchanged')
+    writeFileSync(plan, readFileSync(plan, 'utf8') + '\n| Final run | `bun test` | pass |\n')
+    expect(await tree()).toBe('unchanged')
+
+    // A worktree run commits every task, so git status is empty before and after; the same-sized edit still counts.
+    write(join(repo, 'src', 'limit.ts'), 'export const limit = 200\n')
+    await g(repo, 'commit', '-q', '-am', 'fix after the result review')
+    expect(await tree()).toBe('changed')
+    const approve = await b.plan(T0, 'approve-result')
+    expect(approve.warnings.join('\n')).toContain('the tree changed after the last full-check run')
+
+    await b.plan(T0, 'budget', '--full-check')
+    expect(await tree()).toBe('unchanged')
+    write(join(repo, 'src', 'new.ts'), 'export {}\n')
+    expect(await tree()).toBe('changed')
+    await b.plan(T0, 'budget', '--full-check')
+    write(join(repo, 'README.md'), '# demo!\n')
+    expect(await tree()).toBe('changed')
+    expect((await b.plan(T0, 'verify')).warnings.join('\n')).toContain('the tree changed after the last full-check run')
+  })))
+
+  test('a pause and a resume typed as prompts count as paused time, and so does a pause that a new session finds', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {
+    const { repo, plan } = await planRepo(root)
+    const b = cli(repo, 'codex', 'prompt-session')
+    await b.plan(T0, 'register', plan, '--phase', 'implement')
+    const d = { ...fakeDeps(), harness: 'codex' as const, routePrompt: async () => undefined, readOnly: () => false, contextWarning: () => undefined }
+    const say = (text: string, at: number) => prompt({ harness: 'codex', sessionId: 'prompt-session', cwd: repo, text, now: at }, d)
+    await say('wait', T0 + HOUR)
+    await say('continue', T0 + 2 * HOUR)
+    const used = budgetOf(await b.plan(T0 + 3 * HOUR, 'status')).used
+    expect({ paused: used.pausedMs, active: used.activeMs }).toEqual({ paused: HOUR, active: 2 * HOUR })
+
+    // The run pauses in this session; a new session registers the same plan two hours later.
+    await b.plan(T0 + 3 * HOUR, 'pause', '--kind', 'decision', '--reason', 'which cache?')
+    const next = cli(repo, 'codex', 'next-session')
+    await next.plan(T0 + 5 * HOUR, 'register', plan, '--phase', 'implement')
+    expect(budgetOf(await next.plan(T0 + 6 * HOUR, 'status')).used.pausedMs).toBe(3 * HOUR)
+  })))
+
+  test('fix tasks appended at the task cap during a fix round raise no hand-back; the task limit is a planning check', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {
+    const { repo, plan } = await planRepo(root, planDoc({ n: 7, approved: true, status: 'IN_PROGRESS', extraFm: 'size: small' }))
+    const b = cli(repo, 'claude', 'fix-round')
+    await b.plan(T0, 'register', plan, '--phase', 'plan')
+    expect(budgetOf(await b.plan(T0, 'status')).over.join('\n')).toContain('7 tasks are more than the 6 of a small run')
+    await b.plan(T0, 'set', 'phase', 'implement')
+    expect(budgetOf(await b.plan(T0, 'status')).over).toEqual([])
+    const d = { ...fakeDeps(), harness: 'claude' as const, readOnly: () => false }
+    const r = await stop({ harness: 'claude', sessionId: 'fix-round', cwd: repo, now: T0 + MIN }, d)
+    expect(r.decision.action === 'block' ? r.decision.reason : '').not.toContain('run budget')
+  })))
+
+  test('validate warns about a Waves: line with more waves than the size allows (budget-waves)', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {
+    const doc = planDoc({ n: 4, extraFm: 'size: small' }).replace('## Tasks', '## Approach\nTwo waves.\nWaves: 1-2 · 3-4\n\n## Tasks')
+    const { repo, plan } = await planRepo(root, doc)
+    const b = cli(repo)
+    const codes = async () => ((await b.plan(T0, 'validate', plan, '--strict')).data['findings'] as Array<{ code: string }>).map(x => x.code)
+    expect(await codes()).toContain('budget-waves')
+    writeFileSync(plan, doc.replace('size: small', 'size: standard'))
+    expect(await codes()).not.toContain('budget-waves')
+  })))
 })

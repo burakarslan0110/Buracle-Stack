@@ -10,6 +10,7 @@ import { markDomainNamed, type ReminderContext, type ReminderResult, type UsageL
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { log } from '../../../engine/log'
 import { updateLedger } from '../../../workflow/ledger'
+import { notePauseChange } from '../../../workflow/plan-budget'
 import { loadState, updateState } from '../../../workflow/session-store'
 import type { AdapterContext } from '../../registry'
 import { consentGate } from '../consent-store'
@@ -210,7 +211,9 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
     const r = await d.step('H09 checkQuestion', {} as { context?: string }, () => d.core.checkQuestion(loadState(H, sid), call, now))
     const paused = !input.subagent && input.asyncQuestion === true && r.context !== undefined && await d.step('H09 async question pause', false, () => {
       let changed = false
-      updateState(H, sid, s => { const next = d.core.questionPause(s, call, now); changed = next !== s; return next })
+      let prev: ReturnType<typeof loadState> | undefined
+      const after = updateState(H, sid, s => { prev = s; const next = d.core.questionPause(s, call, now); changed = next !== s; return next })
+      if (changed) notePauseChange(prev, after, now)
       return changed
     })
     if (!input.subagent) context.push(paused ? d.core.ASYNC_QUESTION_PAUSED : r.context)

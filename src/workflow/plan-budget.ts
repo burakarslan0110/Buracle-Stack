@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { join, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { BUDGETS, judgeRoundCap, type Budget } from '../core/plan/budget'
 import type { PlanType } from '../core/plan/format'
 import type { SessionState } from '../core/plan/state'
@@ -7,6 +8,8 @@ import { loadConfigSync } from '../engine/config'
 import { atomicWriteSync, readJsonSafeSync } from '../engine/fsx'
 import { log } from '../engine/log'
 import { stateDir } from '../engine/paths'
+import { realPath } from '../engine/fsx'
+import { git } from './gitx'
 import { normalizeSize, type PlanInfo, type RunSize } from './plan-file'
 
 /**
@@ -26,7 +29,15 @@ export interface RunTally {
   reviews: number
   pausedMs: number
   pausedSince?: number
+  /** The tree the last full-check run proved: its folder and a digest of every file git does not ignore. */
+  lastFullCheck?: { at: number, dir: string, fingerprint: string }
+  /** Extra rounds the user granted at a cap (`buracle plan budget --grant`). */
+  grants: number
+  /** What the run had used when the last grant was given: a granted round counts from there. */
+  grantedAt?: GrantBase
 }
+
+export interface GrantBase { activeMs: number, fullChecks: number, reviews: number, loops: number }
 
 const PHASES_MAX = 60
 
@@ -59,8 +70,14 @@ function parseTally(x: unknown, planPath: string): RunTally | undefined {
   const phases = Array.isArray(o['phases'])
     ? (o['phases'] as unknown[]).filter((p): p is { id: string, at: number } => p !== null && typeof p === 'object' && typeof (p as { id?: unknown }).id === 'string' && typeof (p as { at?: unknown }).at === 'number')
     : []
-  const t: RunTally = { v: 1, path: resolve(planPath), startedAt: o['startedAt'], phases, fullChecks: count(o['fullChecks']), reviews: count(o['reviews']), pausedMs: count(o['pausedMs']) }
+  const t: RunTally = { v: 1, path: resolve(planPath), startedAt: o['startedAt'], phases, fullChecks: count(o['fullChecks']), reviews: count(o['reviews']), pausedMs: count(o['pausedMs']), grants: count(o['grants']) }
   if (typeof o['pausedSince'] === 'number') t.pausedSince = o['pausedSince']
+  const fc = o['lastFullCheck'] as Record<string, unknown> | undefined
+  if (fc !== null && typeof fc === 'object' && typeof fc['at'] === 'number' && typeof fc['dir'] === 'string' && typeof fc['fingerprint'] === 'string') {
+    t.lastFullCheck = { at: fc['at'], dir: fc['dir'], fingerprint: fc['fingerprint'] }
+  }
+  const ga = o['grantedAt'] as Record<string, unknown> | undefined
+  if (ga !== null && typeof ga === 'object') t.grantedAt = { activeMs: count(ga['activeMs']), fullChecks: count(ga['fullChecks']), reviews: count(ga['reviews']), loops: count(ga['loops']) }
   return t
 }
 
@@ -74,23 +91,36 @@ export function readTally(planPath: string): RunTally | undefined {
 }
 
 function fresh(planPath: string, now: number): RunTally {
-  return { v: 1, path: resolve(planPath), startedAt: now, phases: [], fullChecks: 0, reviews: 0, pausedMs: 0 }
+  return { v: 1, path: resolve(planPath), startedAt: now, phases: [], fullChecks: 0, reviews: 0, pausedMs: 0, grants: 0 }
 }
 
-/** Closes or opens the paused stretch from the session's interaction: a resume sets `interaction.since` to its time. */
-export function reconcilePause(t: RunTally, state: SessionState | undefined): RunTally {
+/**
+ * Closes or opens the paused stretch from the session's interaction: a resume sets `interaction.since` to its time.
+ * No interaction at all (a new session registered the plan) closes an open pause now: it lasted until this moment.
+ */
+export function reconcilePause(t: RunTally, state: SessionState | undefined, now: number): RunTally {
   const i = state?.interaction
   if (i?.state === 'paused') return t.pausedSince === undefined ? { ...t, pausedSince: i.since } : t
   if (t.pausedSince === undefined) return t
   const { pausedSince, ...rest } = t
-  const ended = i?.state === 'running' && i.since >= pausedSince ? i.since : pausedSince
+  const ended = i === undefined ? Math.max(now, pausedSince) : i.state === 'running' && i.since >= pausedSince ? i.since : pausedSince
   return { ...rest, pausedMs: t.pausedMs + (ended - pausedSince) }
+}
+
+/** Records a pause or a resume in the run tally the moment the session state changes it, wherever that happens. */
+export function notePauseChange(before: SessionState | undefined, after: SessionState | undefined, now: number): void {
+  const p = after?.plan
+  if (p === undefined || p.type === 'Plan') return
+  const a = before?.interaction
+  const b = after?.interaction
+  if (a?.state === b?.state && a?.since === b?.since) return
+  updateTally(p.path, now, after)
 }
 
 /** Applies `fn` to the plan's tally and saves it; best effort, so a failing write never fails the command. */
 export function updateTally(planPath: string, now: number, state: SessionState | undefined, fn: (t: RunTally) => RunTally = t => t): RunTally | undefined {
   try {
-    const next = fn(reconcilePause(readTally(planPath) ?? fresh(planPath, now), state))
+    const next = fn(reconcilePause(readTally(planPath) ?? fresh(planPath, now), state, now))
     next.phases = next.phases.slice(-PHASES_MAX)
     atomicWriteSync(tallyFile(planPath), JSON.stringify(next, null, 2) + '\n')
     return next
@@ -109,6 +139,8 @@ export interface BudgetView {
   sizeFrom: 'plan' | 'config'
   limits: Budget
   used: { activeMs: number, wallMs: number, pausedMs: number, tasks: number, fullChecks: number, reviews: number, fixRounds?: number, judgeRounds?: number }
+  /** Rounds the user granted at a cap; each one is already added to `limits`. */
+  grants: number
   startedAt: number
   phases: Array<{ id: string, at: number, ms: number }>
   /** One line per limit the run has passed. */
@@ -117,10 +149,10 @@ export interface BudgetView {
 
 export function budgetView(planPath: string, type: PlanType, info: PlanInfo | undefined, state: SessionState | undefined, now: number): BudgetView {
   const { size, from } = sizeOf(info)
-  const limits = BUDGETS[size]
   // No tally (a plan registered before the budget existed, or a tally that could not be written): the time is not
   // known, so it counts from now rather than from a registration whose pauses were never recorded.
-  const t = reconcilePause(readTally(planPath) ?? fresh(planPath, now), state)
+  const t = reconcilePause(readTally(planPath) ?? fresh(planPath, now), state, now)
+  const limits = granted(BUDGETS[size], t.grants, t.grantedAt)
   const pausedMs = t.pausedMs + (t.pausedSince !== undefined ? Math.max(0, now - t.pausedSince) : 0)
   const wallMs = Math.max(0, now - t.startedAt)
   const activeMs = Math.max(0, wallMs - pausedMs)
@@ -130,13 +162,80 @@ export function budgetView(planPath: string, type: PlanType, info: PlanInfo | un
   const phases = t.phases.map((p, i) => ({ ...p, ms: Math.max(0, (t.phases[i + 1]?.at ?? now) - p.at) }))
   const over: string[] = []
   if (activeMs > limits.hours * 3_600_000) over.push(`active time ${duration(activeMs)} is past the ${limits.hours} h of a ${size} run`)
-  if (used.tasks > limits.tasks) over.push(`${used.tasks} tasks are more than the ${limits.tasks} of a ${size} run: split the plan, or set a larger size before approval`)
+  // The task limit shapes a plan while it is written; fix tasks appended later are part of a fix round, not a new plan.
+  if ((state?.plan?.phase ?? 'plan') === 'plan' && used.tasks > limits.tasks) over.push(`${used.tasks} tasks are more than the ${limits.tasks} of a ${size} run: split the plan, or set a larger size before approval`)
   if (t.fullChecks > limits.fullChecks) over.push(`${t.fullChecks} full-check runs are more than the ${limits.fullChecks} of a ${size} run (one per wave, one on the final tree)`)
   if (t.reviews > limits.reviews) over.push(`${t.reviews} review launches are more than the ${limits.reviews} of a ${size} run`)
   if (used.fixRounds !== undefined && used.fixRounds > limits.fixRounds) over.push(`fix round ${used.fixRounds} is past the ${limits.fixRounds} of a ${size} run`)
   if (used.judgeRounds !== undefined && used.judgeRounds > limits.judgeRounds) over.push(`judge round ${used.judgeRounds} is past the ${limits.judgeRounds} of a ${size} run`)
-  return { size, sizeFrom: from, limits, used, startedAt: t.startedAt, phases, over }
+  return { size, sizeFrom: from, limits, used, grants: t.grants, startedAt: t.startedAt, phases, over }
 }
+
+/**
+ * One grant is one more round, counted from what the run had used when the user granted it: a fix (or judge) round,
+ * its final full-check run, one scoped review and half the size's hours.
+ */
+export function granted(base: Budget, grants: number, at?: GrantBase): Budget {
+  if (grants <= 0) return base
+  const u = at ?? { activeMs: 0, fullChecks: 0, reviews: 0, loops: 0 }
+  return {
+    ...base,
+    hours: Math.max(base.hours + grants * base.hours / 2, u.activeMs / 3_600_000 + base.hours / 2),
+    fullChecks: Math.max(base.fullChecks + grants, u.fullChecks + 1),
+    reviews: Math.max(base.reviews + grants, u.reviews + 1),
+    fixRounds: Math.max(base.fixRounds + grants, u.loops + 1),
+    judgeRounds: Math.max(base.judgeRounds + grants, u.loops + 1),
+  }
+}
+
+/** The snapshot a grant records. */
+export function grantBase(v: BudgetView): GrantBase {
+  return { activeMs: v.used.activeMs, fullChecks: v.used.fullChecks, reviews: v.used.reviews, loops: v.used.fixRounds ?? v.used.judgeRounds ?? 0 }
+}
+
+export type TreeState = { state: 'unchanged' | 'changed', at: number } | { state: 'unknown', reason: string }
+
+/**
+ * A digest of the tree the checks run on: every file git does not ignore (tracked and untracked), by path and content,
+ * so a commit, a staged or an unstaged edit and a new file all change it. The plan file and its folder's run files are
+ * left out: they record evidence and change after every check.
+ */
+export async function treeFingerprint(dir: string, exclude: readonly string[]): Promise<{ root: string, fingerprint: string } | undefined> {
+  const top = await git(dir, ['rev-parse', '--show-toplevel'], { readOnly: true })
+  if (!top.ok || top.out === '') return undefined
+  const root = top.out
+  const ls = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { readOnly: true })
+  if (!ls.ok) return undefined
+  const real = (p: string): string => { try { return realPath(p) } catch { return p } }
+  const skip = new Set(exclude.map(p => relative(real(root), real(p))))
+  const files = [...new Set(ls.stdout.split('\0').filter(f => f !== '' && !skip.has(f)))].sort()
+  const h = createHash('sha256')
+  for (const f of files) {
+    let digest = '-'
+    try { digest = createHash('sha256').update(readFileSync(join(root, f))).digest('hex') } catch {  }
+    h.update(`${f}\0${digest}\n`)
+  }
+  return { root, fingerprint: h.digest('hex') }
+}
+
+/** Whether the tree still is the one the last full-check run proved. */
+export async function treeState(planPath: string): Promise<TreeState> {
+  const fc = readTally(planPath)?.lastFullCheck
+  if (fc === undefined) return { state: 'unknown', reason: 'no full-check run is recorded' }
+  const now = await treeFingerprint(fc.dir, [planPath])
+  if (now === undefined) return { state: 'unknown', reason: `the checked folder ${fc.dir} is gone or not a git checkout` }
+  return { state: now.fingerprint === fc.fingerprint ? 'unchanged' : 'changed', at: fc.at }
+}
+
+export function treeLine(t: TreeState): string {
+  if (t.state === 'unknown') return `Tree: not proven (${t.reason})`
+  const at = new Date(t.at).toISOString().slice(0, 16).replace('T', ' ')
+  return t.state === 'unchanged'
+    ? `Tree: unchanged since the full-check run of ${at} UTC; that run stands`
+    : `Tree: changed since the full-check run of ${at} UTC; run the full checks once more and record them with 'buracle plan budget --full-check'`
+}
+
+export const TREE_CHANGED = "the tree changed after the last full-check run, so that run no longer proves it: run the full checks (and the deferred long checks) once more on the final tree and record them with 'buracle plan budget --full-check'"
 
 /** The loop counter has reached its cap: one more failing verification or judge pass is a hand-back, not a new round. */
 export function loopCapReached(v: BudgetView): boolean {
@@ -157,7 +256,7 @@ export const BUDGET_HANDBACK = 'finish the step in progress and hand back instea
 export function budgetLines(v: BudgetView): string[] {
   const loop = v.used.fixRounds !== undefined ? `fix rounds ${v.used.fixRounds}/${v.limits.fixRounds}` : `judge rounds ${v.used.judgeRounds ?? 0}/${v.limits.judgeRounds}`
   const lines = [
-    `Budget: ${v.size}${v.sizeFrom === 'config' ? ' (plan.size)' : ''} · active ${duration(v.used.activeMs)} of ${v.limits.hours}h (wall ${duration(v.used.wallMs)}, paused ${duration(v.used.pausedMs)}) · tasks ${v.used.tasks}/${v.limits.tasks} · full checks ${v.used.fullChecks}/${v.limits.fullChecks} · reviews ${v.used.reviews}/${v.limits.reviews} · ${loop}`,
+    `Budget: ${v.size}${v.sizeFrom === 'config' ? ' (plan.size)' : ''}${v.grants > 0 ? ` + ${v.grants} granted round${v.grants > 1 ? 's' : ''}` : ''} · active ${duration(v.used.activeMs)} of ${v.limits.hours}h (wall ${duration(v.used.wallMs)}, paused ${duration(v.used.pausedMs)}) · tasks ${v.used.tasks}/${v.limits.tasks} · full checks ${v.used.fullChecks}/${v.limits.fullChecks} · reviews ${v.used.reviews}/${v.limits.reviews} · ${loop}`,
   ]
   if (v.phases.length > 0) lines.push(`Phases: ${v.phases.map(p => `${p.id} ${duration(p.ms)}`).join(' · ')}`)
   return lines
@@ -168,5 +267,5 @@ export function budgetWarnings(v: BudgetView): string[] {
 }
 
 export function budgetJson(v: BudgetView): Record<string, unknown> {
-  return { size: v.size, sizeFrom: v.sizeFrom, limits: v.limits, used: v.used, startedAt: v.startedAt, phases: v.phases, over: v.over }
+  return { size: v.size, sizeFrom: v.sizeFrom, limits: v.limits, used: v.used, grants: v.grants, startedAt: v.startedAt, phases: v.phases, over: v.over }
 }

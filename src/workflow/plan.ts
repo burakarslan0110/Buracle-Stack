@@ -18,7 +18,9 @@ import {
   type HeaderValue, type Phase, type PlanInfo, type RunSize,
 } from './plan-file'
 import { syncFlowFromPlan } from './flow'
-import { BUDGET_HANDBACK, budgetJson, budgetLines, budgetView, budgetWarnings, loopCapReached, sizeOf, BUDGETS, updateTally } from './plan-budget'
+import {
+  BUDGET_HANDBACK, TREE_CHANGED, budgetJson, budgetLines, budgetView, budgetWarnings, grantBase, loopCapReached, notePauseChange, sizeOf, BUDGETS, treeFingerprint, treeLine, treeState, updateTally,
+} from './plan-budget'
 import { shownPath } from './plan-capture'
 import { reviewWarnings, reviewsView } from './plan-review'
 import { fail, isResult, ok, partial, sessionJson, type CmdResult, type WorkflowCtx } from './result'
@@ -151,7 +153,7 @@ export async function planInit(o: { type?: string, title?: string, slug?: string
   return fail('exists', `50 plan files named ${created}-${baseSlug}*.md already exist in ${dir}; pass --slug`)
 }
 
-function budgetFindings(info: PlanInfo): Finding[] {
+function budgetFindings(info: PlanInfo, text: string): Finding[] {
   if (info.type === 'Plan' || info.type === undefined) return []
   const out: Finding[] = []
   if (info.frontmatter['size'] !== undefined && info.size === undefined) {
@@ -163,7 +165,19 @@ function budgetFindings(info: PlanInfo): Finding[] {
     const larger = size === 'small' ? 'standard' : size === 'standard' ? 'large' : undefined
     out.push({ level: 'warning', code: 'budget-tasks', message: `${info.tasks.total} tasks are more than the ${max} of a ${size} run: ${larger !== undefined ? `set 'size: ${larger}' when the change is that big, or ` : ''}split the work into sequential plans` })
   }
+  const waves = wavesOf(text)
+  if (waves !== undefined && waves > BUDGETS[size].waves) {
+    out.push({ level: 'warning', code: 'budget-waves', message: `the Waves: line names ${waves} waves, more than the ${BUDGETS[size].waves} of a ${size} run: merge waves, set a larger size, or split the work into sequential plans` })
+  }
   return out
+}
+
+/** The number of waves the `Waves:` line under `## Approach` names (`Waves: 1-4 · 5-8 · 9-12`); one wave without the line. */
+function wavesOf(text: string): number | undefined {
+  const approach = planSections(parseFrontmatter(text).body).get('Approach') ?? []
+  const line = approach.find(l => /^\s*(?:[-*]\s+)?\**Waves:?\**:?\s/i.test(l))
+  if (line === undefined) return undefined
+  return line.replace(/^[^:]*:\s*/, '').split(/\s*[·|;]\s*/).filter(w => /\d/.test(w)).length
 }
 
 export function planValidate(pathArg: string | undefined, strict: boolean, ctx: WorkflowCtx): CmdResult {
@@ -177,7 +191,7 @@ export function planValidate(pathArg: string | undefined, strict: boolean, ctx: 
   } catch (e) {
     return fail('validator_unavailable', `the plan validator failed: ${e instanceof Error ? e.message : String(e)}`, { path })
   }
-  findings.push(...budgetFindings(r.info))
+  findings.push(...budgetFindings(r.info, r.text))
   const errors = findings.filter(f => f.level === 'error').length
   const warnings = findings.filter(f => f.level === 'warning').length
   const code = errors > 0 ? 1 : strict && warnings > 0 ? 2 : 0
@@ -256,7 +270,7 @@ export async function planRegister(pathArg: string | undefined, phaseArg: string
   return ok({ ok: true, plan: view, tasks: { done: info.tasks.done, total: info.tasks.total }, session: sessionJson(s) }, lines, warnings)
 }
 
-export function planStatus(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
+export async function planStatus(ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
   const state = loadState(s.harness, s.sessionId)
   const interaction = interactionView(state.interaction)
   if (state.plan === undefined) {
@@ -295,8 +309,9 @@ export function planStatus(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
   }
   const budget = budgetView(b.path, b.type, info, state, ctx.now)
   if (b.type !== 'Plan' && b.status !== 'SAVED') {
-    data['budget'] = budgetJson(budget)
-    lines.push(...budgetLines(budget))
+    const tree = await treeState(b.path)
+    data['budget'] = { ...budgetJson(budget), tree }
+    lines.push(...budgetLines(budget), treeLine(tree))
     if (b.status !== 'VERIFIED') warnings.push(...budgetWarnings(budget))
   }
   const reviews = reviewsView(state)
@@ -314,7 +329,7 @@ interface Transition {
   state: (st: SessionState, b: Binding) => SessionState
 }
 
-async function apply(t: Transition, b: Binding, text: string, _ctx: WorkflowCtx, s: ResolvedSession): Promise<{ state: SessionState, info: PlanInfo } | CmdResult> {
+async function apply(t: Transition, b: Binding, text: string, ctx: WorkflowCtx, s: ResolvedSession): Promise<{ state: SessionState, info: PlanInfo } | CmdResult> {
   let newText = text
   if (Object.keys(t.header).length > 0) {
     try {
@@ -324,8 +339,10 @@ async function apply(t: Transition, b: Binding, text: string, _ctx: WorkflowCtx,
     }
   }
   let state: SessionState
+  let before: SessionState | undefined
   try {
-    state = updateState(s.harness, s.sessionId, st => (st.plan !== undefined && st.plan.path === b.path ? t.state(st, st.plan) : st))
+    state = updateState(s.harness, s.sessionId, st => { before = st; return st.plan !== undefined && st.plan.path === b.path ? t.state(st, st.plan) : st })
+    notePauseChange(before, state, ctx.now)
   } catch (e) {
     return fail('state_failed', `the plan file was updated but the session state could not be saved (${e instanceof Error ? e.message : String(e)}); re-run the command`, { path: b.path })
   }
@@ -359,11 +376,14 @@ export function actOnMergeDecision(s: ResolvedSession | undefined, wt: { slug: s
   }
   if (!merging(loadState(s.harness, s.sessionId))) return undefined
   let acted = false
-  updateState(s.harness, s.sessionId, st => {
+  let before: SessionState | undefined
+  const after = updateState(s.harness, s.sessionId, st => {
+    before = st
     if (!merging(st)) return st
     acted = true
     return resumePlan(st, now)
   })
+  notePauseChange(before, after, now)
   return acted ? MERGE_DECISION_ACTED : undefined
 }
 
@@ -500,7 +520,7 @@ export async function planVerify(ctx: WorkflowCtx, s: ResolvedSession, action = 
     if (action !== 'verify') blockers.push(`'buracle plan ${action}' is the same transition as 'buracle plan verify' (status VERIFIED, phase done)`)
     return refused(action, b, blockers, ctx)
   }
-  const stale = await reviewWarnings('result', bp.state, ctx)
+  const stale = [...await reviewWarnings('result', bp.state, ctx), ...await treeWarnings(b.path)]
   const res = await apply({ header: { status: 'VERIFIED', phase: 'done' }, state: (st, cur) => withPlan(st, cur, { status: 'VERIFIED', phase: 'done' }) }, b, rb.text, ctx, s)
   if (isResult(res)) return res
   const changed: Record<string, { from: unknown, to: unknown }> = { status: { from: b.status, to: 'VERIFIED' } }
@@ -655,19 +675,31 @@ export async function planSet(field: string | undefined, value: string | undefin
   return finishTransition(`set ${f}`, b, res, changed, ctx, s, extra, [...stale, ...budgetNotes])
 }
 
-export function planBudget(o: { fullCheck?: boolean }, ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
+export async function planBudget(o: { fullCheck?: boolean, grant?: boolean }, ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
   const bp = boundPlan(s)
   if (isResult(bp)) return bp
   const b = bp.plan
   const r = readPlanFile(b.path)
   const info = r.ok ? r.info : undefined
+  const done: string[] = []
+  if (o.fullCheck === true || o.grant === true) {
+    if (isPlanFinished(bp.state)) return refused(`budget --${o.grant === true ? 'grant' : 'full-check'}`, b, [`the plan is ${b.status}; nothing is counted after it is finished`], ctx)
+  }
   if (o.fullCheck === true) {
-    if (isPlanFinished(bp.state)) return refused('budget --full-check', b, [`the plan is ${b.status}; nothing is counted after it is finished`], ctx)
-    updateTally(b.path, ctx.now, bp.state, t => ({ ...t, fullChecks: t.fullChecks + 1 }))
+    const tree = await treeFingerprint(ctx.cwd, [b.path])
+    updateTally(b.path, ctx.now, bp.state, t => ({ ...t, fullChecks: t.fullChecks + 1, ...(tree !== undefined ? { lastFullCheck: { at: ctx.now, dir: tree.root, fingerprint: tree.fingerprint } } : {}) }))
+    if (tree === undefined) done.push(`${ctx.cwd} is not a git checkout, so the tree this run proved is not recorded.`)
+  }
+  if (o.grant === true) {
+    const at = grantBase(budgetView(b.path, b.type, info, bp.state, ctx.now))
+    updateTally(b.path, ctx.now, bp.state, t => ({ ...t, grants: t.grants + 1, grantedAt: at }))
+    done.push("Recorded the user's grant of one more round (a fix or judge round, its final full-check run, one scoped review and half the size's hours).")
   }
   const v = budgetView(b.path, b.type, info, bp.state, ctx.now)
-  const lines = [...(o.fullCheck === true ? [`Recorded full-check run ${v.used.fullChecks} of ${v.limits.fullChecks}.`] : []), ...budgetLines(v)]
-  return ok({ ok: true, plan: b.path, budget: budgetJson(v) }, lines, budgetWarnings(v))
+  if (o.fullCheck === true) done.unshift(`Recorded full-check run ${v.used.fullChecks} of ${v.limits.fullChecks}.`)
+  const tree = await treeState(b.path)
+  const lines = [...done, ...budgetLines(v), treeLine(tree)]
+  return ok({ ok: true, plan: b.path, budget: { ...budgetJson(v), tree } }, lines, budgetWarnings(v))
 }
 
 function pauseText(i: Interaction): string {
@@ -726,6 +758,14 @@ export function planResume(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
   return ok({ ok: true, changed: true, interaction: interactionView(next.interaction) }, [`Resumed${state.plan !== undefined ? ` ${display(state.plan.path, ctx.cwd)}` : ''}.`])
 }
 
+/** A tree that changed after the last full-check run is not proven: the final run must follow the last edit. */
+async function treeWarnings(planPath: string): Promise<string[]> {
+  try {
+    const t = await treeState(planPath)
+    return t.state === 'changed' ? [TREE_CHANGED] : []
+  } catch { return [] }
+}
+
 export async function planApproveResult(ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
   const bp = boundPlan(s)
   if (isResult(bp)) return bp
@@ -733,8 +773,9 @@ export async function planApproveResult(ctx: WorkflowCtx, s: ResolvedSession): P
   if (b.type === 'Build' || b.type === 'Plan') return refused('approve-result', b, [`a ${b.type} plan has no result review; finish it with 'buracle plan verify'`], ctx)
   if (b.status !== 'COMPLETE') return refused('approve-result', b, [`the result is approved after the verify checks, at status COMPLETE (the plan is ${b.status}); finish the implementation and the checks first`], ctx)
   const held = bp.state.interaction?.state === 'paused'
-  const stale = await reviewWarnings('result', bp.state, ctx)
+  const stale = [...await reviewWarnings('result', bp.state, ctx), ...await treeWarnings(b.path)]
   const next = updateState(s.harness, s.sessionId, st => (st.plan !== undefined && st.plan.path === b.path ? approveResult(st, ctx.now) : st))
+  notePauseChange(bp.state, next, ctx.now)
   const lines = [
     `Result approved for ${display(b.path, ctx.cwd)}.`,
     ...(held ? ['Resumed: the pause ended and the stop guard holds the run again.'] : []),
