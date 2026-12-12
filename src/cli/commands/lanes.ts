@@ -16,9 +16,11 @@ export const usage = `Usage: buracle lanes brief <plan-or-contract> [--tasks <n,
              the budget, the report format (done, blocked or no_progress, with evidence) and the
              base branch. Prints {lanes: [{lane, tasks, writes, brief}], kept, base, outDir}.
              --tasks    only these task numbers
-             --base     the branch, tag or commit the lanes start from (default: the current branch)
+             --base     the local branch the lanes start from and merge back into (default: the
+                        current branch; a tag, a commit or a detached HEAD is refused)
              --out      the folder for the briefs (default: <git common dir>/buracle/lanes/<slug>/,
-                        shared by every worktree and never committed)
+                        shared by every worktree and never committed); a lane-<k>.md left there
+                        by an earlier run with more lanes is removed
              --budget   the budget sentence (default: about 60 tool calls)
 
 A worker that runs a brief changes no plan state, registers no plan and asks no user: start it with

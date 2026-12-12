@@ -1,4 +1,6 @@
+import { readdirSync, unlinkSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import { filePaths, pathCovered } from '../core/plan/authoring'
 import { parsePlan, planOutline } from '../core/plan/format'
 import { ORCHESTRATED_ENV } from '../core/policy/orchestrator'
 import { atomicWriteSync, ensureDirSync, readTextSync } from '../engine/fsx'
@@ -34,9 +36,14 @@ export function openTasks(markdown: string): BriefTask[] {
       if (m === null) continue
       for (const d of (m[1] ?? '').matchAll(/\d+/g)) if (Number(d[0]) !== t.n && open.has(Number(d[0]))) deps.add(Number(d[0]))
     }
-    out.push({ n: t.n, title: t.title, writes: [...new Set(t.files.map(f => f.path))], dependsOn: [...deps].sort((a, b) => a - b), card: lines.join('\n').trim() })
+    // A Files entry may carry a rename (a -> b), a note after the path, a ./ prefix or backticks: filePaths reads the paths.
+    out.push({ n: t.n, title: t.title, writes: [...new Set(t.files.flatMap(f => filePaths(f.path)))], dependsOn: [...deps].sort((a, b) => a - b), card: lines.join('\n').trim() })
   }
   return out
+}
+
+function writesOverlap(a: readonly string[], b: readonly string[]): boolean {
+  return a.some(p => pathCovered(p, b)) || b.some(p => pathCovered(p, a))
 }
 
 /**
@@ -52,14 +59,10 @@ export function groupLanes(tasks: readonly BriefTask[]): Grouping {
     return r
   }
   const join2 = (a: number, b: number): void => { const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb)) }
-  const owner = new Map<string, number>()
-  for (const t of tasks) {
+  for (const [i, t] of tasks.entries()) {
     for (const d of t.dependsOn) if (parent.has(d)) join2(t.n, d)
-    for (const w of t.writes) {
-      const prev = owner.get(w)
-      if (prev === undefined) owner.set(w, t.n)
-      else join2(t.n, prev)
-    }
+    // Write sets overlap when a path of one is the same file as, or inside a folder of, the other (pathCovered).
+    for (const u of tasks.slice(0, i)) if (writesOverlap(t.writes, u.writes)) join2(t.n, u.n)
   }
   const groups = new Map<number, BriefTask[]>()
   for (const t of tasks) {
@@ -199,6 +202,12 @@ export async function lanesBrief(pathArg: string | undefined, o: BriefOptions, c
   const base = o.base?.trim() || facts.branch || facts.head
   const sha = await git(ctx.cwd, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], { readOnly: true })
   if (!sha.ok || sha.out === '') return fail('no_base', `--base '${base}' is not a branch, tag or commit of this repository`)
+  // A worker without a worktree of its own runs `buracle worktree create --base <base>`, which takes a local branch only.
+  const local = (await git(ctx.cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${base}`], { readOnly: true })).ok
+  if (!local) {
+    const what = o.base?.trim() ? `--base '${base}' is not a local branch` : 'HEAD is detached'
+    return fail('no_base', `${what}: lanes start from a local branch, which their worktrees are made from and merged back into. Create one (git branch <name> ${base}) and pass --base <name>`)
+  }
   let tasks = openTasks(r.value)
   const warnings: string[] = []
   if (only !== undefined) {
@@ -228,6 +237,13 @@ export async function lanesBrief(pathArg: string | undefined, o: BriefOptions, c
     atomicWriteSync(file, briefText(bf, lane, i + 1, total, grouping.lanes.filter(x => x !== lane)))
     return { lane: i + 1, tasks: lane.tasks.map(t => t.n), writes: lane.writes, brief: file }
   })
+  // A run with fewer lanes than the last one leaves no old brief behind to be handed out by mistake.
+  const stale: string[] = []
+  for (const name of readdirSync(outDir)) {
+    const m = /^lane-(\d+)\.md$/.exec(name)
+    if (m === null || Number(m[1]) <= total) continue
+    try { unlinkSync(join(outDir, name)); stale.push(name) } catch (e) { warnings.push(`could not remove the old brief ${name}: ${e instanceof Error ? e.message : String(e)}`) }
+  }
   const shown = (p: string): string => { const rel = relative(ctx.cwd, p); return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : p }
   const lines = [
     `${total} lane brief(s) for ${shown(planPath)} from ${base} (${sha.out.slice(0, 9)}) in ${outDir}:`,
@@ -235,5 +251,5 @@ export async function lanesBrief(pathArg: string | undefined, o: BriefOptions, c
     ...grouping.kept.map(k => `  kept by the lead: Task ${k.task} (${k.reason})`),
     `Start each brief in a worker session with ${ORCHESTRATED_ENV}=worker; collect each report, verify it, merge the lane branches and tick the boxes yourself.`,
   ]
-  return ok({ ok: true, plan: planPath, type: plan.header.type, base, baseCommit: sha.out, outDir, lanes, kept: grouping.kept, env: { [ORCHESTRATED_ENV]: 'worker' } }, lines, warnings)
+  return ok({ ok: true, plan: planPath, type: plan.header.type, base, baseCommit: sha.out, outDir, lanes, kept: grouping.kept, removed: stale, env: { [ORCHESTRATED_ENV]: 'worker' } }, lines, warnings)
 }

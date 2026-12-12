@@ -26,6 +26,23 @@ describe('lane grouping', () => {
     expect(g1.lanes[1]?.writes).toEqual(['src/limit/middleware.ts', 'src/server.ts', 'tests/limit/middleware.test.ts'])
   })
 
+  test('write paths are read the way the plan validator reads them: a rename target, ./, a note and a folder prefix overlap', () => {
+    const card = (n: number, files: string[]) => [`### Task ${n}: Step ${n}`, '', `**Objective:** Step ${n}.`, '', '**Files:**', ...files.map(f => `- ${f}`), '', '**Definition of Done:**', `- Verify: \`bun test t${n}\``, '', `- [ ] Task ${n} done`, '']
+    const md = ['---', 'created: 2026-12-13', 'status: APPROVED', 'approved: true', 'worktree: false', 'type: Feature', 'iterations: 0', '---', '# Paths', '', '## Tasks', '',
+      ...card(1, ['Rename: `src/old.ts -> src/new.ts`']),
+      ...card(2, ['Modify: `./src/new.ts`']),
+      ...card(3, ['Modify: `src/util.ts` (add a helper)']),
+      ...card(4, ['Modify: src/util.ts']),
+      ...card(5, ['Create: `docs/`']),
+      ...card(6, ['Modify: `docs/guide.md`']),
+      ...card(7, ['Create: `lib/other.ts`']),
+    ].join('\n')
+    const tasks = openTasks(md)
+    expect(tasks.find(t => t.n === 1)?.writes).toEqual(['src/old.ts', 'src/new.ts'])
+    expect(tasks.find(t => t.n === 3)?.writes).toEqual(['src/util.ts'])
+    expect(groupLanes(tasks).lanes.map(l => l.tasks.map(t => t.n))).toEqual([[1, 2], [3, 4], [5, 6], [7]])
+  })
+
   test('a task with no Files list keeps its whole group with the lead', () => {
     const tasks = openTasks(readFileSync(FIXTURE, 'utf8')).map(t => t.n === 3 ? { ...t, writes: [] } : t)
     const r = groupLanes(tasks)
@@ -60,6 +77,30 @@ describe('buracle lanes brief', () => {
     expect(text).toContain('Clients get a 429')
     // The briefs live in the common git dir: every worktree reads them and git never tracks them.
     expect(await g(repo, 'status', '--porcelain', '--untracked-files=all')).toBe('?? docs/plan-build/2026-12-13-rate-limit.md')
+  }))
+
+  test('the base must be a local branch, which worktree create accepts; a tag or a detached HEAD is refused', () => withSandbox(async sb => {
+    const repo = await makeRepo(sb.root)
+    await g(repo, 'tag', 'v1')
+    const tag = await brief(repo, FIXTURE, '--base', 'v1', '--out', join(sb.root, 'b1'), '--json')
+    expect(tag.json).toMatchObject({ ok: false, error: 'no_base' } as never)
+    expect(existsSync(join(sb.root, 'b1', 'lane-1.md'))).toBe(false)
+    await g(repo, 'switch', '-q', '--detach', 'HEAD')
+    expect((await brief(repo, FIXTURE, '--out', join(sb.root, 'b2'), '--json')).json).toMatchObject({ ok: false, error: 'no_base' } as never)
+    const ok = await brief(repo, FIXTURE, '--base', 'main', '--out', join(sb.root, 'b3'), '--json')
+    expect(ok.json).toMatchObject({ ok: true, base: 'main' })
+    expect(readFileSync(ok.json.lanes[0]?.brief ?? '', 'utf8')).toContain('--base main')
+  }))
+
+  test('a second run with fewer lanes removes the briefs of the lanes that are gone', () => withSandbox(async sb => {
+    const repo = await makeRepo(sb.root)
+    const out = join(sb.root, 'briefs')
+    expect((await brief(repo, FIXTURE, '--out', out, '--json')).json.lanes).toHaveLength(3)
+    expect(existsSync(join(out, 'lane-3.md'))).toBe(true)
+    const again = await brief(repo, FIXTURE, '--tasks', '2,4', '--out', out, '--json')
+    expect(again.json.lanes).toHaveLength(2)
+    expect((again.json as unknown as { removed: string[] }).removed).toEqual(['lane-3.md'])
+    expect([existsSync(join(out, 'lane-1.md')), existsSync(join(out, 'lane-2.md')), existsSync(join(out, 'lane-3.md'))]).toEqual([true, true, false])
   }))
 
   test('--tasks narrows the lanes, --base must exist, and a plan with nothing to hand out is an error', () => withSandbox(async sb => {
