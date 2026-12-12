@@ -94,6 +94,7 @@ Where a host lacks something Buracle Stack needs, [`src/adapters/shared/host-lim
 | `agy.commands-without-turn` | AGY CLI | No custom command runs without a model turn | Workflows are `/<id>` skills, and the rules name the CLI twins of `/remember`, `/brain`, `/aside` and `/buracle-status` |
 | `agy.no-subagent-result` | AGY CLI | A hook gets no subagent result, so there is no review report check (H19) | The review steps check the report themselves |
 | `agy.no-session-end` | AGY CLI | No end-of-conversation event, only a Stop per turn | The memory is captured at every Stop |
+| `agy.no-stop-message` | AGY CLI | The Stop payload has no last message, so a coordinator's reported wait for its workers is not seen | The coordinator pauses with `buracle plan pause --kind manual` while its workers run |
 | `pi.no-subagents` | Pi | No subagent tool, so no review agents | No agents are installed, H19 is not bound and reviews run in the main session |
 | `pi.no-path-rules` | Pi | No rule scoped to file paths | The `AGENTS.md` block names the rules and H03 hands one over at the first edit of a matching file |
 

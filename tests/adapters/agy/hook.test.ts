@@ -9,6 +9,8 @@ import * as paths from '../../../src/engine/paths'
 import { activeFlow } from '../../../src/core/flow/record'
 import { readFlow } from '../../../src/workflow/flow'
 import { loadLedger } from '../../../src/workflow/ledger'
+import type { SessionState } from '../../../src/core/plan/state'
+import { saveState } from '../../../src/workflow/session-store'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
 import { call, ctx, injected, json, payload, SID } from './helpers'
 
@@ -238,6 +240,24 @@ describe('H25: flow tracking', () => {
     await withSandbox(async () => {
       await hook('PreInvocation', prompt('/plan-build add a thing'))
       expect(active()).toBe('plan-build')
+    })
+  })
+})
+
+describe('Stop under an orchestrator (agy.no-stop-message)', () => {
+  const stopOf = () => payload('Stop', { executionNum: 0, terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false }, process.cwd())
+  const plan = (extra: Partial<SessionState> = {}): SessionState => ({ v: 1, guard: { blocksForPlan: 0, blocksInChain: 0 }, plan: { path: '/work/app/docs/plans/p.md', slug: 'p', status: 'IN_PROGRESS', type: 'Feature', phase: 'implement', registeredAt: 1 }, ...extra })
+
+  test('AGY: a coordinator waiting for external workers is held until it pauses with --kind manual; the paused stop goes through', async () => {
+    await withSandbox(async () => {
+      await withEnv({ BURACLE_ORCHESTRATED: 'lead' }, async () => {
+        saveState('agy', SID, plan())
+        const held = json((await hook('Stop', stopOf())).stdout)
+        expect(held['decision']).toBe('continue')
+        expect(String(held['reason'])).toContain('stop guard')
+        saveState('agy', SID, plan({ interaction: { state: 'paused', kind: 'manual', since: 1, reason: 'waiting for lane reports' } }))
+        expect(await hook('Stop', stopOf())).toEqual(STOP)
+      })
     })
   })
 })

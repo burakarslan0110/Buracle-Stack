@@ -30,8 +30,9 @@ const OPENCODE_CORE_TRIGGERS = ['permission.evaluate', 'tool.execute.after', 'to
 // Codex reports (`shareUrl`, `description`, the parts, `scheduledTasks`; 0.162.1 had `marketplaceNamemarketplacePathsummary`
 // right before `shareUrl`). 0.172.0 shares those field names with other structs, so that run lost `skills` and `hooks`;
 // there the run is the plugin manifest itself (`name`, `version`, `description`, the parts, `interface`, `extensions`).
-// A `commands` part would show up in either run.
-const CODEX_PLUGIN_DETAIL = String.raw`(?:shareUrldescription|nameversiondescription)([a-zA-Z]+?)(?:scheduledTasks|interfaceextensions)`
+// In 0.177.3 that manifest run has no `version` between `name` and `description` (`…namedescriptionskillsmcpServers
+// hooksinterfaceextensions…`). A `commands` part would show up in any of these runs.
+const CODEX_PLUGIN_DETAIL = String.raw`(?:shareUrldescription|name(?:version)?description)([a-zA-Z]+?)(?:scheduledTasks|interfaceextensions)`
 const CODEX_PLUGIN_PARTS = ['skills', 'hooks', 'mcpServers']
 // The `[tui]` key run of the Codex config, read from `right_click_paste` up to the `theme` or `pet` key. A new
 // `status_line_command` or `status_line_script` key splits off as `_command` or `_script` after the known `status_line`.
@@ -65,10 +66,10 @@ export const HOST_LIMITS: readonly HostLimit[] = [
     recheck: `codex-rs/hooks/src/schema.rs StopCommandOutputWire (continue, stopReason, suppressOutput, systemMessage, a block decision with its reason; no additionalContext); ${CHECKED}`,
   },
   {
-    id: 'codex.commands-without-turn', harness: 'codex', feature: 'commandsWithoutTurn', kind: 'limit', checkedOn: '0.172.0',
+    id: 'codex.commands-without-turn', harness: 'codex', feature: 'commandsWithoutTurn', kind: 'limit', checkedOn: '0.177.3',
     reason: 'Codex has no custom slash commands: a plugin\'s `commands` are migrated into skills, which run inside a turn, and a plugin otherwise carries skills, MCP servers, apps and hooks', fallback: '`$memory`, the CLI twins (`buracle mem ...`, `buracle plan status`) and Codex\'s own `/side`',
     probe: { kind: 'binary-run', pattern: CODEX_PLUGIN_DETAIL, closedBy: '[cC]ommands', expect: CODEX_PLUGIN_PARTS },
-    recheck: `codex-rs/core-plugins/src/manifest.rs (name, version, description, keywords, skills, mcpServers, apps, hooks, interface, extensions) and loader.rs, which migrates a legacy commands section into skills; the manifest field run of the 0.172.0 binary is name, version, description, skills, mcpServers, hooks, interface, extensions; checked 2026-12-01`,
+    recheck: `codex-rs/core-plugins/src/manifest.rs at rust-v0.177.3 (RawPluginManifest: name, version, description, keywords, skills, mcpServers, apps, hooks, interface, extensions; a legacy commands section is read apart) and loader.rs, whose plugin_skill_roots adds the migrated command skills root, so commands still become skills; the manifest field run of the 0.177.3 binary is name, description, skills, mcpServers, hooks, interface, extensions; checked 2026-12-13`,
   },
   {
     id: 'codex.live-exec-mask', harness: 'codex', feature: 'liveExecMask', kind: 'limit', checkedOn: '0.162.1',
@@ -191,6 +192,11 @@ export const HOST_LIMITS: readonly HostLimit[] = [
     id: 'agy.no-session-end', harness: 'agy', feature: 'sessionEnd', event: 'sessionEnd', kind: 'limit', checkedOn: '1.5.9',
     reason: 'AGY CLI has no event for the end of a conversation; Stop fires whenever the execution loop ends, which is the end of a turn', fallback: 'H14 captures at every Stop, so a conversation is never lost; which Stop counts as its end is decided by the AGY adapter',
     recheck: `the hooks reference embedded in the agy 1.5.9 program (Stop contract: terminationReason, fullyIdle), published at https://antigravity.google/docs; checked 2026-11-15`,
+  },
+  {
+    id: 'agy.no-stop-message', harness: 'agy', feature: 'orchestratedWait', kind: 'limit', checkedOn: '1.5.30',
+    reason: 'the Stop payload of AGY CLI carries executionNum, terminationReason, error, fullyIdle and continuationActive besides the common fields, but not the last assistant message, so the stop guard cannot see that an orchestrated coordinator reported a wait for its workers', fallback: 'a coordinator that waits for external workers pauses with `buracle plan pause --kind manual` (lanes.md), and the stop goes through; work AGY itself runs in the background still releases the stop through fullyIdle',
+    recheck: `the hooks reference embedded in the agy 1.5.30 program (6. Stop Contract: Input), published at https://antigravity.google/docs; checked 2026-12-13`,
   },
   {
     id: 'pi.no-subagents', harness: 'pi', feature: 'reviewAgents', kind: 'limit', checkedOn: '1.5.2',

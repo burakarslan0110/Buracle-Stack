@@ -18,6 +18,8 @@ const schema = (title: string, properties: Record<string, unknown>, definitions:
 const CODEX_PLUGIN_DETAIL = 'displayOrderisManagedcurrentHashtrustStatusshareUrldescriptionskillsonboardingSkillhooksappsappTemplatesmcpServersscheduledTaskslocalrefNamenpmpackageversionshortDescriptioninterfaceremotePluginId'
 // Codex 0.172.0: the plugin detail run without `skills` and `hooks`, then the plugin manifest's field run.
 const CODEX_172_PLUGIN_RUNS = 'trustStatusshareUrlcreatorAccountUserIdcreatorNamesharePrincipalscanPublishToWorkspaceonboardingSkillappsappTemplatesmcpServersscheduledTasksschedule\u0000AlgorithmParametersnameversiondescriptionskillsmcpServershooksinterfaceextensionsdisplayNamelongDescription'
+// Codex 0.177.3: the plugin manifest's field run has no `version` between `name` and `description`.
+const CODEX_177_PLUGIN_RUN = 'output_token_limitpromptwritesapproveversionmeasurementsnamedescriptionskillsmcpServershooksinterfaceextensionsdisplayNamelongDescriptiondeveloperName'
 // The `[tui]` config key run of Codex 0.166.0; one copy ends in `pet` instead of `theme`.
 const CODEX_TUI_KEYS = 'mouse_scroll_speedcopy_on_selectcopy_on_select_clear_selectionright_click_pastestatus_linestatus_line_use_colorsterminal_titlethemepetpet_anchorsession_picker_view'
 // The hook event enum of Codex 0.166.0 (HookEventsToml); shorter copies in the binary leave out PostModelRequest, UserPromptSubmit and Stop.
@@ -47,6 +49,7 @@ const FALLBACK_TESTS: Readonly<Record<string, { file: string, title: string }>> 
   'agy.commands-without-turn': { file: 'tests/adapters/agy/plugin.test.ts', title: 'AGY: custom commands are skills, so the always-on rules name the CLI twins of the utility commands' },
   'agy.no-subagent-result': { file: 'tests/adapters/agy/plugin.test.ts', title: 'AGY: H19 is an unsupported cell, because PostToolUse carries no subagent result' },
   'agy.no-session-end': { file: 'tests/adapters/shared/new-harness-groundwork.test.ts', title: 'AGY: PreCompact and SessionEnd are null in the event map, and the compaction hooks are unsupported cells' },
+  'agy.no-stop-message': { file: 'tests/adapters/agy/hook.test.ts', title: 'AGY: a coordinator waiting for external workers is held until it pauses with --kind manual; the paused stop goes through' },
   'pi.no-subagents': { file: 'tests/adapters/pi/rules-commands.test.ts', title: 'Pi has no review agent file: only the extension, mcp.json and AGENTS.md are written' },
   'pi.no-path-rules': { file: 'tests/adapters/pi/rules-commands.test.ts', title: 'it holds every always rule, the command line and the path rule pointer' },
   'omp.companion-shell': { file: 'tests/adapters/parity.test.ts', title: 'second opinion (plan.reviews.companion): every host can run it read-only; omp runs it without a shell, with the diff in its prompt' },
@@ -82,6 +85,11 @@ describe('host limits (PARITY-10)', () => {
     expect(probeMisses(CODEX_172_PLUGIN_RUNS, p)).toEqual([])
     expect(probeClosers(CODEX_172_PLUGIN_RUNS, p)).toEqual([])
     expect(probeClosers(CODEX_172_PLUGIN_RUNS.replace('hooksinterface', 'hookscommandsinterface'), p)).toEqual(['commands'])
+    // 0.177.3: the manifest run starts at `namedescription`; a lost part is still a miss and a commands part still closes it.
+    expect(probeNames(CODEX_177_PLUGIN_RUN, p)).toEqual(['hooks', 'mcpServers', 'skills'])
+    expect(probeClosers(CODEX_177_PLUGIN_RUN, p)).toEqual([])
+    expect(probeMisses(CODEX_177_PLUGIN_RUN.replace('hooksinterface', 'interface'), p)).toEqual(['hooks'])
+    expect(probeClosers(CODEX_177_PLUGIN_RUN.replace('hooksinterface', 'hookscommandsinterface'), p)).toEqual(['commands'])
     expect(probeMisses('ignoring hooks: x ignoring mcpServers: y', p)).toEqual(['skills', 'hooks', 'mcpServers'])
     // Names the probe does not expect stay joined with their neighbours, and a commands part still shows in that piece.
     expect(probeClosers(CODEX_PLUGIN_DETAIL.replace('hooksapps', 'hookscommandsapps'), p)).toEqual(['commandsappsappTemplates'])
@@ -144,7 +152,7 @@ describe('host limits (PARITY-10)', () => {
       const r = l.recheck ?? ''
       expect({ id: l.id, dated: /\b20\d\d-\d\d-\d\d\b/.test(r), sourced: /https?:\/\/\S+|\b[\w/-]+\.(?:rs|ts|md|mdx)\b/.test(r) }).toEqual({ id: l.id, dated: true, sourced: true })
     }
-    expect(HOST_LIMITS.filter(l => l.kind !== 'native')).toHaveLength(25)
+    expect(HOST_LIMITS.filter(l => l.kind !== 'native')).toHaveLength(26)
   })
 
   test('every limit and partial record names the test that proves its fallback, and that file holds the test', () => {
