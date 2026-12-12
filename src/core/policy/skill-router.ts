@@ -339,6 +339,13 @@ export function domainState(ledger: { shown?: Readonly<Record<string, unknown>> 
   return { named: Object.keys(shown).filter(k => k.startsWith(DOMAIN_KEY)).map(k => k.slice(DOMAIN_KEY.length)) }
 }
 
+/** The domain skills a prompt's routing note named, when that note is among the parts handed to the model. */
+export function deliveredDomain(route: Pick<PromptRoute, 'domain'> | undefined, note: string | undefined, delivered: readonly string[]): string[] {
+  const ids = Array.isArray(route?.domain) ? route.domain : []
+  if (ids.length === 0 || note === undefined || note.trim() === '') return []
+  return delivered.some(p => p.includes(note.trim())) ? [...ids] : []
+}
+
 /** The domain skills of several routes delivered together, in order, within the cap. */
 export function mergeDomain(routes: ReadonlyArray<Pick<PromptRoute, 'domain'>>): string[] | undefined {
   const ids = [...new Set(routes.flatMap(r => (Array.isArray(r.domain) ? r.domain : [])))].slice(0, ROUTE_CAPS.domain)
@@ -360,9 +367,12 @@ export function promptPaths(text: string): string[] {
   return out
 }
 
+function skipped(d: CompiledDomain, rel: string): boolean {
+  return d.skip !== undefined && matchPathRules(rel, [d.skip]).length > 0
+}
+
 function fileMatches(d: CompiledDomain, rel: string): boolean {
-  if (d.paths === undefined || matchPathRules(rel, [d.paths]).length === 0) return false
-  return d.skip === undefined || matchPathRules(rel, [d.skip]).length === 0
+  return d.paths !== undefined && matchPathRules(rel, [d.paths]).length > 0 && !skipped(d, rel)
 }
 
 /** Domain skills whose prompt topics or project paths the prompt names, earliest first. */
@@ -394,11 +404,20 @@ export interface DomainCallOptions {
   reads: readonly string[]
 }
 
-// The keys that hold an edit's new text in the hosts' edit and write tools, and the lists of several such edits.
-const NEW_TEXT_KEYS = ['content', 'new_string', 'newString', 'new_str', 'newText', 'text', 'patch', 'input', 'CodeContent', 'ReplacementContent']
+// The keys of the hosts' write and edit tools whose value is the new text itself, the lists of several such edits, and
+// the keys that hold a patch; the same keys `src/adapters/shared/write-content.ts` reads.
+const NEW_TEXT_KEYS = ['content', 'new_string', 'newString', 'new_str', 'new_text', 'newText', 'CodeContent', 'ReplacementContent']
 const EDIT_LIST_KEYS = ['edits', 'ReplacementChunks']
+const PATCH_KEYS = ['patchText', 'patch', 'input', 'diff']
+const PATCH_LOOK = /\*\*\* (?:Begin Patch|Add File:|Update File:|Delete File:)/
 const NEW_TEXT_MAX = 20_000
 
+/** The lines a patch adds: its `+` lines, without the `+++` header; removed and context lines are not new text. */
+function addedLines(patch: string): string[] {
+  return patch.split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).map(l => l.slice(1))
+}
+
+/** The text an edit, write or patch call adds to its files. */
 function newText(call: Pick<ToolCall, 'input' | 'command'>): string {
   const input = isObj(call.input) ? call.input : {}
   const parts: string[] = []
@@ -407,9 +426,14 @@ function newText(call: Pick<ToolCall, 'input' | 'command'>): string {
     const edits = input[key]
     if (Array.isArray(edits)) for (const e of edits.slice(0, 20)) if (isObj(e)) for (const k of NEW_TEXT_KEYS) { const v = e[k]; if (typeof v === 'string') parts.push(v) }
   }
-  for (const c of [call.command, input['command']]) if (typeof c === 'string' && /^\s*\*\*\* Begin Patch/m.test(c)) parts.push(c)
-  // A patch adds its `+` lines; the rest is context it keeps or removes.
-  return parts.join('\n').split('\n').map(l => (/^(?:\+\+\+|---|\*\*\* )/.test(l) ? '' : l.replace(/^\+/, ''))).join('\n').slice(0, NEW_TEXT_MAX)
+  const patches: string[] = []
+  for (const c of [call.command, input['command']]) {
+    if (typeof c === 'string' && PATCH_LOOK.test(c)) patches.push(c)
+    if (Array.isArray(c)) for (const part of c) if (typeof part === 'string' && PATCH_LOOK.test(part)) patches.push(part)
+  }
+  for (const k of PATCH_KEYS) { const v = input[k]; if (typeof v === 'string') patches.push(v) }
+  for (const p of patches) parts.push(addedLines(p).join('\n'))
+  return parts.join('\n').slice(0, NEW_TEXT_MAX)
 }
 
 /**
@@ -433,9 +457,11 @@ export function domainsForCall(call: Pick<ToolCall, 'kind' | 'paths' | 'input' |
     let hit: { id: string, file?: string } | undefined
     const file = files.find(f => fileMatches(d, f))
     if (file !== undefined && (edit || reads.filter(r => fileMatches(d, r)).length >= 2)) hit = { id: s.id, file }
-    if (hit === undefined && edit && d.imports !== undefined) {
+    // An import counts only in a file the skill's skip globs leave in: a test that imports a web framework is testing work.
+    const kept = files.filter(f => !skipped(d, f))
+    if (hit === undefined && edit && d.imports !== undefined && (files.length === 0 || kept.length > 0)) {
       added ??= newText(call)
-      if (added !== '' && d.imports.test(added)) hit = files[0] !== undefined ? { id: s.id, file: files[0] } : { id: s.id }
+      if (added !== '' && d.imports.test(added)) hit = kept[0] !== undefined ? { id: s.id, file: kept[0] } : { id: s.id }
     }
     if (hit !== undefined) out.push(hit)
     if (out.length >= ROUTE_CAPS.domain) break
@@ -444,9 +470,9 @@ export function domainsForCall(call: Pick<ToolCall, 'kind' | 'paths' | 'input' |
 }
 
 /** The note that names the domain skills of a tool call, in the harness's own skill syntax. */
-export function domainCallText(hits: ReadonlyArray<{ id: string, file?: string }>, h: Harness): string | undefined {
+export function domainCallText(hits: ReadonlyArray<{ id: string, file?: string }>, h: Harness, skillFile?: (id: string) => string | undefined): string | undefined {
   if (hits.length === 0) return undefined
-  const how = hits.map(x => `${x.id} (${loadHow(h, x.id, false, undefined)})`).join(' and ')
+  const how = hits.map(x => `${x.id} (${loadHow(h, x.id, false, skillFile?.(x.id))})`).join(' and ')
   const file = hits.find(x => x.file !== undefined)?.file
   return `Buracle Stack: ${file !== undefined ? `\`${file.replace(/`/g, "'")}\` is` : 'this edit is'} ${hits.length > 1 ? 'work of two domain skills' : 'domain-skill work'}: load ${how} before you go on, and apply ${hits.length > 1 ? 'them' : 'it'} to the change.`
 }

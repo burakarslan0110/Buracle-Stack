@@ -9,11 +9,11 @@ import { bandSummary } from '../../../core/flow/band'
 import { flowDef } from '../../../core/flow/catalog'
 import { FOLD_AFTER_SEC } from '../../../core/flow/state'
 import type { FlowSource } from '../../../core/flow/record'
-import { capabilityCard, domainState, isGuardContinuation, questionAnswered, reviewerShellDenial, skillOf } from '../../../core/policy/index'
+import { capabilityCard, deliveredDomain, domainState, isGuardContinuation, questionAnswered, reviewerShellDenial, skillOf } from '../../../core/policy/index'
 import { opencodeOffServers } from '../../shared/native-off'
 import type { McpHealth } from '../../../core/policy/routing'
 import { mcpUnavailable } from '../../../core/policy/routing'
-import { ledgerCall, ledgerPrompt } from '../../../core/policy/usage'
+import { ledgerCall, ledgerPrompt, markDomainNamed } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { compactInstructions } from '../../../core/compact'
 import { CONTEXT_DEFAULTS, contextWarning, contextWatch, type ContextBand, type ContextBands } from '../../../core/status/context'
@@ -34,7 +34,7 @@ import type { AdapterContext } from '../../registry'
 import { consentGate } from '../../shared/consent-store'
 import { pathRuleSource } from '../../shared/path-rules'
 import {
-  mcpHealth, postTool, preCompact, preTool, prompt as promptEvent, readWorkspace, routingPolicy, saveWorkspace, sessionEnd, sessionStart, spool,
+  markDelivered, mcpHealth, postTool, preCompact, preTool, prompt as promptEvent, readWorkspace, routingPolicy, saveWorkspace, sessionEnd, sessionStart, spool,
   usageVerdict, writeGuardContext, type PipelineDeps, type UsagePlan, type UsageVerdict, type WorkspaceReaders,
 } from '../../shared/pipeline/index'
 import { realWriteTarget } from '../../shared/realpath'
@@ -820,6 +820,9 @@ export class BuracleRuntime {
       : cur !== undefined && cur.length > 0 ? [...cur]
       : [{ type: 'text' as const, text: stringifyOutput(e.result.output) }]
     e.result = { ...e.result, content: [...base, ...add] }
+    // The verdict's note reached the model with the result, also when no permission evaluation applied it.
+    const named = verdict?.context !== undefined ? verdict.named : undefined
+    if (named !== undefined) await this.step('H24 domain skills named', undefined, () => { markDelivered({ harness: HARNESS }, named) })
   }
 
   private maskResult(e: Extract<ToolExecuteAfter, { status: 'completed' }>, kind: ToolKind): void {
@@ -935,6 +938,9 @@ export class BuracleRuntime {
       const route = delivered.route
       if (route !== undefined) updateLedger(HARNESS, s.sid, l => ledgerPrompt(l, route, this.now()))
       s.pendingContext = withinBudget(delivered.parts)
+      // A domain skill counts as named only when its line survived the context budget.
+      const named = deliveredDomain(route, delivered.text, s.pendingContext)
+      if (named.length > 0) updateLedger(HARNESS, s.sid, l => markDomainNamed(l, named))
     })
   }
 

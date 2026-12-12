@@ -10,6 +10,8 @@ import { BuracleRuntime, REGISTRY_KEY, type PluginDeps } from '../../src/adapter
 import type { SessionContextEvent } from '../../src/adapters/opencode/runtime/types'
 import { clearPreparedWorkspaces } from '../../src/adapters/opencode/runtime/workspace'
 import { createBuracleExtension as piExtension } from '../../src/adapters/pi/runtime/extension'
+import { prompt as promptEvent } from '../../src/adapters/shared/pipeline/index'
+import { fakeDeps as pipeDeps, H as PIPE_H, NOW as PIPE_NOW, SID as PIPE_SID } from './shared/pipeline/helpers'
 import { handleQwenHook } from '../../src/adapters/qwen/hook'
 import type { AdapterContext } from '../../src/adapters/registry'
 import { catalogMcp, catalogSkills } from '../../src/core/catalog'
@@ -47,8 +49,8 @@ const agyInjected = (stdout: string): string => ((JSON.parse(stdout) as { inject
 interface Session {
   /** One user prompt; the text the model gets with it. */
   ask(text: string, n: number): Promise<string>
-  /** One edit of a file under the work folder; the note the model gets with it ('' where the host delivers it later). */
-  edit(rel: string, subagent?: boolean): Promise<string>
+  /** One edit of a file under the work folder; what reaches the model with it (the hook's context, or the tool's result). */
+  edit(rel: string, subagent?: boolean, outcome?: 'completed' | 'error'): Promise<string>
   /** The session id of the usage ledger. */
   ledger: string
 }
@@ -92,11 +94,11 @@ const SESSIONS: Record<Harness, Open> = {
       },
     }
   },
-  // OpenCode applies the H24 verdict at the permission evaluation; the ledger shows the step ran.
-  opencode: async cwd => {
+  // OpenCode adds the H24 note to the tool's result (also when no permission evaluation applied it).
+  opencode: async (cwd, config) => {
     const f = fakeServerContext(cwd, { skills: ['plan-build'] })
     const info = async (dir: string) => ({ cwd: dir, children: [], index: { codegraph: { state: 'off' as const }, semble: { state: 'off' as const } } })
-    const deps: PluginDeps = { baked: testBaked(), memory: fakeMemory(), settleMs: 0, runChecker: async () => ({ code: 0, stdout: '', stderr: '' }), capture: () => true, maint: () => ({ removed: [] }), workspace: info, workspaceRead: info }
+    const deps: PluginDeps = { baked: testBaked(config !== undefined ? { defaults: config } : {}), memory: fakeMemory(), settleMs: 0, runChecker: async () => ({ code: 0, stdout: '', stderr: '' }), capture: () => true, maint: () => ({ removed: [] }), workspace: info, workspaceRead: info }
     const rt = new BuracleRuntime(f.ctx, deps)
     await rt.register()
     await rt.registerTransforms()
@@ -109,7 +111,16 @@ const SESSIONS: Record<Harness, Open> = {
         await f.trigger('session.context', ev)
         return ev.system.map(p => p.text).join('\n')
       },
-      edit: async rel => { await f.trigger('tool.execute.before', { tool: 'edit', sessionID: OC_SID, agent: 'build', messageID: 'msg_e', id: `call_${++n}`, input: { filePath: join(cwd, rel), oldString: 'a', newString: 'b' } }); return '' },
+      edit: async (rel, _subagent, outcome = 'completed') => {
+        const id = `call_${++n}`
+        const input = { filePath: join(cwd, rel), oldString: 'a', newString: 'b' }
+        await f.trigger('tool.execute.before', { tool: 'edit', sessionID: OC_SID, agent: 'build', messageID: 'msg_e', id, input })
+        const after = outcome === 'completed'
+          ? { tool: 'edit', sessionID: OC_SID, agent: 'build', messageID: 'msg_e', id, input, status: 'completed' as const, result: { output: 'ok', content: [{ type: 'text' as const, text: 'ok' }] } }
+          : { tool: 'edit', sessionID: OC_SID, agent: 'build', messageID: 'msg_e', id, input, status: 'error' as const, error: 'the edit failed' }
+        const ev = await f.trigger('tool.execute.after', after) as { result?: { content?: Array<{ text?: string }> } }
+        return (ev.result?.content ?? []).map(c => c.text ?? '').join('\n')
+      },
     }
   },
   omp: async (cwd, config) => {
@@ -145,12 +156,22 @@ const SESSIONS: Record<Harness, Open> = {
         const r = await fp.emit('before_agent_start', { messageType: 'user', prompt: text, systemPrompt: 'BASE' }, c) as { message?: { content: string } } | undefined
         return r?.message?.content ?? ''
       },
-      edit: async rel => { await fp.emit('tool_call', { type: 'tool_call', toolCallId: `t${++n}`, toolName: 'write', input: { path: join(cwd, rel), content: 'b\n' } }, c); return '' },
+      edit: async rel => {
+        const id = `t${++n}`
+        const input = { path: join(cwd, rel), content: 'b\n' }
+        await fp.emit('tool_call', { type: 'tool_call', toolCallId: id, toolName: 'write', input }, c)
+        const r = await fp.emit('tool_result', { toolCallId: id, toolName: 'write', input, content: [{ type: 'text', text: 'ok' }], isError: false }, c) as { content?: Array<{ text?: string }> } | undefined
+        return (r?.content ?? []).map(x => x.text ?? '').join('\n')
+      },
     }
   },
 }
 
-const DELIVERS_AT_CALL = new Set<Harness>(['claude', 'codex', 'qwen', 'agy', 'omp'])
+/** The skill file a harness's load instruction names: its own links folder where the profile has one (AGY CLI). */
+function skillFile(h: Harness, id: string): string | undefined {
+  const dir = harnessProfile(h).skills.linkDir
+  return dir !== undefined ? join(paths.harnessConfigDir(h), dir, id, 'SKILL.md') : undefined
+}
 
 function work(sb: Sandbox): string {
   const cwd = join(sb.root, 'work')
@@ -186,13 +207,34 @@ describe('domain skills on every harness, through its own entry', () => {
       expect(await s.edit('src/notes.ts')).not.toContain('domain-skill work')
       expect(loadLedger(h, s.ledger).shown[domainKey('testing-quality')]).toBeUndefined()
       const note = await s.edit('src/cart.test.ts')
-      if (DELIVERS_AT_CALL.has(h)) expect(note).toContain('`src/cart.test.ts` is domain-skill work: load testing-quality (')
+      expect(note).toContain(`\`src/cart.test.ts\` is domain-skill work: load testing-quality (${harnessProfile(h).skills.load('testing-quality', false, skillFile(h, 'testing-quality'))}) before you go on`)
       expect(loadLedger(h, s.ledger).shown[domainKey('testing-quality')]).toBeDefined()
       expect(await s.edit('src/order.test.ts')).not.toContain('domain-skill work')
     }))
   }
 
-  for (const h of ['claude', 'codex', 'qwen', 'agy', 'omp', 'pi'] as const) {
+  test('pipeline: a domain line the prompt context budget drops names nothing; one that reaches the model is recorded', () => withSandbox(async () => {
+    const route = { invoked: [], load: [], candidates: [], categories: [], domain: ['testing-quality'] }
+    const note = 'Buracle Stack routing for this prompt:\n- Domain skill for this task: load testing-quality (read it) before you start, and apply it.'
+    const ports = { readOnly: () => false, contextWarning: () => undefined, routePrompt: async () => ({ route, text: note }) }
+    const input = { harness: PIPE_H, sessionId: PIPE_SID, cwd: '/work/app', text: 'fix the flaky test', now: PIPE_NOW }
+    const crowded = await promptEvent(input, { ...pipeDeps(), ...ports, granted: async () => 'x'.repeat(1_450) })
+    expect(crowded.context.join('\n')).not.toContain('Domain skill')
+    expect(loadLedger(PIPE_H, PIPE_SID).shown[domainKey('testing-quality')]).toBeUndefined()
+    const roomy = await promptEvent(input, { ...pipeDeps(), ...ports })
+    expect(roomy.context.join('\n')).toContain('Domain skill')
+    expect(loadLedger(PIPE_H, PIPE_SID).shown[domainKey('testing-quality')]).toBeDefined()
+  }))
+
+  test('opencode: an edit that fails delivers no note and names nothing; the next edit names the skill', () => withSandbox(async sb => {
+    const s = await SESSIONS.opencode(work(sb))
+    expect(await s.edit('src/cart.test.ts', false, 'error')).toBe('')
+    expect(loadLedger('opencode', s.ledger).shown[domainKey('testing-quality')]).toBeUndefined()
+    expect(await s.edit('src/order.test.ts')).toContain('`src/order.test.ts` is domain-skill work: load testing-quality (')
+    expect(loadLedger('opencode', s.ledger).shown[domainKey('testing-quality')]).toBeDefined()
+  }))
+
+  for (const h of HARNESSES) {
     test(`${h}: skills.autoload false names no domain skill`, () => withSandbox(async sb => {
       const s = await SESSIONS[h](work(sb), offConfig())
       // The note still comes (a routing category), so the switch, not a silent entry, keeps the skill out.

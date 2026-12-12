@@ -1,7 +1,8 @@
 import type { PromptDecision, PromptInput } from '../../../core/events'
 import { spoolPromptExcerpt } from '../../../core/memory/spool'
 import type { PromptSignals } from '../../../core/policy/intents'
-import { PROMPT_CONTEXT_MAX_CHARS, type PromptRoute } from '../../../core/policy/skill-router'
+import { deliveredDomain, PROMPT_CONTEXT_MAX_CHARS, type PromptRoute } from '../../../core/policy/skill-router'
+import { markDomainNamed } from '../../../core/policy/usage'
 import { updateLedger } from '../../../workflow/ledger'
 import { notePauseChange } from '../../../workflow/plan-budget'
 import { loadState, updateState } from '../../../workflow/session-store'
@@ -72,6 +73,7 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
   const continuation = await d.step('H10 isGuardContinuation', false, () => d.core.isGuardContinuation(text))
   const user = !continuation && input.userText !== false
   const parts: Array<string | undefined | void> = []
+  let named: { route: PromptRoute, text?: string } | undefined
   if (user) {
     const signals = await d.step('H10 detectSignals', NO_SIGNALS, () => d.core.detectSignals(text))
     parts.push(await opt('H10 intents', () => interaction(input, signals.control, d)))
@@ -86,7 +88,10 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
       const routed = await d.routePrompt(signals)
       if (routed === undefined) return undefined
       candidates.push(...routed.route.invoked, ...routed.route.load)
-      if (routed.deferred !== true) await d.step('H24 ledger prompt', undefined, () => { updateLedger(H, sid, l => d.core.ledgerPrompt(l, routed.route, now)) })
+      if (routed.deferred !== true) {
+        await d.step('H24 ledger prompt', undefined, () => { updateLedger(H, sid, l => d.core.ledgerPrompt(l, routed.route, now)) })
+        named = routed
+      }
       await d.promptRouted?.(routed.route)
       return routed.text
     })
@@ -99,5 +104,9 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
     if (!captureOff(d)) await d.step('session record touch', undefined, async () => { (await d.memory('promptSeen'))?.(H, sid, { nowMs: now }) })
   }
   await d.step('H14 memory UI', undefined, () => d.ui.seen(H, sid, now))
-  return { continuation, user, context: fitParts(parts.filter((s): s is string => typeof s === 'string'), PROMPT_CONTEXT_MAX_CHARS) }
+  const context = fitParts(parts.filter((s): s is string => typeof s === 'string'), PROMPT_CONTEXT_MAX_CHARS)
+  // A domain skill counts as named only when its line survived the context budget.
+  const delivered = deliveredDomain(named?.route, named?.text, context)
+  if (delivered.length > 0) await d.step('H24 domain skills named', undefined, () => { updateLedger(H, sid, l => markDomainNamed(l, delivered)) })
+  return { continuation, user, context }
 }

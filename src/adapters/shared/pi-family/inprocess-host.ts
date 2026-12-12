@@ -10,9 +10,9 @@ import * as corePolicy from '../../../core/policy/index'
 import { offServersFor, withOffServers } from '../../../core/policy/mcp-off'
 import type { McpHealth, RoutingPolicy } from '../../../core/policy/routing'
 import type { PromptRoute } from '../../../core/policy/skill-router'
-import { domainState, PROMPT_CONTEXT_MAX_CHARS, routeText } from '../../../core/policy/skill-router'
+import { deliveredDomain, domainState, PROMPT_CONTEXT_MAX_CHARS, routeText } from '../../../core/policy/skill-router'
 import type { UsageLedger } from '../../../core/policy/usage'
-import { ledgerPrompt } from '../../../core/policy/usage'
+import { ledgerPrompt, markDomainNamed } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import * as corePlan from '../../../core/plan/index'
 import type { SessionState } from '../../../core/plan/index'
@@ -335,13 +335,18 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
     const rd = routerFor(liveOrDefaults().config.routing.strictness)
     const routes = batch.flatMap(p => (p.route !== undefined ? [p.route] : []))
     let routed: string | undefined
+    let merged: PromptRoute | undefined
     if (routes.length > 0) {
-      const merged = mergeRoutes(routes, rd.compiled)
-      guarded('H24 ledger turn', () => deps.ledger.update(sid, l => ledgerPrompt(l, merged, now)))
-      routed = guarded('H22 routeText', () => routeText(merged, H, rd.policy, { triggers: rd.compiled }))
+      const route = mergeRoutes(routes, rd.compiled)
+      merged = route
+      guarded('H24 ledger turn', () => deps.ledger.update(sid, l => ledgerPrompt(l, route, now)))
+      routed = guarded('H22 routeText', () => routeText(route, H, rd.policy, { triggers: rd.compiled }))
     }
     const parts = [...new Set([...batch.flatMap(p => p.before), ...(routed !== undefined ? [routed] : []), ...batch.flatMap(p => p.after)])]
     const lines = fitParts(parts, PROMPT_CONTEXT_MAX_CHARS)
+    // A domain skill counts as named only when its line survived the context budget.
+    const named = deliveredDomain(merged, routed, lines)
+    if (named.length > 0) guarded('H24 domain skills named', () => deps.ledger.update(sid, l => markDomainNamed(l, named)))
     const text = lines.length > 0 ? lines.join('\n\n') : undefined
     m.delivered = { prompt, text }
     return text

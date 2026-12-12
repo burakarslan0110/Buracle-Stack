@@ -7,10 +7,10 @@ import type { ToolCall } from '../../../src/core/events'
 import { HARNESSES } from '../../../src/core/events'
 import { harnessProfile } from '../../../src/core/harness/index'
 import {
-  ROUTE_HEADER, compileTriggers, domainCallText, domainState, domainsForCall, parseSkillTriggers, promptPaths, routePrompt, routeText, validateSkillTriggers,
+  ROUTE_HEADER, compileTriggers, deliveredDomain, domainCallText, domainState, domainsForCall, parseSkillTriggers, promptPaths, routePrompt, routeText, validateSkillTriggers,
   type CompiledTriggers, type DomainState,
 } from '../../../src/core/policy/skill-router'
-import { emptyLedger, ledgerPrompt } from '../../../src/core/policy/usage'
+import { emptyLedger, ledgerPrompt, markDomainNamed } from '../../../src/core/policy/usage'
 import { loadCanonicalSync } from '../../../src/engine/canonical'
 import * as paths from '../../../src/engine/paths'
 
@@ -99,9 +99,13 @@ describe('the prompt signal (H22)', () => {
     expect(domainState(emptyLedger(), true)).toEqual({ named: [] })
   })
 
-  test('the ledger records a named skill, so the next prompt of the session names it no more', () => {
+  test('the ledger records a named skill once its note was delivered, so the next prompt of the session names it no more', () => {
     const route = routePrompt('fix the flaky test', T, { harness: 'claude', loaded: [], available: [], domain: domainState(emptyLedger(), true) })
-    const l = ledgerPrompt(emptyLedger(), route, 1)
+    const note = routeText(route, 'claude', BUNDLE.routing, { triggers: T }) ?? ''
+    // Recording the prompt is not delivery: a note the context budget dropped names nothing.
+    expect(domainState(ledgerPrompt(emptyLedger(), route, 1), true)).toEqual({ named: [] })
+    expect(deliveredDomain(route, note, ['another part'])).toEqual([])
+    const l = markDomainNamed(ledgerPrompt(emptyLedger(), route, 1), deliveredDomain(route, note, ['another part', note]))
     expect(domainState(l, true)).toEqual({ named: ['testing-quality'] })
     expect(routePrompt('the flaky test again', T, { harness: 'claude', loaded: [], available: [], domain: domainState(l, true) }).domain).toBeUndefined()
   })
@@ -120,6 +124,24 @@ describe('the file signal (H24)', () => {
     expect(onEdit(['src/summarize.ts'], { new_string: "import Anthropic from '@anthropic-ai/sdk'\n" })).toEqual(['llmops'])
     expect(onEdit(['app/train_model.py'], { content: 'import torch\nfrom sklearn.model_selection import train_test_split\n' })).toEqual(['mlops'])
     expect(onEdit(['src/notes.ts'], { new_string: "const openai = 'a word in a string'\n" })).toEqual([])
+  })
+
+  test('a patch counts only the lines it adds: removing an import names nothing, adding one names its skill', () => {
+    const patch = (body: string) => `*** Begin Patch\n*** Update File: src/server.ts\n@@\n${body}\n*** End Patch\n`
+    const onPatch = (input: Record<string, unknown>) => domainsForCall(call('patch', ['src/server.ts'], input), T, { base: { root: '/work/app', cwd: '/work/app' }, loaded: [], state: FRESH, reads: [] }).map(h => h.id)
+    expect(onPatch({ command: patch("-import express from 'express'\n const port = 3000") })).toEqual([])
+    expect(onPatch({ command: patch(" import express from 'express'\n-const port = 3000\n+const port = 8080") })).toEqual([])
+    expect(onPatch({ command: patch("+import express from 'express'") })).toEqual(['backend-engineering'])
+    // The keys and shapes the hosts use for a patch or a new text (src/adapters/shared/write-content.ts).
+    expect(onPatch({ patchText: patch("+import express from 'express'") })).toEqual(['backend-engineering'])
+    expect(onPatch({ command: ['apply_patch', patch("+import express from 'express'")] })).toEqual(['backend-engineering'])
+    expect(onPatch({ patchText: patch("-import express from 'express'") })).toEqual([])
+    expect(onEdit(['src/server.ts'], { new_text: "import express from 'express'\n" })).toEqual(['backend-engineering'])
+  })
+
+  test('the skip globs apply before the imports: a test that imports a web framework is testing work only', () => {
+    expect(onEdit(['src/server.test.ts'], { new_string: "import express from 'express'\n" })).toEqual(['testing-quality'])
+    expect(onEdit(['src/server.ts'], { new_string: "import express from 'express'\n" })).toEqual(['backend-engineering'])
   })
 
   test('a test file is testing work only: the skip globs keep the other domains out', () => {

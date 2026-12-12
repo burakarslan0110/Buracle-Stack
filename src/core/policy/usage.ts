@@ -121,10 +121,13 @@ export function ledgerPrompt(l: UsageLedger, route: PromptRoute, now: number): U
   const turn = l.turn + 1
   let skills = l.skills
   for (const id of route.invoked) skills = bump(skills, id, turn)
-  return markDomainNamed({ ...l, turn, skills, prompt: { turn, at: now, route }, turnTools: emptyTurn() }, route.domain ?? [])
+  return { ...l, turn, skills, prompt: { turn, at: now, route }, turnTools: emptyTurn() }
 }
 
-/** Records domain skills a note named, so the session is told about each one once (H22, H24). */
+/**
+ * Records domain skills a note named, so the session is told about each one once (H22, H24). The caller marks them
+ * only when the note reached the model: after the prompt context was fitted, or when a tool call's verdict was applied.
+ */
 export function markDomainNamed(l: UsageLedger, ids: readonly string[]): UsageLedger {
   if (!Array.isArray(ids) || ids.length === 0) return l
   const shown = { ...l.shown }

@@ -73,7 +73,7 @@ export function mergeRoutes(routes: readonly PromptRoute[], compiled: CompiledTr
   return merged
 }
 
-export function deliveredPrompts(taken: readonly PendingPrompt[], compiled: CompiledTriggers, policy: RoutingPolicy, readOnly = false): { route?: PromptRoute, parts: string[] } {
+export function deliveredPrompts(taken: readonly PendingPrompt[], compiled: CompiledTriggers, policy: RoutingPolicy, readOnly = false): { route?: PromptRoute, parts: string[], text?: string } {
   const [only] = taken
   const routes = taken.flatMap(p => (p.route !== undefined ? [p.route] : []))
   const route = mergeRoutes(routes, compiled)
@@ -85,5 +85,5 @@ export function deliveredPrompts(taken: readonly PendingPrompt[], compiled: Comp
   const parts: string[] = []
   const planMode = readOnly ? taken.flatMap(p => p.workflows ?? []).map(w => readOnlyStartNotice(w, 'opencode')).find(n => n !== undefined) : undefined
   for (const t of [planMode, ...taken.flatMap(p => p.before), text, ...taken.flatMap(p => p.after)]) if (t !== undefined && t.trim() !== '' && !parts.includes(t)) parts.push(t)
-  return route !== undefined ? { route, parts } : { parts }
+  return { ...(route !== undefined ? { route } : {}), parts, ...(text !== undefined ? { text } : {}) }
 }

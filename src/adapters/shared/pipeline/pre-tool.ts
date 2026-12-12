@@ -1,5 +1,7 @@
+import { join } from 'node:path'
 import { catalogSkills } from '../../../core/catalog'
 import type { HookId, ToolCall } from '../../../core/events'
+import { harnessProfile } from '../../../core/harness/index'
 import type { BashGuardOptions } from '../../../core/policy/bash-guard'
 import { mcpWritePaths } from '../../../core/policy/mcp-paths'
 import { coordinatorLine, laneWorker } from '../../../core/policy/orchestrator'
@@ -36,7 +38,12 @@ export interface PreToolInput {
   asyncQuestion?: boolean
 }
 
-export interface UsageVerdict { deny?: string, context?: string }
+export interface UsageVerdict {
+  deny?: string
+  context?: string
+  /** The domain skills `context` names, recorded as named in this ledger once the context reaches the model. */
+  named?: { ledgerId: string, ids: string[] }
+}
 
 export type PreToolDecision =
   /** `reason` is the finished text, `Buracle Stack Hxx: …`. */
@@ -111,13 +118,28 @@ function domainSkills(d: Pick<PipelineDeps, 'ctx' | 'skills'>): Pick<CompiledTri
  * The domain-skill file signal (H24): an edit of a file of a domain skill's work, or a second such file read in one
  * turn, names the skill once per session. Never for a subagent, and never while `skills.autoload` is off.
  */
-function domainStep(l: UsageLedger, call: ToolCall, d: PipelineDeps, facts: ReminderContext['facts']): { next: UsageLedger, text: string } | undefined {
+function domainStep(l: UsageLedger, call: ToolCall, d: PipelineDeps, facts: ReminderContext['facts']): { ids: string[], text: string } | undefined {
   const state = domainState(l, d.ctx.config.skills?.autoload)
   if (state === undefined) return undefined
   const base = { ...(facts?.root !== undefined ? { root: facts.root } : {}), cwd: call.cwd, ...(facts?.caseInsensitive === true ? { caseInsensitive: true } : {}) }
   const hits = domainsForCall(call, domainSkills(d), { base, loaded: Object.keys(l.skills), state, reads: l.turnTools.read })
-  const text = domainCallText(hits, d.harness)
-  return text !== undefined ? { next: markDomainNamed(l, hits.map(h => h.id)), text } : undefined
+  const text = domainCallText(hits, d.harness, id => skillFileOf(d, id))
+  return text !== undefined ? { ids: hits.map(h => h.id), text } : undefined
+}
+
+/** Where the harness reads a skill from, for a host that reads only its own links folder (the profile's `skills.linkDir`). */
+function skillFileOf(d: Pick<PipelineDeps, 'ctx' | 'harness'>, id: string): string | undefined {
+  const dir = harnessProfile(d.harness).skills.linkDir
+  return dir !== undefined ? join(d.ctx.paths.harnessConfigDir(d.harness), dir, id, 'SKILL.md') : undefined
+}
+
+/**
+ * Records the domain skills of a usage verdict as named, once the note that names them is handed to the model: where
+ * preTool applies the verdict, or where a host adds the verdict's context to the tool result itself.
+ */
+export function markDelivered(d: Pick<PipelineDeps, 'harness'>, named: UsageVerdict['named']): void {
+  if (named === undefined || named.ids.length === 0) return
+  updateLedger(d.harness, named.ledgerId, l => markDomainNamed(l, named.ids))
 }
 
 /** The usage reminders (H24) for one call: count it in the ledger and judge it. */
@@ -128,17 +150,23 @@ export async function usageVerdict(input: Pick<PreToolInput, 'call'> & { subagen
   const cfg = d.ctx.config.routing
   const context: ReminderContext = { strictness: cfg.strictness, reminders: cfg.reminders, policy: routingPolicy(d.ctx), facts: workspaceFacts(d.ctx, readWorkspace(d.ctx, d.harness, input.call.sessionId)), ...rest }
   let result: ReminderResult | undefined
+  let named: { ids: string[], text: string } | undefined
   updateLedger(d.harness, ledgerId, l => {
     result = d.core.reminders(l, call, context)
+    named = undefined
     if (input.subagent !== true && result.deny === undefined) {
-      let named: { next: UsageLedger, text: string } | undefined
       try { named = domainStep(result.next, call, d, context.facts) } catch (e) { log('warn', `${d.harness} hook: domain skill step failed; skipped`, { error: e }) }
-      if (named !== undefined) result = { ...result, next: named.next, context: result.context !== undefined ? `${result.context}\n\n${named.text}` : named.text }
+      if (named !== undefined) result = { ...result, context: result.context !== undefined ? `${result.context}\n\n${named.text}` : named.text }
     }
     return result.next
   })
   if (result?.deny === undefined) await d.usageDone?.(plan)
-  return { ...(result?.deny !== undefined ? { deny: result.deny.reason } : {}), ...(result?.context !== undefined ? { context: result.context } : {}) }
+  // The skills are recorded as named where preTool hands the note over, not here: a host may never apply this verdict.
+  const ids = named?.ids ?? []
+  return {
+    ...(result?.deny !== undefined ? { deny: result.deny.reason } : {}), ...(result?.context !== undefined ? { context: result.context } : {}),
+    ...(result?.deny === undefined && ids.length > 0 ? { named: { ledgerId, ids } } : {}),
+  }
 }
 
 /**
@@ -224,6 +252,7 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
     const usage = ran !== true ? ran : await d.step('H24 usage', {} as UsageVerdict, () => usageVerdict(input, d, healthOf()))
     if (usage.deny !== undefined) return deny('H03', usage.deny)
     context.push(usage.context)
+    await d.step('H24 domain skills named', undefined, () => { markDelivered(d, usage.named) })
   }
   const early = input.edits !== undefined ? await d.step('H03 early edit', undefined, () => earlyEdit(H, sid, input.edits ?? [], call.cwd, d.ctx.config.plan.planApproval)) : undefined
   if (early !== undefined) {
