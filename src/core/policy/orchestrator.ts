@@ -1,4 +1,5 @@
 import { reportsWaiting } from './intents'
+import { fold } from './text'
 
 /**
  * Orchestrators that run a coding agent as a worker in one of their panes. Such a host treats the end of a turn as
@@ -89,6 +90,17 @@ const WAITS_ON_WORKERS = new RegExp([
   String.raw`${WORKER}${NOT_USER}{0,20}?\b(?:are|is) (?:still )?running\b`,
 ].join('|'), 'i')
 
+// The same in Turkish (category D matching data), on the folded text (fold: dotless and dotted i to i, no diacritics):
+// the workers, lanes, agents or subagents, then within the sentence a wait, a finish or report cue, or a run in the
+// background; or a wait word, then the workers. Words for the user (you, your approval) between them do not count.
+const WORKER_TR = String.raw`\b(?:isci\w*|kulvar\w*|(?:alt )?ajan\w*)`
+const NOT_USER_TR = String.raw`(?:(?!\b(?:siz|sen|onay)\w*)[^.!?\n])`
+const DONE_TR = String.raw`(?:bekl\w*|bitince|bitirince|tamamlaninca|tamamlayinca|donunce|bitmesini|tamamlanmasini|sonuclanmasini|rapor(?:lari|u)? (?:verince|gelince|edince|dondugunde)|raporlayinca|arka planda (?:calisiyor|suruyor|devam ediyor))`
+const WAITS_ON_WORKERS_TR = new RegExp([
+  String.raw`${WORKER_TR}${NOT_USER_TR}{0,60}?\b${DONE_TR}`,
+  String.raw`\bbekl\w*${NOT_USER_TR}{0,40}?${WORKER_TR}`,
+].join('|'))
+
 /**
  * An orchestrated session whose last message says it waits for its workers, lanes or their reports, and asks
  * nothing: the orchestrator wakes it when they report, so the stop guard treats the stop as a wait for background
@@ -96,5 +108,5 @@ const WAITS_ON_WORKERS = new RegExp([
  */
 export function waitsOnWorkers(lastMessage: string | undefined): boolean {
   if (typeof lastMessage !== 'string' || lastMessage.trim() === '' || endsWithQuestion(lastMessage)) return false
-  return reportsWaiting(lastMessage) && WAITS_ON_WORKERS.test(lastMessage)
+  return (reportsWaiting(lastMessage) && WAITS_ON_WORKERS.test(lastMessage)) || WAITS_ON_WORKERS_TR.test(fold(lastMessage))
 }

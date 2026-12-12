@@ -38,6 +38,15 @@ describe('orchestration: the neutral marker next to the orchestrators\' markers'
       expect({ m, waits: waitsOnWorkers(m) }).toEqual({ m, waits: true })
     }
   })
+
+  test('the same in Turkish, on the folded text: a wait for the workers counts, a wait for the user does not', () => {
+    for (const m of ['İşçiler rapor verince devam edeceğim.', 'İşçilerin bitmesini bekliyorum.', 'Ajanlar arka planda çalışıyor.']) {
+      expect({ m, waits: waitsOnWorkers(m) }).toEqual({ m, waits: true })
+    }
+    for (const m of ['Onayınızı bekliyorum.', 'Sizin onayınız gelince devam edeceğim.', 'İşçilerin raporları için onayınızı bekliyorum.']) {
+      expect({ m, waits: waitsOnWorkers(m) }).toEqual({ m, waits: false })
+    }
+  })
 })
 
 function stopDeps(env: Record<string, string | undefined>, h: Harness) {

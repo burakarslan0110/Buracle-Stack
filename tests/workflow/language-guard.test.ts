@@ -22,6 +22,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/core/policy/consent.ts': { why: 'H20 consent and approval phrases' },
   'src/core/policy/consent-words.ts': { why: 'H20 approval words and the requests that name a gated operation' },
   'src/core/policy/text.ts': { why: 'case folding' },
+  'src/core/policy/orchestrator.ts': { why: "the words of an orchestrated session's last message that report a wait for its workers (stop guard background wait)" },
   'src/core/memory/brain.ts': { why: 'search folding of the terms line CortexDB indexes', only: /ı→i|`yanıtları` →|the dotless ı/ },
   'src/core/memory/signals.ts': { why: 'the topic words that sort a person preference into its region' },
   'src/core/memory/query.ts': { why: 'memory query stopwords' },
