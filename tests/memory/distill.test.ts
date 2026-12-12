@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { write } from '../../src/memory/api'
-import { checkReply, currentWindows, distillSession, latestWindows, type DistillRunner } from '../../src/memory/distill'
+import { checkReply, currentWindows, distillSession, latestWindows, writtenInEnglish, type DistillRunner } from '../../src/memory/distill'
 import { runnerRefusesForGood, runnerUnavailable } from '../../src/memory/runner'
 import { withEnv } from '../helpers/sandbox'
 import { finalize } from '../../src/memory/finalize'
@@ -448,6 +448,28 @@ describe('distill', () => {
       expect((await listAll(projectRef('demo'))).find(i => i.kind === 'gotcha')).toBeUndefined()
       expect((await listAll(projectRef('demo'))).find(i => i.kind === 'procedure')).toBeDefined()
     })
+  })
+
+  test('an English candidate that names Turkish material (quotes, identifiers, paths, a name) is English and is written (PRD R5)', async () => {
+    await withBrain(async ({ repo }) => {
+      await finishedSession(repo)
+      const r = await distillSession('codex', SID, { runner: runner({ summary: 'Fixed the category of "Yedek Parça" items on the Müşteri Portalı page.', candidates: [
+        { type: 'gotcha', title: 'A brand spare-part ("Yedek Parça") category gets low confidence when the brand is missing', description: 'the brand list decides it', body: 'The matcher reads `KATEGORİ_SEÇİM_NEDENİ` from src/eşleştirme.ts and the user wrote "marka yoksa güven düşük". Add the brand to the list.', confidence: 0.9 },
+        { type: 'knowledge', title: 'The Müşteri Portalı team owns the SAP export', description: 'ask them first', body: 'The export runs nightly.', confidence: 0.9 },
+      ] }) })
+      expect(r.ran).toBe(true)
+      expect(r.candidates).toHaveLength(2)
+      const kinds = (await listAll(projectRef('demo'))).map(i => i.kind)
+      expect(kinds).toEqual(expect.arrayContaining(['gotcha', 'knowledge']))
+    })
+  })
+
+  test('the English rule reads the prose words: Turkish prose fails at any length, English prose with Turkish names passes', () => {
+    expect(writtenInEnglish('Bellek kaydı Türkçe yazılmamalı')).toBe(false)
+    expect(writtenInEnglish('Oturum özeti Türkçe kaldı.')).toBe(false)
+    expect(writtenInEnglish('Demo videos must stay watchable: no slow scrolling, no idle screen time, and a visible animated cursor')).toBe(true)
+    expect(writtenInEnglish('Ask Gülşen Çiftçi before changing the export')).toBe(true)
+    expect(writtenInEnglish('')).toBe(true)
   })
 
   test('a Turkish summary rejects the whole answer, so the capture is tried again (PRD R5)', async () => {

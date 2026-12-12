@@ -6,7 +6,7 @@ import { log } from '../engine/log'
 import * as paths from '../engine/paths'
 import { currentUsageEntry, readUsageCache } from '../usage/cache'
 import { readTelemetry } from '../workflow/session-store'
-import { harnessRunner, markRunnerFailed, runnerModelId, runnerRefusesForGood, runnerUnavailable, type ModelAnswer, type ModelRunner } from './runner'
+import { harnessRunner, markRunnerFailed, markRunnerUnavailable, RUNNER_MIN_TIME_MS, runnerFailureKind, runnerModelId, runnerUnavailable, type ModelAnswer, type ModelRunner } from './runner'
 import { isMemoryRunnerDir } from './spawn'
 
 export interface HarnessPick {
@@ -181,17 +181,28 @@ export function choiceRunner(choice: ModelChoice, deps: ChoiceRunnerDeps = {}): 
   const run = async (prompt: string, opts: Parameters<ModelRunner>[1]): Promise<ModelAnswer> => {
     const errors: string[] = []
     let unavailable = picks.length > 0
+    const now = deps.nowMs ?? Date.now
     for (let i = 0; i < picks.length; i++) {
       const pick = picks[i] as HarnessPick
+      // The whole call has a deadline: a harness that cannot get its minimum time is not started.
+      const left = opts.deadlineMs !== undefined ? opts.deadlineMs - now() : Number.POSITIVE_INFINITY
+      if (left < RUNNER_MIN_TIME_MS) {
+        errors.push(`${pick.harness}: not started, the model call's time is up`)
+        unavailable = false
+        break
+      }
       run.current = pick
-      const { model: _m, ...rest } = opts
-      const out = await runners(pick.harness)(prompt, { ...rest, ...(pick.model !== undefined ? { model: pick.model } : {}) })
+      const { model: _m, deadlineMs: _d, ...rest } = opts
+      const out = await runners(pick.harness)(prompt, { ...rest, timeoutMs: Math.min(rest.timeoutMs, left), ...(pick.model !== undefined ? { model: pick.model } : {}) })
       if (out.ok) return out
       const error = out.error ?? `${pick.harness}: the model did not answer`
       errors.push(error)
-      if (out.unavailable !== true) {
+      const kind = runnerFailureKind(error)
+      // No login: the next harness takes the call, and this one waits like a missing CLI; no try of the session is spent.
+      if (out.unavailable !== true && kind === 'login') markRunnerUnavailable(pick.harness, now(), error)
+      else if (out.unavailable !== true) {
         unavailable = false
-        markRunnerFailed(pick.harness, (deps.nowMs ?? Date.now)(), error, runnerRefusesForGood(error), pick.model)
+        markRunnerFailed(pick.harness, now(), error, kind === 'refused', pick.model)
       }
       const next = picks[i + 1]
       deps.onNext?.(pick, error, next)

@@ -17,7 +17,7 @@ import { locksDir } from './layout'
 import { acquireLock } from './lock'
 import { chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceWhy } from './model'
 import { slugExclusion } from './project'
-import { RUNNER_TIMEOUT_MS, runnerRefusesForGood, sessionModel, type ModelRunner } from './runner'
+import { RUNNER_DEADLINE_MS, RUNNER_TIMEOUT_MS, runnerRefusesForGood, sessionModel, type ModelRunner } from './runner'
 import { readSessionRecord } from './session-open'
 import { readSpool, recordRedactions } from './spool'
 import { getStored, listAll, personRef, projectRef, recordEvent, saveItem, withBrainLock, type BrainRef } from './store'
@@ -183,8 +183,36 @@ export function distillDecision(c: { type: string, title: string }, similar: Rea
 /** Turkish-specific letters: outside a quoted user statement they signal non-English output (PRD R5). */
 const TURKISH_RE = /[ıİşŞğĞçÇöÖüÜ]/u
 
-function writtenInEnglish(c: Candidate): boolean {
-  return !TURKISH_RE.test(`${c.title}\n${c.description}\n${c.body}`)
+/**
+ * The prose words of a text: outside the spans that keep the material's own words (code, double quotes, paths), and
+ * lowercase only, since a capitalized word is a name, an identifier or a sentence's first word in either language.
+ */
+function proseWords(text: string): string[] {
+  const prose = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, ' ')
+    .replace(/\S*[/\\]\S*/g, ' ')
+  return prose.split(/[\s.,;:!?()[\]{}<>=+*|]+/).filter(w => /^\p{Ll}[\p{Ll}'’-]*$/u.test(w))
+}
+
+/** At least this many prose words with a Turkish-only letter, and at least this share of them, make a text non-English. */
+const NON_ENGLISH_MIN_WORDS = 2
+const NON_ENGLISH_MIN_SHARE = 0.2
+
+/**
+ * Whether a text the model wrote is English (PRD R5). A Turkish name, identifier, path or quote inside English prose is
+ * the material's own word, not the model's language: only a text whose prose words carry Turkish letters at a share no
+ * English text reaches counts as Turkish.
+ */
+export function writtenInEnglish(text: string): boolean {
+  const words = proseWords(text)
+  const marked = words.filter(w => TURKISH_RE.test(w)).length
+  return marked < NON_ENGLISH_MIN_WORDS || marked / words.length < NON_ENGLISH_MIN_SHARE
+}
+
+function candidateInEnglish(c: Candidate): boolean {
+  return writtenInEnglish(`${c.title}\n${c.description}\n${c.body}`)
 }
 
 /** Clips at a sentence boundary when the text is over the limit, never mid-sentence (PRD R7). */
@@ -289,7 +317,7 @@ export async function distillSession(h: Harness, sid: string, opts: DistillOptio
   const existing: MemItem[] = [...await listAll(ref), ...await listAll(personRef())].filter(i => isLive(i, now) && !KIND_INFO[i.kind].generated)
   const prompt = buildPrompt(material, config.maxOutputTokens, existingBlock(existing, material))
   const runner = opts.runner ?? choiceRunner(choice, { nowMs: () => Date.now() })
-  const slot = await withModelSlot(() => runner(prompt, { ...(pick?.model !== undefined ? { model: pick.model } : {}), maxOutputTokens: config.maxOutputTokens, timeoutMs: RUNNER_TIMEOUT_MS }))
+  const slot = await withModelSlot(() => runner(prompt, { ...(pick?.model !== undefined ? { model: pick.model } : {}), maxOutputTokens: config.maxOutputTokens, timeoutMs: RUNNER_TIMEOUT_MS, deadlineMs: Date.now() + RUNNER_DEADLINE_MS }))
   if (!slot.ran) return { ...res, skipped: 'busy', detail: 'another model call is running on this machine' }
   const out = slot.value
   const ranBy = 'current' in runner ? (runner as { current?: { harness: Harness, model?: string } }).current : undefined
@@ -308,10 +336,10 @@ export async function distillSession(h: Harness, sid: string, opts: DistillOptio
   if (!checked.ok) return { ...res, skipped: 'invalid-reply', detail: checked.why }
 
   const reply = checked.reply
-  if (TURKISH_RE.test(reply.summary)) return { ...res, skipped: 'invalid-reply', detail: 'the summary is not English (PRD R5)' }
+  if (!writtenInEnglish(reply.summary)) return { ...res, skipped: 'invalid-reply', detail: 'the summary is not English (PRD R5)' }
   // A candidate written in Turkish is dropped alone; the rest of the answer is filed (PRD R5).
   const candidates = reply.candidates.filter(c => {
-    if (writtenInEnglish(c)) return true
+    if (candidateInEnglish(c)) return true
     log('warn', 'memory: a distilled candidate was not written in English', { title: c.title })
     return false
   })

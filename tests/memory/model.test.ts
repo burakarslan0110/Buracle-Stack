@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runnerBackoffFile } from '../../src/memory/layout'
 import { chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceUntil, choiceWhy, latestModel, rateLimitBlock } from '../../src/memory/model'
-import { markRunnerFailed, RUNNER_FAILED_BACKOFF_MS, RUNNER_REFUSED_BACKOFF_MS, runnerUnavailable, type ModelRunner } from '../../src/memory/runner'
+import { markRunnerFailed, RUNNER_FAILED_BACKOFF_MS, RUNNER_MIN_TIME_MS, RUNNER_REFUSED_BACKOFF_MS, RUNNER_UNAVAILABLE_BACKOFF_MS, runnerUnavailable, type ModelRunner } from '../../src/memory/runner'
 import { MEMORY_RUNNER_DIR_PREFIX } from '../../src/memory/spawn'
 import { writeUsageEntries } from '../../src/usage/cache'
 import { writeTelemetry } from '../../src/workflow/session-store'
@@ -117,7 +117,7 @@ describe('the runner over a choice', () => {
       const now = Date.now()
       const calls: string[] = []
       const runners: Record<string, ModelRunner> = {
-        codex: async (_p, o) => { calls.push(`codex:${o.model ?? '-'}`); return { ok: false, text: '', error: 'codex: not logged in' } },
+        codex: async (_p, o) => { calls.push(`codex:${o.model ?? '-'}`); return { ok: false, text: '', error: 'codex: stream disconnected before completion' } },
         claude: async (_p, o) => { calls.push(`claude:${o.model ?? '-'}`); return { ok: true, text: 'OK' } },
       }
       const choice = { picks: [{ harness: 'codex' as const, model: 'gpt-6-luna' }, { harness: 'claude' as const, model: 'claude-opus-5-5' }], held: [] }
@@ -126,8 +126,8 @@ describe('the runner over a choice', () => {
       expect(await run('p', { model: 'ignored', maxOutputTokens: 10, timeoutMs: 1000 })).toEqual({ ok: true, text: 'OK' })
       expect(calls).toEqual(['codex:gpt-6-luna', 'claude:claude-opus-5-5'])
       expect(run.current).toEqual({ harness: 'claude', model: 'claude-opus-5-5' })
-      expect(moved).toEqual(['codex->claude: codex: not logged in'])
-      expect(runnerUnavailable('codex', now + 60_000, { which: onPath })).toBe('codex: not logged in')
+      expect(moved).toEqual(['codex->claude: codex: stream disconnected before completion'])
+      expect(runnerUnavailable('codex', now + 60_000, { which: onPath })).toBe('codex: stream disconnected before completion')
       expect(runnerUnavailable('codex', now + RUNNER_FAILED_BACKOFF_MS + 1, { which: onPath })).toBeUndefined()
       const refused = choiceRunner({ picks: [{ harness: 'omp', model: 'x' }], held: [] }, { harnessRunner: () => failing('omp: unknown model x'), nowMs: () => now })
       expect((await refused('p', { maxOutputTokens: 10, timeoutMs: 1000 })).ok).toBe(false)
@@ -166,6 +166,32 @@ describe('the runner over a choice', () => {
       expect(await missing('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toMatchObject({ ok: false, unavailable: true })
       const none = choiceRunner({ picks: [], held: [] }, { harnessRunner: () => answer('never') })
       expect(await none('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toEqual({ ok: false, text: '', error: 'no harness can run the memory\'s model now' })
+    })
+  })
+
+  test('a CLI with no login moves the call on and waits hours like a missing CLI; signed out everywhere, the answer is unavailable (no try spent)', async () => {
+    await withSandbox(async () => {
+      const now = Date.now()
+      const runners: Record<string, ModelRunner> = { claude: failing('claude: Not logged in · Please run /login'), codex: answer('OK') }
+      const run = choiceRunner({ picks: [{ harness: 'claude' }, { harness: 'codex' }], held: [] }, { harnessRunner: h => runners[h] as ModelRunner, nowMs: () => now })
+      expect(await run('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toEqual({ ok: true, text: 'OK' })
+      expect(runnerUnavailable('claude', now + RUNNER_FAILED_BACKOFF_MS + 1, { which: onPath })).toBe('claude: Not logged in · Please run /login')
+      expect(runnerUnavailable('claude', now + RUNNER_UNAVAILABLE_BACKOFF_MS + 1, { which: onPath })).toBeUndefined()
+      const alone = choiceRunner({ picks: [{ harness: 'qwen' }], held: [] }, { harnessRunner: () => failing('qwen: authentication required'), nowMs: () => now })
+      expect(await alone('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toMatchObject({ ok: false, unavailable: true })
+    })
+  })
+
+  test('the whole call has a deadline: each CLI gets at most the time left, and none starts without its minimum time', async () => {
+    await withSandbox(async () => {
+      let clock = 1_000_000
+      const given: number[] = []
+      const slow: ModelRunner = async (_p, o) => { given.push(o.timeoutMs); clock += o.timeoutMs; return { ok: false, text: '', error: 'x: no answer' } }
+      const run = choiceRunner({ picks: [{ harness: 'codex' }, { harness: 'claude' }, { harness: 'omp' }], held: [] }, { harnessRunner: () => slow, nowMs: () => clock })
+      const out = await run('p', { maxOutputTokens: 10, timeoutMs: 300_000, deadlineMs: clock + 300_000 + RUNNER_MIN_TIME_MS + 10_000 })
+      expect(given).toEqual([300_000, RUNNER_MIN_TIME_MS + 10_000])
+      expect(out.ok).toBe(false)
+      expect(out.error).toContain('omp: not started, the model call\'s time is up')
     })
   })
 })

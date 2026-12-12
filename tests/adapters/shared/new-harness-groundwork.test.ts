@@ -224,13 +224,12 @@ describe('the stub adapters', () => {
     }))
   }))
 
-  test('the usage collectors answer an entry with no windows; the memory runner has an argv for Qwen and Pi, and AGY has none', async () => {
+  test('the usage collectors answer an entry with no windows; the memory runner has an argv for Qwen, Pi and AGY (whose prompt goes as an argument)', async () => {
     for (const h of NEW) expect(await COLLECTORS[h]({ nowMs: 0 })).toEqual({ harness: h, computed_at: new Date(0).toISOString(), windows: [] })
     expect(runnerArgv('qwen', 'm1')).toEqual(['qwen', '-p', '--model', 'm1', '--no-session-persistence', '--tools', ''])
     expect(runnerArgv('pi')).toEqual(['pi', '-p', '--no-session', '--no-tools', '--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-context-files'])
     expect(harnessProfile('agy').noStdinPrint).toBe(true)
-    const { harnessRunner } = await import('../../../src/memory/runner')
-    expect(await harnessRunner('agy')('hi', { maxOutputTokens: 10, timeoutMs: 1000 })).toMatchObject({ ok: false, unavailable: true })
+    expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--disable-slash-commands', '-p'])
   })
 })
 

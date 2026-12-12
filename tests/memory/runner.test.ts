@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Harness } from '../../src/core/events'
-import { harnessRunner, runnerArgv, runnerModelId, sessionModel } from '../../src/memory/runner'
+import { harnessRunner, RUNNER_ARG_PROMPT_MAX, runnerArgv, runnerErrorText, runnerFailureKind, runnerModelId, sessionModel } from '../../src/memory/runner'
 import { writeTelemetry } from '../../src/workflow/session-store'
 import { fakeExe, narrowPath } from '../helpers/fake-exe'
 import { withEnv, withSandbox } from '../helpers/sandbox'
@@ -31,7 +31,8 @@ const CALL = { maxOutputTokens: 100, timeoutMs: 10_000 }
 describe('runner', () => {
   test('each harness runs its own CLI headless, with the model it is given', () => {
     expect(runnerArgv('claude', 'claude-opus-5-5')).toEqual(['claude', '-p', '--model', 'claude-opus-5-5', '--no-session-persistence', '--tools', ''])
-    expect(runnerArgv('codex', 'gpt-6-luna')).toEqual(['codex', 'exec', '--model', 'gpt-6-luna', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-'])
+    expect(runnerArgv('codex', 'gpt-6-luna')).toEqual(['codex', 'exec', '--model', 'gpt-6-luna', '-c', 'model_reasoning_effort="low"', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-'])
+    expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--disable-slash-commands', '-p'])
     expect(runnerArgv('opencode', 'opencode/big-pickle')).toEqual(['opencode', 'run', '--agent', 'buracle-memory-runner', '--model', 'opencode/big-pickle'])
     expect(runnerArgv('omp', 'anthropic/claude-opus-5-5')).toEqual(['omp', '-p', '--model', 'anthropic/claude-opus-5-5', '--no-session', '--no-tools', '--no-skills', '--no-rules', '--no-lsp', '--no-title'])
     expect(runnerArgv('codex')).not.toContain('--model')
@@ -96,6 +97,67 @@ describe('runner', () => {
         expect(agent).toContain('- { action: "*", resource: "*", effect: "deny" }')
       })
     })
+  })
+
+  test('AGY, whose print mode reads no stdin, gets the prompt as its last argument with the model, and answers', async () => {
+    await withSandbox(async sb => {
+      const bin = join(sb.root, 'bin')
+      const log = join(sb.root, 'log')
+      mkdirSync(log)
+      fakeCli(bin, 'agy')
+      await withEnv({ PATH: narrowPath(bin), FAKE_LOG: log }, async () => {
+        const out = await harnessRunner('agy')('Distill this session.', { ...CALL, model: 'gemini-4-carbon-low' })
+        expect(out).toEqual({ ok: true, text: 'ANSWER from agy\n' })
+        expect(readFileSync(join(log, 'argv'), 'utf8').split('\n').slice(0, -1)).toEqual([...runnerArgv('agy', 'gemini-4-carbon-low').slice(1), 'Distill this session.'])
+        expect(readFileSync(join(log, 'stdin'), 'utf8')).toBe('')
+        const long = await harnessRunner('agy')('x'.repeat(RUNNER_ARG_PROMPT_MAX + 1), CALL)
+        expect(long).toMatchObject({ ok: false, unavailable: true })
+      })
+    })
+  })
+
+  test('the child is a session of its own: the parent session\'s variables of every harness and of Buracle Stack are not passed on', async () => {
+    await withSandbox(async sb => {
+      const bin = join(sb.root, 'bin')
+      const log = join(sb.root, 'log')
+      mkdirSync(log)
+      fakeExe(join(bin, 'claude'), [
+        "const keep = ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCODE_SESSION_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'BURACLE_SESSION_ID', 'BURACLE_HARNESS', 'BURACLE_MEMORY_RUNNER', 'KEEP_ME']",
+        "fs.writeFileSync(process.env.FAKE_LOG + '/env', keep.filter(k => process.env[k] !== undefined).map(k => k + '=' + process.env[k]).join('\\n'))",
+        "console.log('{}')",
+      ].join('\n'))
+      const parent = { CLAUDE_CODE_SESSION_ID: 'p1', CODEX_THREAD_ID: 'p2', OPENCODE_SESSION_ID: 'p3', ANTIGRAVITY_CONVERSATION_ID: 'p4', BURACLE_SESSION_ID: 'p5', BURACLE_HARNESS: 'codex', KEEP_ME: 'yes' }
+      await withEnv({ PATH: narrowPath(bin), FAKE_LOG: log, ...parent }, async () => {
+        expect((await harnessRunner('claude')('p', CALL)).ok).toBe(true)
+        expect(readFileSync(join(log, 'env'), 'utf8').split('\n').sort()).toEqual(['BURACLE_MEMORY_RUNNER=1', 'KEEP_ME=yes'])
+      })
+    })
+  })
+
+  test('a failed CLI that echoes its prompt first is reported by the end of its output; a kill names its signal', async () => {
+    await withSandbox(async sb => {
+      const bin = join(sb.root, 'bin')
+      const log = join(sb.root, 'log')
+      mkdirSync(log)
+      const echo = `OpenAI Codex\n--------\nuser\n${'You summarize one coding-agent session. '.repeat(40)}\nERROR: stream disconnected before completion`
+      fakeCli(bin, 'codex', { exit: 1, stderr: echo })
+      fakeCli(bin, 'opencode', { exit: 137, stderr: '' })
+      await withEnv({ PATH: narrowPath(bin), FAKE_LOG: log }, async () => {
+        const out = await harnessRunner('codex')('p', CALL)
+        expect(out.error).toEndWith('ERROR: stream disconnected before completion')
+        expect(out.error).not.toContain('OpenAI Codex')
+        expect((await harnessRunner('opencode')('p', CALL)).error).toBe('opencode: exit 137: killed by signal 9')
+      })
+    })
+  })
+
+  test('a failure is a login, a refusal or transient: only the first two say the same CLI will fail again', () => {
+    expect(runnerFailureKind('claude: Not logged in · Please run /login')).toBe('login')
+    expect(runnerFailureKind('codex: 401 Unauthorized')).toBe('login')
+    expect(runnerFailureKind('opencode: unknown model x')).toBe('refused')
+    expect(runnerFailureKind('codex: no answer within 300 s')).toBe('transient')
+    expect(runnerFailureKind('opencode: exit 137: killed by signal 9')).toBe('transient')
+    expect(runnerErrorText('a\n\nb\nc', 3)).toBe('b\nc')
   })
 
   test('a harness that refuses or is missing gives a failed answer naming the harness (never another harness)', async () => {
