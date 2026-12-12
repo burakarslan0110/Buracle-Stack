@@ -190,7 +190,7 @@ export const HOST_LIMITS: readonly HostLimit[] = [
   },
   {
     id: 'agy.no-session-end', harness: 'agy', feature: 'sessionEnd', event: 'sessionEnd', kind: 'limit', checkedOn: '1.5.9',
-    reason: 'AGY CLI has no event for the end of a conversation; Stop fires whenever the execution loop ends, which is the end of a turn', fallback: 'H14 captures at every Stop, so a conversation is never lost; which Stop counts as its end is decided by the AGY adapter',
+    reason: 'AGY CLI has no event for the end of a conversation; Stop fires whenever the execution loop ends, which is the end of a turn', fallback: 'every Stop spools the turn and arms one waiting finalizer for the session, which captures it after 10 quiet minutes, so a conversation is never lost',
     recheck: `the hooks reference embedded in the agy 1.5.9 program (Stop contract: terminationReason, fullyIdle), published at https://antigravity.google/docs; checked 2026-11-15`,
   },
   {
