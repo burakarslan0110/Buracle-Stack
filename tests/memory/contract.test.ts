@@ -72,7 +72,8 @@ describe('handoffs', () => {
   })
 })
 
-const LIGHT_GRAPH = [/^src\/core\//, /^src\/engine\/(paths|config|fsx|log|platform|git|proc|lockfile|shim|yaml)\.ts$/, /^src\/memory\/(spool|layout|session-record|session-open|spawn|project|lock)\.ts$/, /^src\/workflow\/(workspace|gitx|non-project)\.ts$/]
+// quiet.ts: the turn-end arm of the quiet finalizer (a marker file and one detached `sh` through spawn.ts); no CortexDB.
+const LIGHT_GRAPH = [/^src\/core\//, /^src\/engine\/(paths|config|fsx|log|platform|git|proc|lockfile|shim|yaml)\.ts$/, /^src\/memory\/(spool|layout|session-record|session-open|spawn|project|lock|quiet)\.ts$/, /^src\/workflow\/(workspace|gitx|non-project)\.ts$/]
 const LIGHT_EXTERNAL = ['node:fs', 'node:path', 'node:os', 'node:crypto', 'node:child_process', 'yaml', 'jsonc-parser']
 
 function importGraph(entry: string): { files: string[], external: string[] } {
@@ -105,8 +106,9 @@ describe('the bundled memory modules stay light', () => {
     })
   }
 
-  test('the spool alone stays within core, engine basics and its own layout', () => {
+  test('the spool alone stays within core, engine basics, its own layout and the turn-end arm', () => {
     const g = importGraph(join(REPO, 'src', 'memory', 'spool.ts'))
-    expect(g.files.filter(f => f.startsWith('src/memory/'))).toEqual(['src/memory/layout.ts', 'src/memory/spool.ts'])
+    // A turn end arms the quiet finalizer (quiet.ts, which starts it through spawn.ts); nothing else of the memory loads.
+    expect(g.files.filter(f => f.startsWith('src/memory/'))).toEqual(['src/memory/layout.ts', 'src/memory/quiet.ts', 'src/memory/spawn.ts', 'src/memory/spool.ts'])
   })
 })

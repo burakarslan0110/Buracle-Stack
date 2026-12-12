@@ -1,13 +1,22 @@
 import { readdirSync, statSync } from 'node:fs'
 import type { Harness } from '../core/events'
 import { isHarness } from '../core/events'
-import type { MemSessionRecord } from '../core/memory/session'
+import type { MemCaptureState, MemSessionRecord } from '../core/memory/session'
 import { atomicWriteSync, readJsonSafeSync } from '../engine/fsx'
 import * as paths from '../engine/paths'
 import { sessionRecordFile, sessionRecordsDir } from './layout'
 import { activeSpoolFiles } from './spool'
 
-export interface SessionRecord extends MemSessionRecord { harness: Harness }
+/**
+ * The capture state with the holds counted: a model call that no harness could take (every one held by its rate
+ * window, missing, signed out or busy) spends no try, but holds are bounded too, so a session no runner can ever
+ * distill is given up (its session memory stays) and leaves the owed count.
+ */
+export interface CaptureState extends MemCaptureState {
+  holds?: number
+}
+
+export interface SessionRecord extends Omit<MemSessionRecord, 'capture'> { harness: Harness, capture?: CaptureState }
 
 export function readSessionRecord(h: Harness, sid: string): SessionRecord | undefined {
   const r = readJsonSafeSync<SessionRecord>(sessionRecordFile(h, sid))

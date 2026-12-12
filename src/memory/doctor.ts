@@ -5,12 +5,17 @@ import { realPath } from '../engine/fsx'
 import { run } from '../engine/proc'
 import { checkCortexdb } from '../engine/toolchain/cortexdb'
 import { readLedgerSync } from '../engine/txn'
+import { HARNESSES, type Harness } from '../core/events'
+import { harnessProfile } from '../core/harness/index'
 import { CAPTURE_BUDGET } from '../core/memory/budgets'
 import { pendingSessions } from './capture'
 import { listBackups } from './backup'
 import { brainSelfTest, cortexdbVersion, cortexdbVersionProblem } from './cortex-check'
 import { brainBackupsDir, brainDbFile } from './layout'
 import { corruptProjectsBackups, memoryExcludeConfig, memoryExcludeProblemText, projectExclusion, projectsCacheProblem, readProjectsCache, resolveProject } from './project'
+import { quietFinalizeMs } from './quiet'
+import { runnerHolds } from './runner'
+import { readSessionRecord } from './session-open'
 import { cliArgv } from './spawn'
 import { bucketCounts, listAll, personRef, projectRef } from './store'
 
@@ -81,6 +86,16 @@ async function leakCheckIn(root: string, timeoutMs: number): Promise<{ ok: boole
   return { ok: true, detail: `a canary of project A did not reach project B (${probes.length} paths)` }
 }
 
+/** The reason the newest owed retry gave, recorded once in its session record. */
+function lastWhy(retry: ReadonlyArray<{ h: Harness, sid: string }>): string {
+  let best: { at: number, detail: string } | undefined
+  for (const p of retry) {
+    const c = readSessionRecord(p.h, p.sid)?.capture
+    if (c?.detail !== undefined && c.lastTryMs !== undefined && (best === undefined || c.lastTryMs > best.at)) best = { at: c.lastTryMs, detail: c.detail }
+  }
+  return best !== undefined ? `; the last try: ${best.detail}` : ''
+}
+
 /** What the on-demand capture still owes: sessions whose model call failed or was held back, and stale spools. */
 export function captureChecks(nowMs: number): DoctorCheck[] {
   const pending = pendingSessions(nowMs, { max: 50, afterMs: 0 })
@@ -89,8 +104,19 @@ export function captureChecks(nowMs: number): DoctorCheck[] {
   const out: DoctorCheck[] = []
   out.push(pending.length === 0
     ? { level: 'ok', check: 'capture', detail: 'no session waits for its capture' }
-    : { level: 'warn', check: 'capture', detail: `${pending.length} session(s) wait for their capture (${retry.length} for another model try, ${other} never finalized); the next session end takes up to ${CAPTURE_BUDGET.pendingPerRun}, or run \`buracle mem capture --pending\`` })
+    : { level: 'warn', check: 'capture', detail: `${pending.length} session(s) wait for their capture (${retry.length} for another model try, ${other} never finalized)${lastWhy(retry)}; the next session end takes up to ${CAPTURE_BUDGET.pendingPerRun}, or run \`buracle mem capture --pending --limit ${Math.max(pending.length, CAPTURE_BUDGET.pendingPerRun)}\`` })
+  const holds = runnerHolds(nowMs)
+  if (holds.length > 0) {
+    out.push({ level: 'warn', check: 'model runner', detail: holds.map(x => `${x.harness} waits ${Math.ceil((x.until - nowMs) / 60_000)} min: ${x.why}`).join('; ') })
+  }
   return out
+}
+
+/** The harnesses that send no session-end event: their sessions are finalized by the quiet finalizer a turn end arms. */
+export function sessionEndCheck(): DoctorCheck | undefined {
+  const noEnd = HARNESSES.filter(h => harnessProfile(h).events.map.sessionEnd === null)
+  if (noEnd.length === 0) return undefined
+  return { level: 'info', check: 'session end', detail: `${noEnd.join(', ')} send${noEnd.length === 1 ? 's' : ''} no session-end event: a session there is finalized ${Math.round(quietFinalizeMs() / 60_000)} minutes after its last turn` }
 }
 
 export async function memDoctor(opts: { cwd: string, mcp?: boolean, leak?: boolean }): Promise<DoctorCheck[]> {
@@ -138,6 +164,8 @@ export async function memDoctor(opts: { cwd: string, mcp?: boolean, leak?: boole
         add('info', 'project memory', excluded !== undefined ? `${opts.cwd} is ${excluded}` : `${opts.cwd} is not a project`)
       }
       for (const c of captureChecks(Date.now())) checks.push(c)
+      const endCheck = sessionEndCheck()
+      if (endCheck !== undefined) checks.push(endCheck)
       // Only a brain whose every read above went through counts as answering.
       answered = true
     } catch (e) {

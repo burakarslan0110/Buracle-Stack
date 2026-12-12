@@ -181,7 +181,7 @@ describe('buracle doctor', () => {
         expect(find('updates', 'cache')).toMatchObject({ level: 'warn' })
         expect(find('updates', 'available')?.detail).toContain('mcp:context7')
         expect(find('config', 'runtime-config')).toMatchObject({ level: 'warn' })
-        expect(cli.calls).toEqual([['mem', 'doctor', '--json', '--no-mcp']])
+        expect(cli.calls).toEqual([['mem', 'doctor', '--json', '--no-mcp', '--cwd', process.cwd()]])
         expect(find('memory', 'mcp')).toMatchObject({ level: 'info', detail: 'the buracle-memory handshake runs in the mcp section (`buracle doctor mcp`)' })
         expect(r.checks.some(c => c.section === 'index')).toBe(true)
       })

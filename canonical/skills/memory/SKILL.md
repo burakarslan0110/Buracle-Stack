@@ -33,8 +33,8 @@ The detail behind the always-loaded *Memory* rule is in [references/memory-rules
 
 The memory is the harness's, not the user's: it exists so the harnesses remember what they did and
 learned, and you keep it in order (section 6). The user never files, reviews or cleans anything.
-Nothing in it runs in the background: a session end captures what it learned, and
-`buracle mem capture` does the same on demand.
+Nothing in it runs in the background except the session's own end: a session end (or 10 quiet
+minutes after the last turn) captures what it learned, and `buracle mem capture` does the same on demand.
 
 | Layer | Brain | Holds | Write with |
 |---|---|---|---|
@@ -207,7 +207,10 @@ UI; sessions and handoffs carry a time to live: it hides them, and a sweep at th
 
 ## 6. Capture and care: nothing runs by itself
 
-Buracle Stack starts no background job for the memory. When a session ends, one detached
+Buracle Stack starts no background job for the memory beyond the session's own end. When a turn
+ends, one waiting finalizer is armed for the session: it finalizes the session once the session has
+been quiet for 10 minutes, so a host with no session-end event, or a closed terminal, is covered too.
+When a session ends, one detached
 `buracle mem finalize` writes the session memory, marks the capture as owed, then runs one bounded
 model call that proposes decisions, gotchas, procedures and preferences (section 3), and takes up
 to three older sessions whose capture is still owed. The call sees the existing memories of both
@@ -222,6 +225,9 @@ except a preference in the user's own words that the prompts show; a candidate t
 explicit, pinned or verified memory is stored beside it, marked as contradicting, and never
 changes it. `buracle mem capture` does the same on demand (`--pending` takes the stale sessions,
 `--force` distills again); `buracle mem doctor` lists the sessions whose capture is still owed.
+A harness CLI that is signed out or missing passes the call to the next harness. A session that no
+harness can take is given up after a bounded number of tries; its session memory stays.
+`memory_status` and `buracle mem doctor` show the reason the last try recorded.
 
 You do the care. Fix a memory you touch when you see it is wrong: a corrected claim, `review: ok`
 (it records you as the verifier, with the current commit), `merge_into`, `superseded_by` or

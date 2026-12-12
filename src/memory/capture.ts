@@ -9,6 +9,17 @@ import { lockHeld } from './lock'
 import { openSessions, readSessionRecord } from './session-open'
 
 export const PENDING_GIVE_UP_MS = 14 * 86_400_000
+
+/**
+ * How many times a session's capture may be held back (no harness could take the model call) before it is given up.
+ * With the pending scan's spacing (`CAPTURE_BUDGET.pendingAfterMs`) that is about a day of holds.
+ */
+export const CAPTURE_HOLDS_MAX = 8
+
+/** Whether a capture still owes a model call: neither its failed tries nor its holds are used up. */
+export function captureOwed(c: { state: string, tries: number, holds?: number } | undefined): boolean {
+  return c?.state === 'retry' && c.tries < CAPTURE_BUDGET.maxTries && (c.holds ?? 0) < CAPTURE_HOLDS_MAX
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const RECORDS_SCANNED = 200
 
@@ -86,7 +97,7 @@ export function pendingSessions(nowMs: number, opts: { skip?: { h: Harness, sid:
     if (tooRecent(nowMs, last, afterMs)) continue
     if (rec.status === 'ended') {
       const c = rec.capture
-      const waiting = c?.state === 'retry' && c.tries < CAPTURE_BUDGET.maxTries && nowMs - (rec.finalizedMs ?? 0) < PENDING_GIVE_UP_MS && nowMs - (c.lastTryMs ?? 0) >= afterMs
+      const waiting = c !== undefined && captureOwed(c) && nowMs - (rec.finalizedMs ?? 0) < PENDING_GIVE_UP_MS && nowMs - (c.lastTryMs ?? 0) >= afterMs
       if (waiting) add({ h, sid, why: 'retry', lastMs: c.lastTryMs ?? last })
       else if (mine.length > 0) add({ h, sid, why: 'stale', lastMs: last })
       // A crash before any capture state was written: the spool already sits in done, so only the record
@@ -105,6 +116,46 @@ export function pendingSessions(nowMs: number, opts: { skip?: { h: Harness, sid:
   }
   const order = (h: Harness) => HARNESSES.indexOf(h)
   return [...found.values()].sort((a, b) => a.lastMs - b.lastMs || order(a.h) - order(b.h) || (a.sid < b.sid ? -1 : 1)).slice(0, max)
+}
+
+export interface ProjectCaptureInfo {
+  /** The newest distillation that ran, from the session records. */
+  lastDone?: { atMs: number, h: Harness }
+  /** The newest try that did not distill (held, failed or given up), with its reason. */
+  lastMiss?: { atMs: number, h: Harness, state: string, detail?: string }
+  /** Ended sessions whose capture is still owed (a retry with tries and holds left). */
+  owed: number
+  gaveUp: number
+}
+
+/**
+ * What the session records of a project say about its capture: the last distillation, the last miss and its reason,
+ * and how many sessions still owe one. The status file only knows the captures since it was written; the records know
+ * every session of the last 30 days.
+ */
+export function projectCaptureInfo(slug: string): ProjectCaptureInfo {
+  const info: ProjectCaptureInfo = { owed: 0, gaveUp: 0 }
+  let names: string[] = []
+  try { names = readdirSync(sessionRecordsDir()) } catch { return info }
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue
+    const dash = n.indexOf('-')
+    const h = n.slice(0, dash)
+    const sid = n.slice(dash + 1, -'.json'.length)
+    if (!isHarness(h) || !paths.isValidSessionId(sid)) continue
+    const rec = readSessionRecord(h, sid)
+    const c = rec?.capture
+    if (rec?.slug !== slug || c === undefined || c.lastTryMs === undefined) continue
+    if (c.state === 'done' && c.sha !== undefined) {
+      if (info.lastDone === undefined || c.lastTryMs > info.lastDone.atMs) info.lastDone = { atMs: c.lastTryMs, h }
+      continue
+    }
+    if (c.state === 'done') continue
+    if (c.state === 'gave-up') info.gaveUp++
+    else if (captureOwed(c)) info.owed++
+    if (info.lastMiss === undefined || c.lastTryMs > info.lastMiss.atMs) info.lastMiss = { atMs: c.lastTryMs, h, state: c.state, ...(c.detail !== undefined ? { detail: c.detail } : {}) }
+  }
+  return info
 }
 
 export function logPending(p: readonly PendingSession[]): void {

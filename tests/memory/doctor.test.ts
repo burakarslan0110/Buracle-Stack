@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { closeAllCortex } from '../../src/memory/cortex'
 import { captureChecks, doctorExitCode, memDoctor, runLeakCheck } from '../../src/memory/doctor'
 import { finalize } from '../../src/memory/finalize'
-import { projectsFile } from '../../src/memory/layout'
+import { projectsFile, statusFile } from '../../src/memory/layout'
+import { markRunnerUnavailable } from '../../src/memory/runner'
 import { resolveProject } from '../../src/memory/project'
 import { sessionStart } from '../../src/memory/session-record'
 import { projectRef, saveItem } from '../../src/memory/store'
@@ -39,6 +40,34 @@ describe('mem doctor', () => {
       expect(warn?.detail).toContain('buracle mem capture --pending')
     })
   })
+
+  test('the doctor and `mem status` say why: the reason the last try recorded, the runners held and until when, and a project\'s last capture from its records', async () => {
+    await withBrain(async ({ repo }) => {
+      const sid = '0199a213-81c0-7800-8aa1-bbab2a035a93'
+      const done = '0199a213-81c0-7800-8aa1-bbab2a035a94'
+      await sessionStart('codex', done, repo)
+      appendSpool('codex', done, [{ ts: Date.now(), ev: 'prompt' }, { ts: Date.now() + 1, ev: 'stop', excerpt: 'Moved the orders service.' }])
+      await finalize('codex', done, { pending: false, runner: async () => ({ ok: true, text: JSON.stringify({ summary: 'Moved the orders service.', candidates: [] }) }) })
+      await sessionStart('codex', sid, repo)
+      appendSpool('codex', sid, [{ ts: Date.now(), ev: 'prompt' }, { ts: Date.now() + 1, ev: 'stop', excerpt: 'Done.' }])
+      await finalize('codex', sid, { pending: false, runner: async () => ({ ok: false, text: '', error: 'codex: no answer within 300 s' }) })
+      markRunnerUnavailable('claude', Date.now(), 'claude: Not logged in · Please run /login')
+      const checks = captureChecks(Date.now())
+      expect(checks[0]?.detail).toContain('the last try: codex: no answer within 300 s')
+      expect(checks.find(c => c.check === 'model runner')?.detail).toContain('claude waits 360 min: claude: Not logged in')
+      // The status file never saw this capture (no session end wrote it): the records still tell it.
+      rmSync(statusFile('demo'), { force: true })
+      const { main } = await import('../../src/cli/router')
+      let out = ''
+      const io = { stdout: { write: (s: string) => { out += s } }, stderr: { write: () => undefined }, stdin: { isTTY: false, text: async () => '' } }
+      expect(await main(['mem', 'status', '--cwd', repo], io)).toBe(0)
+      expect(out).not.toContain('Last capture: none yet')
+      expect(out).toMatch(/Last capture: .* ago \(by codex\)/)
+      expect(out).toContain('will be tried again: codex: no answer within 300 s')
+      expect(out).toContain('Capture owed: 1 session(s) of this project')
+      expect(out).toContain('Model runners held: claude')
+    })
+  }, 60_000)
 
   test('the fix the warning names, `buracle mem capture --pending`, takes the owed session at once (no 3-hour wait)', async () => {
     await withBrain(async ({ repo }) => {

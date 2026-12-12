@@ -6,6 +6,7 @@ import { atomicWriteSync, readJsonSafeSync } from '../engine/fsx'
 import { isValidSessionId } from '../engine/paths'
 import { log } from '../engine/log'
 import { redactionsFile, sessionRecordFile, spoolDir, spoolDoneDir } from './layout'
+import { armQuietFinalizer } from './quiet'
 
 export type { SpoolEntry } from '../core/memory/spool'
 
@@ -83,6 +84,8 @@ export function appendSpool(h: Harness, sid: string, entries: SpoolEntry[], opts
     }
     if (text !== '') appendFileSync(file, text, { mode: 0o600 })
     recordRedactions(redacted, [...kinds].sort(), 'spool')
+    // A turn ended: the session is finalized once it has been quiet, whether or not its host ever sends an end event.
+    if (text !== '' && entries.some(e => e?.ev === 'turn' || e?.ev === 'stop')) armQuietFinalizer(h, sid)
   } catch (e) {
     log('warn', 'memory: spool append failed', { h, sid, error: e })
   }

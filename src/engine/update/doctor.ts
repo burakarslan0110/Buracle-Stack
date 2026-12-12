@@ -485,9 +485,13 @@ function asLevel(x: unknown): DoctorLevel {
   return x === 'ok' || x === 'info' || x === 'warn' || x === 'error' ? x : x === 'warning' ? 'warn' : 'info'
 }
 
-export async function memoryChecks(): Promise<DoctorCheck[]> {
+/**
+ * `buracle mem doctor` for the folder the user runs the doctor in: the CLI child runs in the home folder, so the
+ * project of `cwd` is passed with `--cwd`, or the project memory check would always report the home folder.
+ */
+export async function memoryChecks(cwd?: string): Promise<DoctorCheck[]> {
   const s = 'memory'
-  const r = await opsDeps.runCli(['mem', 'doctor', '--json', '--no-mcp'])
+  const r = await opsDeps.runCli(['mem', 'doctor', '--json', '--no-mcp', ...(cwd !== undefined ? ['--cwd', cwd] : [])])
   const all = `${r.stdout}\n${r.stderr}`
   if (r.code !== 0 && /not implemented|unknown (sub)?command|unknown command/i.test(all)) {
     return [{ section: s, level: 'info', check: 'mem doctor', detail: 'not available yet; skipped' }]

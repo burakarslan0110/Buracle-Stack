@@ -15,7 +15,8 @@ export const usage = `Usage: buracle mem <subcommand> [args…] [--json]
 The memory lives in one CortexDB file, ~/.buracle/brain/brain.db, with a bucket for each project and one
 for the person. A command reaches only the current project's bucket and the person's.
 Nothing runs in the background by itself: a session end captures what it learned (one detached
-\`mem finalize\`), everything else happens when you run a command.
+\`mem finalize\`, or one armed at a turn end that runs once the session has been quiet for 10
+minutes), everything else happens when you run a command.
 
 Memories (CLI twins of the MCP tools)
   search ["<query>"] [--layer project|person|all] [--type K]… [--status live|any] [--since D] [--until D] [--limit N]
@@ -80,9 +81,11 @@ Backups and moving a brain (the brain stays on this machine; nothing is synced)
                                              stops by the same rule)
 
 Sessions (called by hooks; nothing is recorded under BURACLE_NO_CAPTURE=1)
-  finalize --harness H --session SID [--detach]
+  finalize --harness H --session SID [--detach | --when-quiet]
                                              the session end: the same work as capture, then up to 3 other
-                                             stale sessions (--detach starts it in the background)
+                                             stale sessions (--detach starts it in the background;
+                                             --when-quiet, armed at a turn end, runs it only once the
+                                             session has been quiet for 10 minutes, else waits again)
   handoff --harness H --session SID [--cwd DIR] [--branch B] [--slug S] [--trigger T]   (markdown on stdin)
 
 Global: --json for machine-readable output. Exit codes: 0 ok, 1 error, 2 user action needed.
@@ -312,6 +315,11 @@ async function dispatch(sub: string, rest: string[], p: Parsed, io: CommandIO, j
         const pid = fin.spawnFinalizerPid(hs.h, hs.sid)
         out(io, json, { detached: pid !== undefined, pid }, pid !== undefined ? `finalizer started (pid ${pid})` : 'could not start the finalizer')
         return pid !== undefined ? 0 : 1
+      }
+      if (p.bools.has('when-quiet')) {
+        const q = await fin.finalizeWhenQuiet(hs.h, hs.sid)
+        out(io, json, q, q.state === 'finalized' && q.result !== undefined ? finalizeText(q.result) : `${q.state}${q.detail !== undefined ? `: ${q.detail}` : ''}`)
+        return 0
       }
       const detached = process.env['BURACLE_FINALIZER'] === '1'
       // The detached finalizer is bounded: it starts no new work after the budget, and a model call ends at its own timeout; this stops anything stuck beyond both.

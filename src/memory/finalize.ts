@@ -15,13 +15,15 @@ import * as paths from '../engine/paths'
 import { run } from '../engine/proc'
 import { cortexdbBinary } from '../engine/toolchain/cortexdb'
 import { loadState } from '../workflow/session-store'
-import { logPending, pendingSessions, type PendingSession } from './capture'
+import { CAPTURE_HOLDS_MAX, logPending, pendingSessions, type PendingSession } from './capture'
 import { distillSession, type DistillResult, type DistillRunner } from './distill'
 import { removeDeadLocks } from './housekeeping'
-import { locksDir, sessionRecordsDir, spoolDoneDir } from './layout'
+import { locksDir, sessionRecordFile, sessionRecordsDir, spoolDoneDir } from './layout'
+import { armQuietFinalizer, clearQuietMarker, QUIET_WAIT_MAX_MS, quietFinalizeMs, readQuietMarker } from './quiet'
 import { acquireLock, lockHeld } from './lock'
 import { projectExclusion, readProjectsCache, resolveProject, tzOffset, type ProjectRecord } from './project'
 import { fileFingerprint, readSessionRecord, writeSessionRecord, type SessionRecord } from './session-record'
+import type { CaptureState } from './session-open'
 import { captureOff, deleteSpool, pruneRedactions, readSpool, recordRedactions, spoolFiles } from './spool'
 import { refreshStatus } from './status'
 import { getStored, projectRef, recordEvent, saveItem, sweepExpired, withBrainLock } from './store'
@@ -185,6 +187,48 @@ export async function finalize(h: Harness, sid: string, opts: FinalizeOptions = 
   }
 }
 
+/** The newest sign of life of a session: its record (a prompt touches it) and its active spool files. */
+function lastActivityMs(h: Harness, sid: string): number {
+  let last = 0
+  try { last = statSync(sessionRecordFile(h, sid)).mtimeMs } catch {  }
+  for (const f of spoolFiles(h, sid).active) { try { last = Math.max(last, statSync(f).mtimeMs) } catch {  } }
+  return last
+}
+
+export interface QuietResult {
+  /** `waiting`: the session was not quiet yet, so a new wait was armed; `finalized`: it was, and `result` says how it went. */
+  state: 'waiting' | 'finalized' | 'settled' | 'stopped'
+  detail?: string
+  result?: FinalizeResult
+}
+
+/**
+ * The armed finalizer woke (`mem finalize --when-quiet`). A session quiet for the quiet time is finalized; one that is
+ * still in use gets a new wait for the rest of that time, until `QUIET_WAIT_MAX_MS` after the first arm; one already
+ * finalized and quiet needs nothing.
+ */
+export async function finalizeWhenQuiet(h: Harness, sid: string, opts: FinalizeOptions & { quietMs?: number, rearm?: typeof armQuietFinalizer } = {}): Promise<QuietResult> {
+  const now = opts.nowMs ?? Date.now()
+  const marker = readQuietMarker(h, sid)
+  const done = (r: QuietResult): QuietResult => { clearQuietMarker(h, sid, process.pid); return r }
+  if (captureOff()) return done({ state: 'stopped', detail: 'capture is off' })
+  const rec = readSessionRecord(h, sid)
+  if (rec === undefined && spoolFiles(h, sid).active.length === 0) return done({ state: 'stopped', detail: 'unknown session' })
+  if (rec?.status === 'ended' && spoolFiles(h, sid).active.length === 0) return done({ state: 'settled' })
+  const quiet = opts.quietMs ?? quietFinalizeMs()
+  const idle = now - lastActivityMs(h, sid)
+  if (idle < quiet) {
+    const armedMs = marker?.armedMs ?? now
+    if (now - armedMs >= QUIET_WAIT_MAX_MS) return done({ state: 'stopped', detail: 'the session stayed in use; the next turn end arms a new wait' })
+    clearQuietMarker(h, sid, process.pid)
+    const pid = (opts.rearm ?? armQuietFinalizer)(h, sid, { nowMs: now, delayMs: quiet - idle, armedMs })
+    return { state: 'waiting', detail: pid !== undefined ? `woken again in ${Math.ceil((quiet - idle) / 1000)} s` : 'no new wait could be armed' }
+  }
+  clearQuietMarker(h, sid, process.pid)
+  const { quietMs: _q, rearm: _r, ...rest } = opts
+  return { state: 'finalized', result: await finalize(h, sid, { ...rest, graceMs: 0 }) }
+}
+
 export interface PendingCaptureOptions extends FinalizeOptions {
   skip?: { h: Harness, sid: string }
   max?: number
@@ -333,15 +377,26 @@ async function captureStep(h: Harness, sid: string, pass: FinalizePass, opts: Fi
   } catch (e) {
     log('warn', 'memory: the distillation of a session failed', { h, sid, error: e })
   }
-  let next: MemCaptureState
+  let next: CaptureState
   const skipped = distill?.skipped
-  if (distill === undefined) next = { state: 'retry', tries: tries + 1, lastTryMs: now, detail: 'the distillation threw' }
+  const holds = prior?.holds ?? 0
+  const keepHolds = holds > 0 ? { holds } : {}
+  if (distill === undefined) next = { state: tries + 1 >= CAPTURE_BUDGET.maxTries ? 'gave-up' : 'retry', tries: tries + 1, ...keepHolds, lastTryMs: now, detail: 'the distillation threw' }
   else if (distill.ran) next = { state: 'done', tries, lastTryMs: now, ...(distill.sha !== undefined ? { sha: distill.sha } : {}) }
   else if (skipped === 'runner-failed' || skipped === 'invalid-reply' || skipped === 'no-session-memory') {
-    next = { state: tries + 1 >= CAPTURE_BUDGET.maxTries ? 'gave-up' : 'retry', tries: tries + 1, lastTryMs: now, ...(distill.detail !== undefined ? { detail: memClip(distill.detail, 300) } : {}) }
-  } else if (skipped === 'rate-limit' || skipped === 'no-harness' || skipped === 'runner-unavailable' || skipped === 'busy' || skipped === 'disabled') {
-    next = { state: 'retry', tries, lastTryMs: now, ...(distill.detail !== undefined ? { detail: memClip(distill.detail, 300) } : {}) }
+    next = { state: tries + 1 >= CAPTURE_BUDGET.maxTries ? 'gave-up' : 'retry', tries: tries + 1, ...keepHolds, lastTryMs: now, ...(distill.detail !== undefined ? { detail: memClip(distill.detail, 300) } : {}) }
+  } else if (skipped === 'disabled') {
+    // The user switched the distillation off (BURACLE_NO_DISTILL=1): no runner was asked, so nothing is spent.
+    next = { state: 'retry', tries, ...keepHolds, lastTryMs: now, ...(distill.detail !== undefined ? { detail: memClip(distill.detail, 300) } : {}) }
+  } else if (skipped === 'rate-limit' || skipped === 'no-harness' || skipped === 'runner-unavailable' || skipped === 'busy') {
+    // A hold spends no try, but holds are bounded: a session that no runner can ever take is given up, its session memory kept.
+    const held = holds + 1
+    const why = distill.detail !== undefined ? memClip(distill.detail, 300) : skipped
+    next = held >= CAPTURE_HOLDS_MAX
+      ? { state: 'gave-up', tries, holds: held, lastTryMs: now, detail: `no harness could take the model call ${held} times; the last: ${why}` }
+      : { state: 'retry', tries, holds: held, lastTryMs: now, detail: why }
   } else next = { state: 'done', tries, lastTryMs: now, ...(distill?.sha !== undefined ? { sha: distill.sha } : prior?.sha !== undefined ? { sha: prior.sha } : {}) }
+  if (next.state === 'gave-up' && prior?.state !== 'gave-up') log('warn', 'memory: a session capture was given up; its session memory stays', { h, sid, detail: next.detail })
   writeSessionRecord({ ...rec, capture: next })
   const out: CaptureSummary = { state: next.state }
   if (distill !== undefined) {

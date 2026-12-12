@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { contextText } from '../../src/memory/context'
-import { pendingSessions } from '../../src/memory/capture'
+import { CAPTURE_HOLDS_MAX, pendingSessions } from '../../src/memory/capture'
 import { closeAllCortex, cortexFor } from '../../src/memory/cortex'
 import { captureChecks } from '../../src/memory/doctor'
 import { checkReply, statedByUser, type DistillRunner } from '../../src/memory/distill'
@@ -338,6 +338,24 @@ describe('finalize', () => {
       expect((await listAll(projectRef('demo'))).some(i => i.kind === 'procedure')).toBe(false)
     })
   })
+
+  test('holds spend no try but are bounded: a session no harness can ever take is given up, keeps its session memory and leaves the owed list', async () => {
+    await withBrain(async ({ repo }) => {
+      await spooled(repo, SID)
+      const nobody: DistillRunner = async () => ({ ok: false, text: '', error: 'claude: Not logged in · Please run /login', unavailable: true })
+      for (let n = 1; n < CAPTURE_HOLDS_MAX; n++) {
+        const r = await finalize('codex', SID, { pending: false, runner: nobody, force: true })
+        expect(r.capture?.state).toBe('retry')
+        expect(readSessionRecord('codex', SID)?.capture).toMatchObject({ state: 'retry', tries: 0, holds: n })
+        expect(pendingSessions(Date.now() + DAY, { afterMs: 0 }).map(p => p.sid)).toContain(SID)
+      }
+      const last = await finalize('codex', SID, { pending: false, runner: nobody, force: true })
+      expect(last.capture?.state).toBe('gave-up')
+      expect(readSessionRecord('codex', SID)?.capture?.detail).toContain('Not logged in')
+      expect(pendingSessions(Date.now() + DAY, { afterMs: 0 }).map(p => p.sid)).not.toContain(SID)
+      expect((await listAll(projectRef('demo'))).some(i => i.kind === 'session')).toBe(true)
+    })
+  }, 60_000)
 
   test('the next session end takes up to three stale sessions whose capture is owed, once their age is a few hours', async () => {
     await withBrain(async ({ repo }) => {

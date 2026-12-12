@@ -205,7 +205,7 @@ export async function healthChecks(scope: string | undefined, checking: (what: s
         checks.push({ section: 'lsp', level: 'error', check: 'lsp', detail: errText(e) })
       }
     }
-    if (wants('memory')) { checking('memory'); checks.push(...await memoryChecks()) }
+    if (wants('memory')) { checking('memory'); checks.push(...await memoryChecks(process.cwd())) }
     if (wants('index')) { checking('code indexes'); checks.push(...await indexSection(process.cwd(), live.config, opsDeps.now())) }
     if (wants('updates')) checks.push(...updateChecks(opsDeps.now()))
   }
