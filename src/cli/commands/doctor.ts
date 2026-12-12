@@ -41,7 +41,8 @@ Without a topic every section runs:
            version of every package in ~/.buracle/toolchain
   skills   every skill is where each enabled harness reads it: the Claude plugin's skills/, and
            the one installed copy in ~/.agents/skills (with the links a harness that does not
-           read that folder needs)
+           read that folder needs); skills from outside Buracle Stack that wait for a share
+           answer, and shared copies or links that are gone
   <h>      each enabled harness: installed version and the adapter's own checks; Claude
            Code and Codex also run their PreToolUse hook the way the harness does and
            expect it to deny a destructive command (the guards really run). With a harness
@@ -182,6 +183,14 @@ export async function healthChecks(scope: string | undefined, checking: (what: s
         const installed = (h: Harness) => found.some(c => c.section === h && c.check === 'installed' && c.level === 'ok')
         const ids = bundle.bundle.skills.filter(s => s.frontmatter['harnesses'] === undefined || !Array.isArray(s.frontmatter['harnesses']) || (s.frontmatter['harnesses'] as unknown[]).length > 0).map(s => s.id)
         checks.push(...skillChecks(ids, repoRoot, { claude: enabled('claude'), linked: AGENTS_SKILLS_CONSUMERS.filter(h => enabled(h) && installed(h)) }))
+        // Sharing spans harnesses, so a one-harness report leaves it out.
+        if (!isHarness(topic)) try {
+          const { shareDoctorLine } = await import('../../workflow/skill-share-apply')
+          const share = shareDoctorLine(live.config)
+          checks.push({ section: 'skills', level: share.level, check: 'skill sharing', detail: share.detail })
+        } catch (e) {
+          checks.push({ section: 'skills', level: 'warn', check: 'skill sharing', detail: errText(e) })
+        }
       }
       checks.push(...found)
     }

@@ -1,12 +1,15 @@
 import type { CommandIO } from '../router'
 import { boolFlag, parseCommandArgs, strFlag } from '../../workflow/args'
 import { DEFAULT_LIMIT, MAX_LIMIT, skillsFind } from '../../workflow/skill-find'
-import { skillsAdd, skillsRemove, skillsUpdate } from '../../workflow/skill-install'
+import { loadConfigSync } from '../../engine/config'
+import { readInstalled, skillsAdd, skillsRemove, skillsUpdate } from '../../workflow/skill-install'
+import { isShared } from '../../workflow/skill-share'
+import { skillsScan, skillsShare, skillsUnshare } from '../../workflow/skill-share-apply'
 import { skillsLint, skillsList, skillsNew } from '../../workflow/skills'
 import { emit, processCtx, usageError, warnCwdGone, type WorkflowCtx } from '../../workflow/result'
 
 export const name = 'skills'
-export const summary = 'Lint, list, scaffold, find, install or update skills'
+export const summary = 'Lint, list, scaffold, find, install, update or share skills'
 export const usage = `Usage: buracle skills <subcommand> [--json]
 
   list                      every skill with its source (skills.sources, installed third-party skills
@@ -33,32 +36,51 @@ export const usage = `Usage: buracle skills <subcommand> [--json]
                             (Codex, OpenCode, Oh My Pi) and linked from ~/.claude/skills/<id> (Claude Code).
                             A source with several skills lists them: pick with --skill or take --all.
                             Exit 0 installed · 1 nothing installed · 2 a choice is needed or some failed
-  remove <id>               remove a skill \`add\` installed (its folder and the Claude Code link)
+  remove <id>               remove a skill \`add\` installed (its folder and the Claude Code link), or take back
+                            what \`share\` wrote (the original stays where it is)
   update [<id>] [--force] [--dry-run]
                             re-fetch the git sources of installed skills and reinstall what changed upstream;
-                            a copy with local edits is kept unless --force`
+                            a copy with local edits is kept unless --force
+  scan                      the skills the user put into one harness's skill folder from outside Buracle Stack:
+                            which harnesses have each, which lack it, where a share would write, and the
+                            earlier answer. Skills Buracle Stack ships, \`add\` installed or a plugin provides
+                            are not offered; a project's skills are \`buracle project sync\`'s
+  share <id> [--to <harness>[,<harness>]] [--dry-run] [--force]
+                            share such a skill with the harnesses that lack it (or only those of --to): lint
+                            and audit first, then a copy into ~/.agents/skills and links from the folders that
+                            hold links (Claude Code, AGY CLI), all in the ownership ledger. Never writes over
+                            another skill of the same name. A lint error needs --force
+  share <id> --no           record a no: the session start does not ask again until the skill changes.
+                            The \`skills.share\` setting (ask | off) turns the session-start question off`
 
 export async function runSkills(argv: string[], io: CommandIO, ctx: WorkflowCtx): Promise<number> {
-  const parsed = parseCommandArgs(argv, { strict: 'bool', source: 'string', skill: 'string', all: 'bool', id: 'string', ref: 'string', force: 'bool', 'dry-run': 'bool', 'no-claude-link': 'bool', limit: 'string' })
+  const parsed = parseCommandArgs(argv, { strict: 'bool', source: 'string', skill: 'string', all: 'bool', id: 'string', ref: 'string', force: 'bool', 'dry-run': 'bool', 'no-claude-link': 'bool', limit: 'string', to: 'string', no: 'bool' })
   const [sub, ...rest] = parsed.positional
   const prefix = `buracle skills${sub !== undefined ? ` ${sub}` : ''}`
   const problems = [...parsed.errors]
-  const subs = ['lint', 'list', 'new', 'find', 'add', 'remove', 'update']
+  const subs = ['lint', 'list', 'new', 'find', 'add', 'remove', 'update', 'scan', 'share']
   if (sub === undefined || !subs.includes(sub)) problems.push(sub === undefined ? `missing subcommand (${subs.join(', ')})` : `unknown subcommand '${sub}'`)
-  const only = (flag: string, ...where: string[]) => { if (parsed.flags[flag] !== undefined && (sub === undefined || !where.includes(sub))) problems.push(`--${flag} applies to '${where.map(w => `skills ${w}`).join("' and '")}' only`) }
+  const only = (flag: string, ...where: string[]) => {
+    if (parsed.flags[flag] === undefined || (sub !== undefined && where.includes(sub))) return
+    const names = where.map(w => `'skills ${w}'`)
+    problems.push(`--${flag} applies to ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} only`)
+  }
   only('strict', 'lint')
   only('source', 'new')
   only('skill', 'add')
   only('all', 'add')
   only('id', 'add')
   only('ref', 'add')
-  only('force', 'add', 'update')
-  only('dry-run', 'add', 'update')
+  only('force', 'add', 'update', 'share')
+  only('dry-run', 'add', 'update', 'share')
   only('no-claude-link', 'add')
   only('limit', 'find')
-  if (sub === 'list' && rest.length > 0) problems.push(`unexpected argument '${rest[0]}'`)
-  if ((sub === 'new' || sub === 'add' || sub === 'remove' || sub === 'update') && rest.length > 1) problems.push(`unexpected argument '${rest[1]}'`)
-  if ((sub === 'add' || sub === 'remove') && rest.length === 0) problems.push(sub === 'add' ? 'a source is required (owner/repo, a git URL or a folder)' : 'a skill id is required')
+  only('to', 'share')
+  only('no', 'share')
+  if ((sub === 'list' || sub === 'scan') && rest.length > 0) problems.push(`unexpected argument '${rest[0]}'`)
+  if ((sub === 'new' || sub === 'add' || sub === 'remove' || sub === 'update' || sub === 'share') && rest.length > 1) problems.push(`unexpected argument '${rest[1]}'`)
+  if ((sub === 'add' || sub === 'remove' || sub === 'share') && rest.length === 0) problems.push(sub === 'add' ? 'a source is required (owner/repo, a git URL or a folder)' : 'a skill id is required')
+  if (sub === 'share' && boolFlag(parsed.flags, 'no') && (strFlag(parsed.flags, 'to') !== undefined || boolFlag(parsed.flags, 'force'))) problems.push('--no records a no for every harness; it takes no --to or --force')
   if (sub === 'find' && rest.join(' ').trim() === '') problems.push('say what the skill should do: buracle skills find <need…>')
   let limit: number | undefined
   if (sub === 'find' && strFlag(parsed.flags, 'limit') !== undefined) {
@@ -80,7 +102,17 @@ export async function runSkills(argv: string[], io: CommandIO, ctx: WorkflowCtx)
     }
     return emit(io, io.flags.json, prefix, await skillsAdd(rest[0] as string, opts, ctx))
   }
-  if (sub === 'remove') return emit(io, io.flags.json, prefix, skillsRemove(rest[0]))
+  if (sub === 'remove') {
+    const id = rest[0] as string
+    if (!readInstalled().some(s => s.id === id) && isShared(id)) return emit(io, io.flags.json, prefix, await skillsUnshare(id, ctx))
+    return emit(io, io.flags.json, prefix, skillsRemove(id))
+  }
+  if (sub === 'scan') return emit(io, io.flags.json, prefix, await skillsScan(ctx, loadConfigSync().config))
+  if (sub === 'share') {
+    const to = (strFlag(parsed.flags, 'to') ?? '').split(',').map(s => s.trim()).filter(s => s !== '')
+    const opts = { ...(to.length > 0 ? { to } : {}), no: boolFlag(parsed.flags, 'no'), dryRun: boolFlag(parsed.flags, 'dry-run'), force: boolFlag(parsed.flags, 'force') }
+    return emit(io, io.flags.json, prefix, await skillsShare(rest[0], opts, ctx, loadConfigSync().config))
+  }
   if (sub === 'update') return emit(io, io.flags.json, prefix, await skillsUpdate(rest[0], { force: boolFlag(parsed.flags, 'force'), dryRun: boolFlag(parsed.flags, 'dry-run') }, ctx))
   return emit(io, io.flags.json, prefix, skillsLint(rest, boolFlag(parsed.flags, 'strict'), ctx))
 }

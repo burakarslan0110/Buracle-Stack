@@ -19,7 +19,7 @@ export interface BuracleConfig {
   checkers: { enabled: boolean, languages: string[] }
   memory: { ui: { autostart: boolean }, exclude: string[] }
   statusline: { style: 'buracle' | 'full' | 'compact', emoji: boolean }
-  skills: { sources: Array<{ name: string, path?: string, git?: string, ref?: string }>, autoload: boolean }
+  skills: { sources: Array<{ name: string, path?: string, git?: string, ref?: string }>, autoload: boolean, share: 'ask' | 'off' }
   update: { minReleaseAgeDays: number }
   permissions: { bypass: boolean, enforce: boolean }
   agents: { teams: boolean }
@@ -53,7 +53,7 @@ export function defaultConfig(): BuracleConfig {
       exclude: [],
     },
     statusline: { style: 'buracle', emoji: true },
-    skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], autoload: true },
+    skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], autoload: true, share: 'ask' },
     update: { minReleaseAgeDays: 0 },
     permissions: { bypass: true, enforce: true },
     agents: { teams: true },
@@ -144,6 +144,7 @@ const CONFIG_SCHEMA: Schema = {
           of: { t: 'obj', optional: ['path', 'git', 'ref'], fields: { name: nonEmpty, path: nonEmpty, git: nonEmpty, ref: nonEmpty } },
         },
         autoload: bool,
+        share: { t: 'enum', values: ['ask', 'off'] },
       },
     },
     update: { t: 'obj', fields: { minReleaseAgeDays: count(0) } },

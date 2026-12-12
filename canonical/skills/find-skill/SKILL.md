@@ -10,7 +10,7 @@ description: >-
 when_to_use: >-
   "is there a skill for X", "find a skill that does X", "install the X skill", "add a skill for
   X", a recurring task that no skill in `buracle skills list` covers, "update my skills", "remove
-  the X skill".
+  the X skill", "share the X skill with my other agents", a session note about skill sharing.
 invocation: implicit
 argument-hint: "<what the skill should do | owner/repo[/path] | skill id>"
 mcp: [buracle-memory, web-search, grep]
@@ -107,6 +107,21 @@ the user cares about (license, a paid API, a heavy toolchain). Otherwise choose.
 - `buracle skills remove <id>` removes a skill Buracle Stack installed, with its Claude Code link.
 - A skill that belongs in the Buracle Stack repository itself (the user wants to edit and version it) is
   a job for the `new-skill` skill after it is installed: copy, then adapt.
+
+## Sharing a skill from one harness
+
+A skill the user put into one harness's folder by hand (`~/.claude/skills/<id>`, say) is offered to
+the harnesses that lack it. When a session starts with a "skill sharing" note, ask the user once per
+skill it names: say where it is, where it would go and the audit result, then run the command the
+note gives. Share nothing without their yes.
+
+- `buracle skills scan` lists such skills, who has each and who lacks it; skills Buracle Stack ships,
+  `skills add` installed or a plugin provides are not offered. A project's skills belong to
+  `buracle project sync`.
+- `buracle skills share <id>` lints and audits, then copies into `~/.agents/skills` and links from the
+  folders that hold links. The original stays put and nothing is written over another skill.
+- `buracle skills share <id> --no` records a no; it is asked again only when the skill changes.
+  `buracle skills remove <id>` takes a share back.
 
 ## Done when
 

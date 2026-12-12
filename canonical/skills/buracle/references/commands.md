@@ -189,7 +189,7 @@ buracle project check [--json]
 
 ## skills
 
-Lint, list, scaffold, find, install or update skills
+Lint, list, scaffold, find, install, update or share skills
 
 ```text
 buracle skills <subcommand> [--json]

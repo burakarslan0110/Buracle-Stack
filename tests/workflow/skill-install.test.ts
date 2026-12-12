@@ -224,7 +224,7 @@ describe('skills add, remove, update', () => {
       expect(io.err()).toContain('a source is required')
       const io2 = memIO(false)
       expect(await runSkills(['list', '--force'], io2, c)).toBe(1)
-      expect(io2.err()).toContain("--force applies to 'skills add' and 'skills update' only")
+      expect(io2.err()).toContain("--force applies to 'skills add', 'skills update' and 'skills share' only")
       const io3 = memIO(false)
       expect(await runSkills(['remove'], io3, c)).toBe(1)
       const repo = await skillsRepo(root)

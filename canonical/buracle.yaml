@@ -47,6 +47,8 @@ skills:
   # Name the fitting domain skill (testing-quality, security-engineering, ...) from the prompt and the files the
   # session edits, once per skill and session. false: the agent picks skills from their descriptions only.
   autoload: true
+  # ask: a session start asks once about each skill added to one harness from outside Buracle Stack; off: never asks
+  share: ask
 
 update:
   minReleaseAgeDays: 0

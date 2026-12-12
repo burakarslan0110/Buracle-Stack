@@ -22,7 +22,8 @@ export const usage = `Usage: buracle uninstall [--purge-state] [--dry-run] [--ye
 Removes only what the ownership ledger proves Buracle Stack wrote and that still holds
 Buracle Stack's content. Values you changed are kept and reported; values that were
 already yours before Buracle Stack (adopted) are left in place, and so are the keys
-you added to config.yaml. A harness adapter's own uninstall plan
+you added to config.yaml. Skills \`buracle skills share\` copied or linked go with it;
+the user's originals stay. A harness adapter's own uninstall plan
 runs first (e.g. \`omp plugin uninstall buracle-omp\`); commands that a committed
 transaction ran (e.g. \`claude plugin install\`) are then undone with their
 recorded undo command, once. Then each harness's files and keys are removed in

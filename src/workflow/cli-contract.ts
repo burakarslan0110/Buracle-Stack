@@ -14,7 +14,7 @@ export const SKILL_COMMANDS: Readonly<Record<string, CommandSpec>> = {
   'review-scope': { subs: null },
   lanes: { subs: ['brief'] },
   project: { subs: ['sync', 'check'] },
-  skills: { subs: ['lint', 'list', 'new', 'find', 'add', 'remove', 'update'] },
+  skills: { subs: ['lint', 'list', 'new', 'find', 'add', 'remove', 'update', 'scan', 'share'] },
   rules: { subs: ['lint'] },
   mem: { subs: ['search', 'get', 'write', 'update', 'remember', 'status', 'context', 'capture', 'finalize', 'doctor', 'ui', 'backup', 'restore'] },
   usage: { subs: null },

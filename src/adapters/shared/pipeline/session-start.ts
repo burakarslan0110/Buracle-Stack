@@ -3,6 +3,7 @@ import type { NoticeTexts } from '../../../core/notices'
 import { readJsonSafeSync } from '../../../engine/fsx'
 import { resetLedger } from '../../../workflow/ledger'
 import { loadState, profileGuard, sessionMaint } from '../../../workflow/session-store'
+import { sessionShareNote } from '../../../workflow/skill-share'
 import { canonicalDir } from '../../../workflow/workspace'
 import { noticesOff, runtimeVersion, startupNotices } from '../notices'
 import { assetsOptions, assetsSessionStart } from '../project-assets'
@@ -56,8 +57,8 @@ export async function compactRestore(input: Pick<SessionStartInput, 'sessionId' 
 
 /**
  * sessionStart: the session record and the usage ledger (H14, H24), the memory UI, the workspace (H21), project
- * assets (H28), the capability card (H15), the restore after a compaction (H07), release notices and the profile
- * guard (H17), the memory index (H13) and session maintenance (H16). A subagent's context is the workspace note alone.
+ * assets (H28), the capability card (H15), the restore after a compaction (H07), release notices, the skill-sharing
+ * question and the profile guard (H17), the memory index (H13) and session maintenance (H16). A subagent's context is the workspace note alone.
  */
 export async function sessionStart(input: SessionStartInput, d: PipelineDeps & SessionStartPorts): Promise<SessionStartResult> {
   const { harness: H, sessionId: sid, cwd, source, now } = input
@@ -88,7 +89,10 @@ export async function sessionStart(input: SessionStartInput, d: PipelineDeps & S
     const r = readJsonSafeSync<unknown>(d.ctx.paths.runtimeConfigFile())
     return profileGuard(H, r.ok ? r.value : undefined, d.hostEnv ?? d.env)
   })
-  const before = [profile !== undefined ? d.profileNote?.(profile) ?? '' : '', restored, notice?.model ?? '', workspace, assets, ...(d.extraContext ?? [])]
+  // A skill the user added to one harness from outside Buracle Stack: the agent asks once whether to share it.
+  const shareOff = source !== 'startup' || (d.hostEnv ?? d.env)['BURACLE_MEMORY_RUNNER'] === '1'
+  const shareNote = shareOff ? '' : await d.step('H17 skill sharing', '', () => sessionShareNote({ setting: d.ctx.config.skills?.share, now, repoRoot: d.ctx.repoRoot, config: d.ctx.config }))
+  const before = [profile !== undefined ? d.profileNote?.(profile) ?? '' : '', restored, notice?.model ?? '', shareNote, workspace, assets, ...(d.extraContext ?? [])]
   const room = CONTEXT_BUDGET_BYTES - byteLength([...before, card].filter(s => s.trim() !== '').join('\n\n')) - 64
   const memory = room <= 400 || memoryOff(d) ? '' : await d.step('H13 memory context', '', async () => {
     const text = (await (await d.memory('contextText'))?.({ cwd, harness: H, nowMs: now, maxBytes: room }))?.trim() ?? ''
