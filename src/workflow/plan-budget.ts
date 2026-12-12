@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
+import { BUDGETS, judgeRoundCap, type Budget } from '../core/plan/budget'
 import type { PlanType } from '../core/plan/format'
 import type { SessionState } from '../core/plan/state'
 import { loadConfigSync } from '../engine/config'
@@ -14,26 +15,7 @@ import { normalizeSize, type PlanInfo, type RunSize } from './plan-file'
  * it survives a new session) records when the run started, the phases it entered, the time it spent paused, the
  * full-check runs and the review launches. Limits only warn: the way out of a spent budget is the existing pause.
  */
-export interface Budget {
-  /** Active hours: wall time since registration, minus the time the run was paused. */
-  hours: number
-  tasks: number
-  waves: number
-  /** Full suite, type check and build together: once per wave, once on the final tree, once after a merge onto a moved base. */
-  fullChecks: number
-  /** Review launches (`buracle plan review start`), second opinions not counted. */
-  reviews: number
-  /** plan-build loops from verify back to implement (`iterations`). */
-  fixRounds: number
-  /** goal-build judge rounds (`rounds`). */
-  judgeRounds: number
-}
-
-export const BUDGETS: Readonly<Record<RunSize, Budget>> = {
-  small: { hours: 2, tasks: 6, waves: 1, fullChecks: 3, reviews: 2, fixRounds: 1, judgeRounds: 2 },
-  standard: { hours: 6, tasks: 16, waves: 3, fullChecks: 5, reviews: 3, fixRounds: 1, judgeRounds: 3 },
-  large: { hours: 12, tasks: 30, waves: 5, fullChecks: 7, reviews: 4, fixRounds: 2, judgeRounds: 4 },
-}
+export { BUDGETS, type Budget }
 
 export interface RunTally {
   v: 1
@@ -50,6 +32,11 @@ const PHASES_MAX = 60
 
 export function defaultSize(): RunSize {
   try { return normalizeSize(loadConfigSync().config.plan.size) ?? 'standard' } catch { return 'standard' }
+}
+
+/** The judge-round cap the workflow band shows for a run file (its size, else plan.size). */
+export function roundCapOf(planText: string | undefined): number {
+  return judgeRoundCap(planText, defaultSize())
 }
 
 export function sizeOf(info: Pick<PlanInfo, 'size'> | undefined): { size: RunSize, from: 'plan' | 'config' } {

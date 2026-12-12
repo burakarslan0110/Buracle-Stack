@@ -406,6 +406,7 @@ async function refreshBand($: EngineInterface, S: ModState, force = false): Prom
     }
     const planText = state.plan !== undefined ? await readText($, state.plan.path) : undefined
     if (planText !== undefined) files.planText = planText
+    files.roundCap = Core.judgeRoundCap(planText, rt.cfg.plan.size)
     const prev = await read($, BAND)
     const next = Core.bandRefresh(prev, files)
     if (force || Core.bandChanged(prev, next)) await update($, BAND, cur => Core.bandRefresh(cur, files))

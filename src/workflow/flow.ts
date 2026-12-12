@@ -10,7 +10,7 @@ import type { PlanStatus, PlanType } from '../core/plan/format'
 import { atomicWriteSync, readJsonSafeSync, readTextSync } from '../engine/fsx'
 import { log } from '../engine/log'
 import { sessionDir } from '../engine/paths'
-import { updateTally, withPhase } from './plan-budget'
+import { roundCapOf, updateTally, withPhase } from './plan-budget'
 import { fail, ok, sessionJson, type CmdResult, type WorkflowCtx } from './result'
 import type { ResolvedSession } from './session-store'
 import { loadState } from './session-store'
@@ -144,7 +144,8 @@ export function bandInputFor(h: Harness, sid: string, nowMs: number, foldAfterSe
   const state = loadState(h, sid)
   if (state.plan !== undefined) {
     const text = readTextSync(state.plan.path)
-    const plan = bandPlanOf(state, text.ok ? text.value : undefined)
+    const planText = text.ok ? text.value : undefined
+    const plan = bandPlanOf(state, planText, roundCapOf(planText))
     if (plan !== undefined) input.plan = plan
   }
   const it = state.interaction

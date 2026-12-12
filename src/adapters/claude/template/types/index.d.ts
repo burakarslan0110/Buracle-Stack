@@ -31,6 +31,7 @@ export type BandPlan = {
   total: number
   current?: string
   rounds?: number
+  roundCap?: number
   criteria?: BandCriterion[]
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { parseFrontmatter, renderScalar, type FmData } from '../core/frontmatter'
+import { normalizeSize, type RunSize } from '../core/plan/budget'
 import { parsePlan, type PlanStatus, type PlanType } from '../core/plan/format'
 import { atomicWriteSync } from '../engine/fsx'
 
@@ -37,15 +38,7 @@ export interface PlanInfo {
   problems: string[]
 }
 
-export const RUN_SIZES = ['small', 'standard', 'large'] as const
-export type RunSize = typeof RUN_SIZES[number]
-
-export function normalizeSize(x: unknown): RunSize | undefined {
-  if (typeof x !== 'string') return undefined
-  const l = x.trim().toLowerCase()
-  return (RUN_SIZES as readonly string[]).includes(l) ? l as RunSize : undefined
-}
-
+export { RUN_SIZES, normalizeSize, type RunSize } from '../core/plan/budget'
 export function normalizeStatus(x: unknown): PlanStatus | undefined {
   if (typeof x !== 'string') return undefined
   const u = x.trim().toUpperCase().replace(/[\s-]+/g, '_')

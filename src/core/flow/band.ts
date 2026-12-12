@@ -22,6 +22,8 @@ export interface BandPlan {
   total: number
   current?: string
   rounds?: number
+  /** The judge-round cap of the run's size, passed in by the caller (`judgeRoundCap`). */
+  roundCap?: number
   criteria?: BandCriterion[]
 }
 
@@ -53,6 +55,7 @@ export interface BandView {
   phases: BandPhaseView[]
   progress?: { done: number; total: number; unit: 'tasks' | 'criteria' | 'steps' }
   round?: number
+  roundCap?: number
   criteria?: BandCriterion[]
   current?: string
   agents: string[]
@@ -62,6 +65,7 @@ export interface BandView {
   endedAt?: number
 }
 
+/** The cap shown when the plan carries none (a band state saved before run sizes). */
 export const BUILD_MAX_ROUNDS = 4
 
 const STATUS_TEXT: Readonly<Record<BandStatus, string>> = {
@@ -88,7 +92,7 @@ function planApproved(state: SessionState): boolean {
   return state.approvals?.planApprovedAt !== undefined || s === 'APPROVED' || s === 'IN_PROGRESS' || s === 'COMPLETE' || s === 'VERIFIED'
 }
 
-export function bandPlanOf(state: SessionState | undefined, planText: string | undefined): BandPlan | undefined {
+export function bandPlanOf(state: SessionState | undefined, planText: string | undefined, roundCap?: number): BandPlan | undefined {
   const b = state?.plan
   if (state === undefined || b === undefined) return undefined
   const out: BandPlan = { path: b.path, type: b.type, status: b.status, phase: b.phase, approved: planApproved(state), since: b.registeredAt, done: 0, total: 0 }
@@ -102,6 +106,7 @@ export function bandPlanOf(state: SessionState | undefined, planText: string | u
     if (open !== undefined) out.current = flowText(`Task ${open.n}${open.title !== '' ? `: ${open.title}` : ''}`, 120)
     if (typeof p.header.rounds === 'number') out.rounds = p.header.rounds
     if (b.type === 'Build') {
+      if (roundCap !== undefined && Number.isInteger(roundCap) && roundCap > 0) out.roundCap = roundCap
       const c = criteriaOf(planText)
       if (c.length > 0) out.criteria = c
     }
@@ -161,7 +166,10 @@ export function bandView(i: BandInput): BandView {
     if ((phaseId === 'judge' || phaseId === 'verify' || phaseId === 'handback') && matched.criteria !== undefined) {
       view.progress = { done: matched.criteria.filter(c => c.status === 'pass').length, total: matched.criteria.length, unit: 'criteria' }
     } else if (matched.total > 0) view.progress = { done: matched.done, total: matched.total, unit: 'tasks' }
-    if (phaseId === 'build' || phaseId === 'judge') view.round = (matched.rounds ?? 0) + 1
+    if (phaseId === 'build' || phaseId === 'judge') {
+      view.round = (matched.rounds ?? 0) + 1
+      if (matched.roundCap !== undefined) view.roundCap = matched.roundCap
+    }
     if (matched.criteria !== undefined) view.criteria = matched.criteria
   } else if (matched !== undefined && (phaseId === 'implement' || phaseId === 'verify') && matched.total > 0) {
     view.progress = { done: matched.done, total: matched.total, unit: 'tasks' }
@@ -232,7 +240,8 @@ function progressText(v: BandView, g: Glyphs, bar: boolean): string {
 
 function roundText(v: BandView): string {
   if (v.round === undefined) return ''
-  return v.round <= BUILD_MAX_ROUNDS ? ` R${v.round}/${BUILD_MAX_ROUNDS}` : ` R${v.round}`
+  const cap = v.roundCap ?? BUILD_MAX_ROUNDS
+  return v.round <= cap ? ` R${v.round}/${cap}` : ` R${v.round}`
 }
 
 function glyphOf(state: BandPhaseView['state'], v: BandView, g: Glyphs): string {

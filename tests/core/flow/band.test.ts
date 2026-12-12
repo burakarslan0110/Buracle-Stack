@@ -3,6 +3,7 @@ import type { BandInput, BandPlan, BandView } from '../../../src/core/flow/band'
 import { bandPlanOf, bandRows, bandSummary, bandText, bandView, criteriaOf, resumeSuggestion } from '../../../src/core/flow/band'
 import type { FlowRecord } from '../../../src/core/flow/record'
 import { flowEnd, flowPhase, flowStart, flowStep } from '../../../src/core/flow/record'
+import { judgeRoundCap } from '../../../src/core/plan/budget'
 import { emptyState } from '../../../src/core/plan/state'
 import { textWidth } from '../../../src/core/status/format'
 import { renderPlainLines } from '../../../src/core/status/render'
@@ -74,6 +75,19 @@ describe('bandView', () => {
     const wide = lines(v, 140).join('\n')
     expect(wide).toContain('R2/4')
     expect(wide).toContain('C1✓ C2✗ C3○ C4★○')
+  })
+
+  test('the round shows the judge-round cap of the run size: the file\'s size, else the default passed in', () => {
+    const state = { ...emptyState(), plan: { path: '/repo/docs/goal-build/g.md', slug: 'g', status: 'IN_PROGRESS' as const, type: 'Build' as const, phase: 'implement' as const, registeredAt: T } }
+    const file = (size?: string) => ['---', 'created: 2026-10-09', 'status: IN_PROGRESS', 'approved: true', 'worktree: false', 'type: Build', 'rounds: 1', ...(size !== undefined ? [`size: ${size}`] : []), '---', '# Offline mode', '', '## Tasks', '', '### Task 1: Queue', '', '**Objective:** Queue writes.', '', '- [x] Task 1 done', ''].join('\n')
+    const shown = (text: string, defaultSize: string) => {
+      const p = bandPlanOf(state, text, judgeRoundCap(text, defaultSize))
+      return lines(view({ flow: flow('goal-build', 'judge'), ...(p !== undefined ? { plan: p } : {}) }), 140).join('\n')
+    }
+    expect(shown(file('small'), 'large')).toContain('R2/2')
+    expect(shown(file(), 'large')).toContain('R2/4')
+    expect(shown(file(), 'standard')).toContain('R2/3')
+    expect(shown(file(), 'nonsense')).toContain('R2/3')
   })
 
   test('fix takes its phases from the flow record alone', () => {
