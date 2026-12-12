@@ -1,36 +1,37 @@
 # Implement phase
 
-Outcome: every task ticked with its DoD proven, full checks green, status COMPLETE, and verification started in the same run. You do not stop to check in with the user; the stop guard keeps the run alive until VERIFIED.
+Outcome: every task ticked with its DoD proven, the full checks green once per wave, status COMPLETE, and verification started in the same run. You do not stop to check in with the user; the stop guard keeps the run alive until VERIFIED.
 
 ## I0. Setup (also the resume point after a compaction)
 
 1. `buracle plan status --json`. Confirm the plan is approved. If it is not, go back to the plan reference: never write production code for an unapproved plan. If `phase` is not `implement`, run `buracle plan set phase implement`.
-2. Mark the phase: `buracle flow phase implement`. Re-read the whole plan file.
+2. Mark the phase: `buracle flow phase implement`. Re-read the whole plan file once. In the task loop, read only the card of the task you work on.
 3. Worktree runs (`worktree: true` in the frontmatter): `buracle worktree detect --json`. If you are not inside it, find it with `buracle worktree status --json`, or create it with `buracle worktree create <slug> --json` if it does not exist. All edits and commands happen under that path. The plan file stays at its registered path; keep ticking boxes there.
    - **If create or detect fails**, read the `error` code in its JSON (`path_in_use`, `path_exists`, `branch_checked_out`, `inside_worktree`, `locked`, …), fix what it names and retry once. Still failing: `buracle plan pause --kind decision --reason "<code>: <message>"` and ask: fix it by hand / switch to a new branch (`buracle worktree branch <slug> --json`, then `buracle plan set worktree false` and the `## Assumptions` isolation line from [plan.md](plan.md) P9) / stop. Never edit in the main checkout while the plan says `worktree: true`.
    - Branch runs (the `## Assumptions` isolation line names a new branch): compare `git branch --show-current` with the branch on that line. Same branch: carry on. Another branch: `git switch <that branch>` (commit or stash first if git refuses). Do not re-run `buracle worktree branch` for this: without this session's plan binding it cannot tell the run's branch apart and creates a new `-2` branch.
 4. `buracle plan set status IN_PROGRESS` unless it already is.
 5. Your todo tool: one item per unticked task, in plan order. The plan stays authoritative; the todo list is your working view of it.
 
-## I1. Task loop
+## I1. Waves and the task loop
 
-Repeat for each unticked task, in order. When 2 or more unticked tasks have no file in common and wait for no unfinished task, run them as lanes instead (SKILL.md, *Lanes and documents*): each lane runs steps 2 to 8 in its own worktree and commits there; you squash-merge each lane branch with git, run the full checks after every merge, then do step 9 for its tasks. A lane whose worktree cannot be created does not start: run its tasks yourself, in order. Never run an editing lane in the shared checkout. The tasks that remain follow the loop below.
+A wave is the group of tasks the `Waves:` line of `## Approach` names; a plan without the line is one wave. Work wave by wave. When 2 or more unticked tasks of a wave have no file in common, run them as lanes (SKILL.md, *Lanes and documents*): each lane runs steps 2 to 7 in its own worktree and commits there; you squash-merge each lane branch with git, then do step 8 for its tasks. A lane whose worktree cannot be created does not start: run its tasks yourself, in order. Never run an editing lane in the shared checkout.
 
-1. Mark the task in progress in your todo tool and re-read its card.
+For each unticked task:
+
+1. Mark the task in progress in your todo tool and read its card.
 2. Prepare with the routed tools: codegraph for callers of anything shared you will change (they must keep working), context7 for every library call you will write, semble `find_related` for the local pattern to follow.
-3. **RED.** Write the test for the first DoD behavior and run only that test. It must fail because the behavior is missing, not because of a typo, an import error or a wrong path. Keep the key failing line.
-4. **GREEN.** Write the smallest code that makes it pass. Run the test, then the tests of every module you touched.
-5. **Refactor** names and duplication while green, then re-run the same tests. On a hot path (a request handler, a render, a polling loop, a CLI inner loop), check that expensive work (parsing, I/O, serialization, a heavy import) does not repeat while its input is unchanged.
-6. Repeat steps 3 to 5 for the remaining DoD behaviors.
-7. **Prove.** Run the task's `Verify:` command. If the task changes something you can run (a CLI, an endpoint, a page), exercise it once for real now instead of leaving everything to verification.
-8. **Diagnostics.** Fix type and lint errors in touched files; Buracle Stack's edit checker may already have reported them.
-9. **Tick.** Change the task's line to `- [x] Task N done` immediately and complete its item in your todo tool. In a worktree run, commit the task on the worktree branch: `git add <task files>` and `git commit -m "task N: <title>"`. Outside a worktree, commit only if the user asked for commits.
-10. Move to the next task without checking in.
+3. **RED**, when the card's `New test:` names a behavior: write that test at the entry point the card names and run only that test. It must fail because the behavior is missing, not because of a typo, an import error or a wrong path. Keep the key failing line. `New test: none`: skip RED and GREEN and produce the evidence the card names instead.
+4. **GREEN.** Write the smallest code that makes it pass. Run the test, then the tests of the modules you touched, nothing wider.
+5. **Prove.** Run the task's `Verify:` command and record its result in `## Evidence`. This row stands for the task from now on; verification does not run it again unless a later change touches the task's files.
+6. **Diagnostics.** Fix type and lint errors in the touched files; Buracle Stack's edit checker may already have reported them.
+7. **Tick.** Change the task's line to `- [x] Task N done` immediately and complete its item in your todo tool. In a worktree run, commit the task on the worktree branch: `git add <task files>` and `git commit -m "task N: <title>"`. Outside a worktree, commit only if the user asked for commits.
+8. Move to the next task without checking in.
 
-Exceptions:
+**End of a wave.** After the wave's last task (and the merge of its last lane), run the full checks once: the full test suite, the type check, lint and the build. Run `buracle plan budget --full-check` to count the run. Fix what you broke and re-run only the checks that failed. A check that takes long (a slow end-to-end suite, a release build) does not run here: it runs once, on the final tree, in verification.
 
-- **Nothing testable** (the DoD says so: config, docs, pure wiring): skip RED and GREEN and produce the evidence the DoD names instead.
-- **User action task:** `buracle plan pause --kind manual --reason "<exactly what the user must do>"`, then ask with your structured-question tool (or in plain text, ending the turn). When the user confirms ("done", "finished", in any language), check the result yourself, run `buracle plan resume`, tick the task and continue.
+A failure counts as pre-existing only if you reproduce it on the base revision (the base branch, or `HEAD` when your changes are uncommitted) in a throwaway checkout: `git worktree add --detach "${TMPDIR:-/tmp}/base-<slug>" <base>`, run the same command there, then `git worktree remove --force` that path. Record it under `## Deviations` and leave it alone.
+
+**User action task:** `buracle plan pause --kind manual --reason "<exactly what the user must do>"`, then ask with your structured-question tool (or in plain text, ending the turn). When the user confirms ("done", "finished", in any language), check the result yourself, run `buracle plan resume`, tick the task and continue.
 
 ## I2. When reality differs from the plan
 
@@ -52,16 +53,15 @@ The task loop applies with these overrides:
 
 - **Task 1 stops at RED.** It leaves a test that fails on the unfixed code with the Actual symptom from the behavior contract, and writes no production code. Record the proof under `## RED Evidence` (the command and the key failing lines), then tick the task. Verification relies on that record.
 - **Task 2 turns it GREEN** by changing code at the root cause the plan names. If you find the cause elsewhere, that is a material deviation: pause and ask, because the approval was given for a different cause.
-- **Task 3 is the quality gate:** full suite, type check, lint, build, and the original reproduction from the plan.
-- **No exemptions.** The "nothing testable" exception does not apply to bugfix plans. The only exception is one the approved plan already documents (a test that is technically impossible).
-- **Scope of test runs:** Tasks 1 and 2 run scoped tests only; the full suite belongs to Task 3.
+- **Task 3 is the quality gate and the plan's one wave run:** the full checks and the original reproduction from the plan. Tasks 1 and 2 run scoped tests only.
+- **No exemptions.** `New test: none` does not apply to bugfix plans. The only exception is one the approved plan already documents (a test that is technically impossible).
 - Remove every `BURACLE-DEBUG` line before ticking Task 2.
 
 ## I5. Finish the implementation
 
 1. `buracle plan status --json` must show every task done.
 2. `buracle plan audit --json` compares the tasks' Files with the diff (codes in [verify.md](verify.md) V0). Clear every warning: do the missing work, or add the path to its task's Files with a `## Deviations` line, or leave out a path the user changed and say so. Every `## Inventory` row must name a ticked task or a reason for dropping it.
-3. Run the full test suite, the type check, lint and the build once. Fix what you broke. A failure counts as pre-existing only if you reproduce it on the base revision (the base branch, or `HEAD` when your changes are uncommitted) in a throwaway checkout: `git worktree add --detach "${TMPDIR:-/tmp}/base-<slug>" <base>`, run the same command there, then `git worktree remove --force` that path. Record it under `## Deviations` and leave it alone.
+3. The last wave's full checks cover this tree when no file changed after them. Otherwise run the checks the later changes touch.
 4. `buracle plan complete` (status COMPLETE).
 5. `buracle plan set phase verify`.
 6. Continue in the same run with [verify.md](verify.md) for a Feature plan or [bugfix-verify.md](bugfix-verify.md) for a Bugfix plan.

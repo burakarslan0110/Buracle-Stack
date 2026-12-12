@@ -33,6 +33,7 @@ A task is done when evidence shows the changed behavior works where it will be u
 | Data or migrations | Run against a disposable copy; check rows, constraints and the way back |
 | Docs only | Every command, path and example in the changed text is correct |
 
+- Prove each thing once. A recorded result stands until a file it covers changes; re-run a check only after such a change, and let one final run cover several fixes together. A check that takes long runs once, on the final tree.
 - Read the output, not just the exit code. A green run that skipped tests, matched nothing or printed errors is not a pass. When you narrow long output, keep the pass, fail and skip counts and every failure or error with its message, never just a tail.
 - Never present an unrun check as passed. The final report keeps three things apart: what you verified (command → result), what you only infer from it, and what is not verified, with the reason.
 - A unit test with mocks proves the logic around the mock, not the connection, the packaging or the remote service the mock stands for. Prove those on the real thing, or list them as not verified.
@@ -45,12 +46,12 @@ A task is done when evidence shows the changed behavior works where it will be u
 
 - Test behavior through public entry points, not internals. Extend existing test files, fixtures and helpers before adding new scaffolding.
 - Never add an API, flag, export or branch to production code only so a test can reach it; test through what callers already use.
-- Be proportionate: cover the behavior you changed and its important edge and error cases. No tests for trivial pass-throughs; no coverage targets unless the repo enforces them.
+- Be proportionate: a test goes where behavior changes at a public entry point, one per behavior and its important edge and error cases. No test per task or per file by rote, and none for unchanged behavior, a constant, text or a trivial pass-through; no coverage targets unless the repo enforces them.
 - For a bug, first write a test that reproduces it and fails (when practical), then fix until it passes. It must fail for the reason the bug names, not an import or setup error. When the fix already exists, prove that the test catches the bug in a throwaway checkout or worktree, or by undoing the fix once with the edit tools and restoring it, never by discarding work.
 - Derive expected values from the requirement or from independent reasoning, never from the code under test. Don't assert on source text, log wording, or mocks of the unit being tested.
 - A new test must fail for a plausible defect in the behavior it covers. When you are not sure it would, run a mutation check: break that code on purpose once (a wrong value, a skipped branch or side effect), watch the test fail, then restore the code.
 - Keep tests deterministic and isolated: temp directories, controlled time and randomness, no live network, no user config or home directory.
-- Iterate with the narrowest relevant tests. Before declaring done, run the full suite plus typecheck and lint once, when the project has them and they finish in reasonable time.
+- Iterate with the narrowest relevant tests: the ones the change affects. Before declaring done, run the full suite plus typecheck and lint once, on the final tree.
 - Never delete, skip or loosen a failing test to get green. If the test is wrong, fix it and say why.
 
 ## Change discipline

@@ -37,26 +37,26 @@ Mark the phase: `buracle flow phase verify`.
    Return only your JSON report.
    ```
 
-4. Prove each layer and record it in `## Evidence` (Layer | Command or method | Result), every command as the command plus `pass` or `fail`, never as prose. A layer you cannot run goes under `## Unverified` with the reason and the risk it leaves, never into `## Evidence` as passed.
+4. Prove each layer once and record it in `## Evidence` (Layer | Command or method | Result), every command as the command plus `pass` or `fail`, never as prose. A layer you cannot run goes under `## Unverified` with the reason and the risk it leaves, never into `## Evidence` as passed.
 
    | Layer | Required evidence |
    |---|---|
    | Criteria | the last judge round, every row ruled |
-   | Tests | the full suite |
-   | Static checks | types, lint, build |
+   | Tests | the full suite, once, on the final tree |
+   | Static checks | types, lint, build, in the same run |
    | Sweeps | the least-that-works and shortcut sweeps below |
    | Runs at all | start the program and read its logs for errors; run the primary path with real input; where it processes external data, fetch that data independently and compare |
    | User paths | for a UI, a browser walk with chrome-devtools for each user-facing flow, console clean, on the target `## Live Target` names (the *Browser automation* path rule has the details); for a CLI or API, the same paths at the command or endpoint. Cover the edges too: empty, invalid, stale, error, boundary |
    | Review | changes-review collected and triaged |
    | Docs | README, help text or docs updated for every changed behavior, or "no doc impact" |
-   | Regression | the full suite again after the last fix |
+   | Long checks | the slow checks the rounds deferred (an end-to-end suite, a release build), once |
 
    Sweeps over the changed files:
    - **Least that works:** an abstraction with one implementation, a dependency the standard library already covers, configuration for a value that never changes, boilerplate nobody asked for: remove it.
    - **Shortcuts:** `rg -n '(#|//) ?SHORTCUT:' <changed files>`. Every marker this run added names its ceiling and the trigger for upgrading it; list the open ones in the report.
    - **Size:** a changed production file over 800 lines is worth a split; over 1000, flag it in the report.
 
-5. Review triage (the second opinion's findings too, collected first): check each finding against the code. In-scope findings (paths in `## Files Touched`) at `must_fix` or `should_fix` get fixed; then re-assert the live target's identity, re-run the affected layers and re-judge the criteria they touch. A finding on a file outside the ledger is mention-only, whatever its severity: list it under `## Follow-ups` and never fix it in this run (it may be the user's own edit). The one exception is a file this run changed but did not record: add it to `## Files Touched`, then triage the finding. Record declined findings with the reason under `## Review Notes`. A `failed` truth blocks the done outcome until fixed; settle each `unverified` truth with a row from `## Evidence`, or list it under `## Unverified`. A fix that added a function, an API or a code path gets one scoped re-review (`changed_files` = the fixed files). Then `buracle plan review done --role changes --verdict <verdict>`; `buracle plan verify` warns when a reviewed file changes afterwards.
+5. Review triage (the second opinion's findings too, collected first): check each finding against the code. In-scope findings (paths in `## Files Touched`) at `must_fix` or `should_fix` get fixed; then re-assert the live target's identity, run the tests that cover the fixes and re-judge the criteria they touch. The Tests and Static checks layers run once, after the last fix (`buracle plan budget --full-check`). A finding on a file outside the ledger is mention-only, whatever its severity: list it under `## Follow-ups` and never fix it in this run (it may be the user's own edit). The one exception is a file this run changed but did not record: add it to `## Files Touched`, then triage the finding. Record declined findings with the reason under `## Review Notes`. A `failed` truth blocks the done outcome until fixed; settle each `unverified` truth with a row from `## Evidence`, or list it under `## Unverified`. Only a fix that added a function, an API or a code path gets one scoped re-review (`changed_files` = the fixed files), while the budget has a review launch left. Then `buracle plan review done --role changes --verdict <verdict>`; `buracle plan verify` warns when a reviewed file changes afterwards.
 6. The user's notes on the changed lines: `buracle plan notes --kind code --json` (add `--slug <slug>` in a worktree run). Fix each open note on a path in `## Files Touched`, re-run the layers it affects, re-judge the criteria it touches, and mark it with `buracle plan notes --done <id>[,<id>]`; a note on any other file goes into the report as a question. This runs before the worktree merge in phase 7, which removes the worktree the notes point at. No notes is never an approval.
 7. Write `## Unverified`: every check that could not run, the reviewer that did not answer, the layer the profile skipped, each with its reason. "None." is valid when it is true. Then walk the layer table once more: each layer has a row in `## Evidence` or in `## Unverified`. `buracle plan verify` checks the verdicts and that `## Unverified` exists; this walk is yours.
 
@@ -67,7 +67,7 @@ Mark the phase: `buracle flow phase handback`.
 | Outcome | When |
 |---|---|
 | done | every criterion passes and verification is complete |
-| round limit | four judge rounds used and criteria still fail |
+| round limit | the size's judge rounds used and criteria still fail |
 | blocked | the next step needs something outside the session |
 | not achievable | every criterion still failing meets the not-achievable conditions ([build-and-judge.md](build-and-judge.md), step 7), and no closable criterion is left |
 
@@ -83,7 +83,7 @@ Mark the phase: `buracle flow phase handback`.
 
 1. Commit everything in the worktree; `git -C <worktree> status --porcelain` prints nothing.
 2. Squash-merge with git in the main checkout, on the base branch (the CLI does not merge): `git merge --squash <branch>`, then `git commit` with a message of your own. Then:
-   - **Merged**: re-run the full test suite in the main checkout, then `buracle worktree cleanup <slug>` (after the merge it needs no `--force`). Never verify over a red base: fix it there, or hand back as blocked.
+   - **Merged**: `git diff --quiet <branch> HEAD` exits 0 when the merged tree is the verified tree: record that and run nothing more. Otherwise run the full test suite once in the main checkout. Then `buracle worktree cleanup <slug>` (after the merge it needs no `--force`). Never verify over a red base: fix it there, or hand back as blocked.
    - **A conflict or an error**: undo the attempt with `git reset --merge`; never stash or discard the user's own changes. If the base moved on, merge it into the worktree branch (`git -C <worktree> merge <base>`; never rebase), resolve conflicts in files this run changed, re-run the checks and retry once. Still failing: hand back as blocked with the error. Never clean up in this state.
 
 **Done with verification off** (every criterion passed in the last judge round):
@@ -100,14 +100,14 @@ Mark the phase: `buracle flow phase handback`.
 2. `buracle plan pause --kind decision --reason "build hand-back: <outcome>"`
 3. `buracle flow end --outcome failed`
 4. Deliver the report with the exact next step: what would unblock the run, or which different approach you would try. End the turn.
-5. If the user then says "continue", run `buracle plan resume` and `buracle flow start goal-build --title "<goal title>"`, and do one more round per explicit request; past the fourth round, each extra round needs that request. A criterion the user rewrites is judged in the next round.
+5. If the user then says "continue", run `buracle plan resume` and `buracle flow start goal-build --title "<goal title>"`, and do one more round per explicit request; past the size's cap, each extra round needs that request. A criterion the user rewrites is judged in the next round.
 
 **After VERIFIED.** A problem the user raises later (a bug report, a screenshot) is new work on a closed run: fix it, re-run the layers the fix affects, re-judge the criteria it touches, and append the new rows to `## Evidence` and to your report. The status stays VERIFIED, because a verified run cannot be reopened. A change larger than a fix is a new run.
 
 **Report:** lead with the oracle, then the evidence. A failed oracle is the headline, whatever else passed.
 
 ```text
-**<goal title>**: <outcome> · rounds <n>/4
+**<goal title>**: <outcome> · rounds <n>/<the size's cap> · <the Budget: line of the plan status>
 | Criterion | Result | Evidence |
 |---|---|---|
 | C4 (oracle) | pass | <the oracle signal itself> |

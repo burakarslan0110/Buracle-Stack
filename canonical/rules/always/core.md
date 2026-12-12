@@ -24,7 +24,7 @@ Independent parts run in parallel lanes and you are the lead: no shared files, a
 
 ## Evidence before "done"
 
-- Done means evidence that the changed behavior works where it is used: a test, a real run, a browser, a throwaway install. Read the output, not the exit code.
+- Done means evidence that the changed behavior works where it is used: a test, a real run, a browser, a throwaway install. Read the output, not the exit code. Prove a tree once: re-run a check only after a change it covers.
 - The report keeps apart what you verified (command → result), what you infer and what is not verified. Never present an unrun check as passed.
 - Tests go through public entry points and take expected values from the requirement. For a bug, a test fails for the bug's reason first. Never delete, skip or loosen a failing test to get green.
 - Review findings and technical claims are hypotheses: check each against the code, fix the real ones and give the reason for the rest.

@@ -34,7 +34,7 @@ Each sibling you find either joins Expected (so the Task 1 test covers it) or go
 
 ## B3. Create the plan file
 
-`buracle plan init --type bugfix --title "Fix: <symptom>" --json` (with `--slug` when the title has no Latin letters, as in the feature plan), then `buracle plan register <absolute path> --phase plan`. Write the behavior contract into `## Behavior Contract` immediately and add findings as you go.
+`buracle plan init --type bugfix --title "Fix: <symptom>" --json` (with `--slug` when the title has no Latin letters, as in the feature plan), then `buracle plan register <absolute path> --phase plan`. A bugfix plan is a `small` run unless the fix spans several modules (`buracle plan set size standard`). Write the behavior contract into `## Behavior Contract` immediately and add findings as you go.
 
 ## B4. Reproduce first
 
@@ -47,24 +47,17 @@ Each sibling you find either joins Expected (so the Task 1 test covers it) or go
 
 ## B5. Trace to the root cause
 
-Work backwards from the symptom to the place where the bad value or state is first created.
+Trace backwards from the symptom to the place where the bad value or state is first created, with the steps and the hypotheses of the `bugfix` skill's `references/investigate.md` (*Trace to the source*, *Hypotheses*): `rg` for the error text, codegraph one layer at a time, history and bisect in a throwaway worktree, `BURACLE-DEBUG` logging, the cheapest disproving check first. Then:
 
-1. `rg -n "<exact error text>"` finds where it is raised. Open that frame.
-2. codegraph from the failing frame: callers (who passed the bad input?) and callees (what returned it?). Repeat one layer at a time.
-3. semble `search` for other code that produces or transforms the same data.
-4. History: `git log -S'<symbol>' --oneline`, `git log -L :<function>:<file>`, `git blame -L <from>,<to> <file>`. A recent change near the symptom is a strong lead. With a known good and bad commit, run `git bisect` in a throwaway worktree (`git worktree add --detach "${TMPDIR:-/tmp}/bisect-<slug>" <bad-commit>`, then `git bisect reset` and `git worktree remove --force` on that path when done), never in the user's checkout.
-5. Libraries: context7 for the installed version's documented behavior; web-search the exact error message for known issues and fixed versions.
-6. When reading is not enough (async code, timing, UI state), add temporary logging that contains the marker `BURACLE-DEBUG`, so it can be found and removed later.
-7. Hypotheses: write one to three, the most likely first, each with the observation that would disprove it. Run the cheapest disproving check first and change one thing at a time.
-8. Root-cause statement (required), with confidence:
+1. Root-cause statement (required), with confidence:
 
    ```text
    src/billing/total.ts:27 — sumItems loops while i < items.length - 1, so the last line item is never added; the loop must visit every index. Introduced in a1b2c3d ("refactor totals"). Confidence: high.
    ```
 
    High: changing that line changes the reproduction. Medium: the trace is consistent but untested. Low: keep investigating; do not plan yet.
-9. Compare with a working example: find code that does the same job correctly (semble `search` for the intent, `find_related` on the faulty code), list every difference between the two, and test the differences you cannot rule out by reading. "That cannot matter" is not a reason to skip one.
-10. Same flaw elsewhere: semble `find_related` on the faulty code. Copies with the same root cause belong in the fix; other look-alikes go under `## Follow-ups`.
+2. Compare with a working example: find code that does the same job correctly (semble `search` for the intent, `find_related` on the faulty code), list every difference, and test the ones you cannot rule out by reading.
+3. Same flaw elsewhere: semble `find_related` on the faulty code. Copies with the same root cause belong in the fix; other look-alikes go under `## Follow-ups`.
 
 ## B6. Write the plan
 
@@ -76,7 +69,7 @@ Every bugfix plan has the same three tasks:
 
 1. **Reproduce in a failing test.** The test goes through the public entry point the user hits (route, CLI command, exported function), in the existing test file and style for that module. DoD: it fails on the current code with the Actual symptom.
 2. **Fix at the root cause.** Files include the root-cause file. DoD: the Task 1 test passes, the tests named under Unchanged pass, and no `BURACLE-DEBUG` line remains.
-3. **Quality gate.** DoD: full suite, type check, lint and build pass, and the B4 reproduction now shows the Expected behavior.
+3. **Quality gate.** DoD: full suite, type check, lint and build pass, and the B4 reproduction now shows the Expected behavior. This is the plan's one wave run; verification reuses it while no file changes.
 
 If the user must act (provide credentials, seed a database), add a separate task where it is needed, with an Objective that starts with `User action:`. If a test is technically impossible, Task 1 names the exact command that demonstrates the failure and explains why no test can; that exception is the only one.
 
@@ -88,6 +81,7 @@ approved: false
 worktree: false
 type: Bugfix
 iterations: 0
+size: small
 ---
 # Fix: invoice totals drop the last line item
 
@@ -117,6 +111,7 @@ Reproduction: `bun test tests/invoice.test.ts -t "three items"` → `expected 35
 
 **Definition of Done:**
 - The new test fails on the current code with `expected 35, received 20`.
+- New test: three line items total 35.00, through `GET /invoices/:id/total`.
 - Verify: `bun test tests/invoice.test.ts -t "three items"`
 
 - [ ] Task 1 done
@@ -130,6 +125,7 @@ Reproduction: `bun test tests/invoice.test.ts -t "three items"` → `expected 35
 
 **Definition of Done:**
 - The Task 1 test and the tests named under Unchanged pass.
+- New test: none, the Task 1 test proves the fix.
 - No `BURACLE-DEBUG` line remains in the repository.
 - Verify: `bun test tests/invoice.test.ts`
 
@@ -145,6 +141,7 @@ Reproduction: `bun test tests/invoice.test.ts -t "three items"` → `expected 35
 **Definition of Done:**
 - Full suite, type check, lint and build pass.
 - `curl -s localhost:3000/invoices/42/total` returns `35.00`.
+- New test: none, a gate runs the existing checks.
 - Verify: `bun test`
 
 - [ ] Task 3 done
@@ -152,4 +149,4 @@ Reproduction: `bun test tests/invoice.test.ts -t "three items"` → `expected 35
 
 ## B7. Validate, review, approve
 
-Follow [plan.md](plan.md) P7 to P9 unchanged: `buracle plan validate <path> --strict` until exit 0, the `plan-build-review` agent launched with your subagent tool (add `notes: check the root cause at <path:line> against the code, and that Task 1 reproduces the Actual symptom`; `reviews.plan: false` replaces it with your own check, as in P8), then the approval gate and the on-approval steps, the model-switch pause included. Continue with [implement.md](implement.md); its bugfix rules apply.
+Follow [plan.md](plan.md) P7 to P9 unchanged: `buracle plan validate <path> --strict` until exit 0, one round of the `plan-build-review` agent launched with your subagent tool (add `notes: check the root cause at <path:line> against the code, and that Task 1 reproduces the Actual symptom`; `reviews.plan: false` replaces it with your own check, as in P8), then the approval gate and the on-approval steps, the model-switch pause included. Continue with [implement.md](implement.md); its bugfix rules apply.

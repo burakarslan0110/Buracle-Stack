@@ -21,13 +21,14 @@ Drive one unit of work through three phases (plan, implement, verify) around a M
 
 ## Ground rules
 
-1. **The plan file decides.** Re-read it when a phase starts, after a compaction, and after any pause. Progress exists only as `- [x] Task N done` lines.
+1. **The plan file decides.** Re-read it when a phase starts, after a compaction, and after any pause; in the task loop, read only the task's card. Progress exists only as `- [x] Task N done` lines.
 2. **State moves only through `buracle plan …`.** Never hand-edit `status`, `approved` or `phase`; raise `iterations` with `buracle plan set iterations <n>`. Edit the body freely.
 3. **No production code before approval.** The plan phase reads, searches and writes the plan, nothing else.
-4. **Test first.** A task with behavior starts with a failing test, then the smallest code that passes it.
-5. **Evidence or it didn't happen.** Claim only what you ran, with the command and its result. Checks you could not run go under `## Unverified`.
-6. **Approved means autonomous.** Never ask "should I continue?" or "should I keep waiting?". The stop guard blocks ending the run before VERIFIED; the only escape is a pause (see *Talking to the user*). The one planned stop is the result review at the end of verify ([references/verify.md](references/verify.md) V8); `plan.modelSwitch: manual` adds one right after approval ([references/plan.md](references/plan.md) P9).
-7. **Use the routed tool** (*Tool routing* below). Buracle Stack may deny shell code search or built-in web tools while the matching MCP server is healthy. When a call is denied, switch to the tool the denial names.
+4. **Test first, where behavior changes.** A task whose `New test:` names a behavior starts with a failing test at a public entry point, then the smallest code that passes it. No test by rote.
+5. **Evidence or it didn't happen, once.** Claim only what you ran, with the command and its result. A recorded row stands until a file it covers changes; never prove the same tree twice. Checks you could not run go under `## Unverified`.
+6. **The run size is the budget** (`buracle plan budget`). A task runs its `Verify:` and the tests it affects; the full checks run once per wave and once on the final tree. At a cap, hand back with the open gaps instead of another round.
+7. **Approved means autonomous.** Never ask "should I continue?" or "should I keep waiting?". The stop guard blocks ending the run before VERIFIED; the only escape is a pause (see *Talking to the user*). The planned stops are the result review at the end of verify ([references/verify.md](references/verify.md) V7) and a hand-back at a budget cap; `plan.modelSwitch: manual` adds one right after approval ([references/plan.md](references/plan.md) P9).
+8. **Use the routed tool** (*Tool routing* below). Buracle Stack may deny shell code search or built-in web tools while the matching MCP server is healthy. When a call is denied, switch to the tool the denial names.
 
 ## Start: route by state
 
@@ -60,11 +61,11 @@ Read the phase reference in full before acting on it, and again after a compacti
 
 ## Phases at a glance
 
-**Plan.** `buracle plan init --type feature|bugfix --title "<title>" --json`, then `buracle plan register <path> --phase plan`. Explore, clarify, write, then `buracle plan validate <path> --strict` until exit 0, then the `plan-build-review` agent, then the approval gate, which first folds in the notes the user pinned to the plan in the review page (`buracle plan notes <path> --kind plan --json`). Exit: `buracle plan set approved true`, `buracle plan set status APPROVED`, `buracle plan set phase implement`, then the chosen isolation: `buracle worktree create <slug> --json` or `buracle worktree branch <slug> --json`. A planning turn cannot end (unless paused) while the plan has validation errors; clear the `--strict` warnings yourself. With `plan.nativePlanMode: on`, a feature plan is written in the harness's own plan mode and approved on leaving it ([references/native-plan.md](references/native-plan.md)).
+**Plan.** `buracle plan init --type feature|bugfix --title "<title>" --json`, then `buracle plan register <path> --phase plan` and the run size (`buracle plan set size <s>`). Explore, clarify, write, then `buracle plan validate <path> --strict` until exit 0, then the `plan-build-review` agent, then the approval gate, which first folds in the notes the user pinned to the plan in the review page (`buracle plan notes <path> --kind plan --json`). Exit: `buracle plan set approved true`, `buracle plan set status APPROVED`, `buracle plan set phase implement`, then the chosen isolation: `buracle worktree create <slug> --json` or `buracle worktree branch <slug> --json`. A planning turn cannot end (unless paused) while the plan has validation errors; clear the `--strict` warnings yourself. With `plan.nativePlanMode: on`, a feature plan is written in the harness's own plan mode and approved on leaving it ([references/native-plan.md](references/native-plan.md)).
 
-**Implement.** `buracle plan set status IN_PROGRESS`, mirror open tasks into your todo tool, then per task: RED test, minimal code, GREEN, refactor, tick the box, next task. Record departures from the plan in `## Deviations`. Exit: full checks, every `buracle plan audit --json` warning cleared or explained (a `## Deviations` line, or a file the user changed named in the report), `buracle plan complete`, `buracle plan set phase verify`, then straight into verify.
+**Implement.** `buracle plan set status IN_PROGRESS`, mirror open tasks into your todo tool, then wave by wave, per task: RED test where `New test:` names one, minimal code, GREEN, `Verify:`, tick the box. The full checks run once at the end of each wave. Record departures from the plan in `## Deviations`. Exit: every `buracle plan audit --json` warning cleared or explained (a `## Deviations` line, or a file the user changed named in the report), `buracle plan complete`, `buracle plan set phase verify`, then straight into verify.
 
-**Verify.** `buracle review-scope --json` and `buracle plan audit --json`, the `changes-review` agent in the background, tests, types, lint and build, then the review triage and its fixes. Only then, on the final code: the real program exercised on every changed surface, E2E scenarios, a DoD audit, and a final regression. Pass: the user's notes on the changed lines (`buracle plan notes --kind code --json`), the user's result review (`buracle plan approve-result`), the worktree merge with post-merge checks (if any; [references/verify.md](references/verify.md) V9), then `buracle plan verify`. Fail: record the gaps, add fix tasks, raise `iterations` by one, back to implement.
+**Verify.** `buracle review-scope --json`, `buracle plan audit --json`, one `changes-review` in the background, cheap diff checks, the triage and its fixes. Then, on the final code: the real program once per changed surface, the E2E scenarios, one final full run, a DoD audit. Pass: the user's code notes, the result review (`buracle plan approve-result`), the worktree merge ([references/verify.md](references/verify.md) V8), `buracle plan verify`. Fail: fix tasks and `iterations` plus one while a fix round is left; at the cap, hand back.
 
 ## Progress
 
@@ -99,10 +100,7 @@ Any other message during a run is steering: answer briefly, fold it into the pla
 
 ## Tool routing
 
-Follow *Tool routing (strict)* in your rules (it lists the fallbacks): semble for code by intent (`find_related` for similar code), codegraph for callers and blast radius, `rg` for exact strings, context7 for library APIs at the installed version, web-search then web-fetch for web facts, grep for public usage of an API, buracle-memory (`memory_search`, then `memory_get`) for earlier decisions, chrome-devtools for web UIs, and the shell with the output narrowed for long test, build and log output, keeping the counts and every failure.
-
-Read the line ranges you need, not whole large files. An empty search result is not proof of absence: rephrase once or switch tools. If a server is down, use the fallback and say so in the report.
-Where the harness has a built-in browser tool and no chrome-devtools server, use that tool wherever this skill says chrome-devtools.
+Follow *Tool routing (strict)* in your rules (it lists the fallbacks), and narrow long test, build and log output while keeping the counts and every failure. Read the line ranges you need, not whole large files. An empty search result is not proof of absence: rephrase once or switch tools. If a server is down, use the fallback and say so in the report. Where the harness has a built-in browser tool and no chrome-devtools server, use it wherever this skill says chrome-devtools.
 
 ## Lanes and documents
 
@@ -111,8 +109,8 @@ Work that splits runs in parallel per the *Parallel agents* rule: you are the le
 | Phase | Lanes | Mode | Each lane returns | Then you |
 |---|---|---|---|---|
 | plan (P3) | 2 to 4 explorers: the code map of the touched modules; the tests, fixtures and commands; the docs and prior decisions in memory; outside facts and prior art | read-only | `path:line` facts and the exact commands | write the plan from the reports |
-| implement (I1) | one lane per group of unticked tasks whose files do not overlap and that wait for no unfinished task | editing; with 2 or more lanes, each in `buracle worktree create <slug>-<n>` | the commits on its branch, the RED and GREEN output, the `Verify:` result | `git merge --squash` of each lane branch in plan order (*Worktrees* in the `buracle` skill), the full checks after every merge, the ticks |
-| verify (V1 to V5) | the changes review in the background; one lane per non-UI `SC-n` scenario when there are 2 or more | read-only | the JSON report; the scenario's command → result | run V2 yourself meanwhile, fix in V3, then the DoD audit (V6) and the final regression (V7) on all the evidence |
+| implement (I1) | one lane per group of unticked tasks whose files do not overlap and that wait for no unfinished task | editing; with 2 or more lanes, each in `buracle worktree create <slug>-<n>` | the commits on its branch, the RED and GREEN output, the `Verify:` result | `git merge --squash` of each lane branch in plan order (*Worktrees* in the `buracle` skill), the ticks, then the full checks once after the wave's last merge |
+| verify (V1 to V5) | the changes review in the background; one lane per non-UI `SC-n` scenario when there are 2 or more | read-only | the JSON report; the scenario's command → result | run V2 yourself meanwhile, fix in V3, then the final run and the DoD audit (V6) on all the evidence |
 
 Tasks that share files or build on each other stay in your session, in order. Only you write the plan file.
 
@@ -136,7 +134,7 @@ evidence: Task 1 Verify `bun test tests/middleware/rate-limit.test.ts` → 6 pas
 Return only your JSON report.
 ```
 
-Leave out lines that don't apply (`worktree_path` outside worktree runs). A reviewer that runs in the background gets a record right after the launch, `buracle plan review start --role plan|changes --handle <the agent's id or session id>`, so that after a compaction you collect it instead of launching a second one (the restore text names it). After the triage, `buracle plan review done --role <role> --verdict <pass|needs_changes|incomplete>` anchors it; a later warning from `buracle plan set approved true`, `approve-result` or `verify` that it is stale means a re-run when the change added a task, behavior or code path. `plan.reviews.plan` and `plan.reviews.changes` (`buracle config get plan`) can switch a reviewer off; the phase references say what replaces it. The final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with the reviewed file's path), `findings` (`severity` `must_fix`, `should_fix` or `suggestion`, with `category`, `title`, `evidence`, `suggested_fix`, optional `file` and `line`), optional `goal_score` (0–100), and from the changes review `truths` (`verified`, `failed` or `unverified`, with `evidence`). Missing, malformed, or about another file: relaunch once; if it fails again, review against the same concerns yourself and say so. Check every finding against the code before acting. Fix `must_fix`. Fix `should_fix` or record why not under `## Review Notes`. Apply cheap in-scope suggestions.
+Leave out lines that don't apply (`worktree_path` outside worktree runs). A reviewer that runs in the background gets a record right after the launch, `buracle plan review start --role plan|changes --handle <the agent's id or session id>`, so that after a compaction you collect it instead of launching a second one (the restore text names it). After the triage, `buracle plan review done --role <role> --verdict <pass|needs_changes|incomplete>` anchors it; a later warning from `approve-result` or `verify` that the changes review is stale means a scoped re-run only when the change added a code path; the plan review never runs twice. `plan.reviews.plan` and `plan.reviews.changes` (`buracle config get plan`) can switch a reviewer off; the phase references say what replaces it. The final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with the reviewed file's path), `findings` (`severity` `must_fix`, `should_fix` or `suggestion`, with `category`, `title`, `evidence`, `suggested_fix`, optional `file` and `line`), optional `goal_score` (0–100), and from the changes review `truths` (`verified`, `failed` or `unverified`, with `evidence`). Missing, malformed, or about another file: relaunch once; if it fails again, review against the same concerns yourself and say so. Check every finding against the code before acting. Fix `must_fix`. Fix `should_fix` or record why not under `## Review Notes`. Apply cheap in-scope suggestions.
 
 **Second opinion** (`reviews.companion` in `buracle config get plan`, `off` by default): right after a reviewer starts, run `buracle plan review companion start --role plan|changes --input -` with the reviewer's input lines (all but the first) on stdin, as a heredoc. It runs the same review read-only on another installed harness, in the background, once per plan and role. Before the triage, `buracle plan review companion collect --role <role> --wait 90 --json` (again while it says `running`). Triage its findings like the reviewer's and weigh both equally; it records itself. When it says `unavailable` or `failed`, go on without it and write one line under `## Review Notes`.
 
@@ -146,23 +144,23 @@ Leave out lines that don't apply (`worktree_path` outside worktree runs). A revi
 - A `buracle plan …` command exits 2 with "no session": continue from the plan file, tell the user once that the stop guard is not protecting this run, and suggest `buracle doctor`.
 - `buracle plan validate` exits 1 (errors) or 2 (warnings under `--strict`): fix and re-run until exit 0.
 - `buracle plan complete` or `buracle plan verify` refuses: read the reason (usually unticked tasks or a missing evidence section) and fix that; never work around it (`plan set phase done` runs the same check).
-- The same failure three times, or blocked on something only the user can provide: pause with `--kind decision`, explain the blocker and offer options (new approach / accept as a known issue / stop).
+- The same failure twice, a spent budget, or a blocker only the user can clear: pause with `--kind decision`, explain it and offer options (new approach / accept as a known issue / stop).
 - Context filling up: keep checkboxes, Deviations and evidence current in the plan; it is your memory across a compaction.
 
 ## Done means
 
-`buracle plan verify` succeeded and the plan holds complete `## Evidence` (ending with the final regression, plus the post-merge checks after a worktree merge), `## E2E Results` and `## DoD Audit` sections (a Bugfix plan instead: `## Evidence` with the RED proof, the fix-location check, the symptom re-run and the final regression), plus `## Unverified`. Then:
+`buracle plan verify` succeeded and the plan holds complete `## Evidence` (ending with the final run, plus the post-merge row after a worktree merge), `## E2E Results` and `## DoD Audit` sections (a Bugfix plan instead: `## Evidence` with the RED proof, the fix-location check, the symptom re-run and the final run), plus `## Unverified`. Then:
 
 1. `buracle flow end --outcome done`
 2. Memory: up to three memories worth keeping beyond this plan, with `memory_write` (decisions with their rationale, non-obvious gotchas, procedures that took real effort). Run `memory_search` first and update instead of duplicating. Never store secrets, logs or plan state.
 3. Final report:
 
 ```text
-**<title>**: VERIFIED · iterations: <n>
+**<title>**: VERIFIED · iterations: <n> · <the Budget: line of the plan status>
 Changed: <files, grouped by area>
 Evidence: <surface: command → result>, one per line
 E2E: SC-1 pass · SC-2 pass
 Review: <fixed> / <declined, with reasons> / <follow-ups>
 Unverified: <items, or "none">
-Merge: <squash-merged into main, post-merge checks green | kept at plan-build/<slug> | on branch plan-build/<slug> | not isolated>
+Merge: <squash-merged into main, post-merge row green | kept at plan-build/<slug> | on branch plan-build/<slug> | not isolated>
 ```

@@ -7,8 +7,8 @@ Outcome per round: every open task done, then every criterion ruled pass or fail
 1. **Start of the round.** Mark the phase: `buracle flow phase build --note "round <r>"`. Re-read the whole run file; the user may have edited it, and a criterion they rewrote replaces yours. Then read the notes the user pinned in the review page since the last round: `buracle plan notes --json` (notes on the run file, and on this run's changed lines; add `--slug <slug>` in a worktree run). Fold each into this round's tasks; a note that rewrites a criterion other than the oracle is a criterion change, logged in `## Rounds` with the before and after. Mark each applied note with `buracle plan notes --done <id>[,<id>]`. Worktree run: `buracle worktree detect --json` (again after every compaction or resume), and do all work from the path it prints. Branch run (the `## Assumptions` isolation line names a new branch): when `git branch --show-current` prints another branch, `git switch <that branch>` (commit or stash first if git refuses); never run `buracle worktree branch` again for it. `buracle plan set status IN_PROGRESS`. In your todo tool, add one item per unticked task.
 2. **For each open task** (when 2 or more open tasks have no file in common and wait for no open task, run them as lanes instead, SKILL.md *Lanes and documents*; each lane does the steps below except the tick and `## Files Touched`, which you do after merging it):
    - Prepare with the routed tools: codegraph for the blast radius of shared code you will change, context7 for every library call, semble `find_related` for the local pattern to follow.
-   - Behavior you can test: write a failing test, then the smallest code that passes it, then tidy up while green. Before the assertion, name the production change that would make it fail; if you cannot, the test only detects change, so test the observable behavior instead. Then a mutation check: a wrong constant, a wrong branch, a missing side effect, an empty return and a missing validation should each fail some test. Prose, design, research and config are exempt; say so in one line.
-   - Run the task's `Verify:` command. Only when it is green, change its line to `- [x] Task N done` and complete its item in your todo tool.
+   - Behavior that changes at a public entry point: write a failing test there, one per behavior, then the smallest code that passes it. Before the assertion, name the production change that would make it fail; if you cannot, the test only detects change, so test the observable behavior instead. No test of unchanged behavior, a constant, text or a mock of the code under test. Prose, design, research and config are exempt; say so in one line.
+   - Run the task's `Verify:` command and the tests the task affects, nothing wider. Only when it is green, change its line to `- [x] Task N done` and complete its item in your todo tool.
    - Add each path you touched to `## Files Touched` (repo-relative, one line with a short reason; create the section the first time).
    - Worktree run: commit on the worktree branch (`git commit -m "round <r>, task <n>: <title>"`). Outside a worktree, commit only if the user asked for commits.
 3. **A red command keeps the task open.** Record it in `## Rounds` as the command and its status (`bun test tests/sync.test.ts: fail, 2 of 14`), never as prose such as "mostly passing". Never tick the task, and never narrow the command until it goes green.
@@ -23,7 +23,7 @@ Outcome per round: every open task done, then every criterion ruled pass or fail
    - Dropping a task that a criterion's evidence needs is a criterion change: keep the task.
 8. **Processes.** Keep the handles of the servers and watchers this run starts, reuse them across judge and verify, and stop them when they are no longer needed. Never stop one the user or another session started.
 9. **Blocked from outside** (a credential, an external service, a decision only the user can make): finish everything else first, then hand back with the blocked outcome ([verify-and-handback.md](verify-and-handback.md)). A filling context window is never such a blocker: re-read the run file and continue.
-10. **All tasks ticked:** `buracle plan complete`, then judge.
+10. **All tasks ticked:** run the full checks once (suite, types, lint, build), count them with `buracle plan budget --full-check`, fix what broke, then `buracle plan complete` and judge. A long check (a slow end-to-end suite, a release build) waits for phase 6.
 
 ## 5. Judge
 
@@ -55,7 +55,7 @@ Mark the phase: `buracle flow phase judge --note "round <r>"`.
    - **Judge from the artifact only:** not from your build reasoning, your intentions or how hard the work was.
    - **Calibrated:** pass a criterion whose evidence meets what it asks. Raising the bar mid-judge is not rigor; a loosely written criterion is a lesson for the next run.
    - **Two verdicts only.** "Partial", "mostly", "should", "probably" and "close enough" are not verdicts: look at the artifact again and rule. Missing or ambiguous evidence is a fail.
-   - **Every criterion, every pass.** A criterion that passed earlier and fails now goes back to `fail`: the table shows the truth, not the best round.
+   - **Every criterion, every pass, proven once.** A criterion that passed earlier keeps its evidence when no file its evidence depends on changed since; re-judge it otherwise. A criterion that passed earlier and fails now goes back to `fail`: the table shows the truth, not the best round. The oracle is judged on every pass.
    - **The oracle last, from its own signal.** A proxy is not its evidence: a green suite is not the walkthrough, a 200 is not the flow, a word count is not the piece landing. When the other criteria pass and the oracle fails, write in the round line that the round built good work aimed at the wrong thing.
 
    ```text
@@ -73,8 +73,8 @@ Mark the phase: `buracle flow phase judge --note "round <r>"`.
    ```
 
 7. **Next step.** Every criterion passes: run `buracle plan set phase verify` and go to verification ([verify-and-handback.md](verify-and-handback.md)). Otherwise, first prepare the next round in every case: turn each failing criterion that is still closable into one or more new or reopened tasks (untick a card, or add one with Files and a DoD), then `buracle plan set status IN_PROGRESS`. When a criterion has failed twice with the same approach, the new task must try a genuinely different one. Then:
-   - `rounds` below 4: start the next round.
-   - `rounds` has reached 4, or the extra round the user asked for is spent: verify, then hand back with the round-limit outcome.
+   - `rounds` below the size's judge rounds (`buracle plan budget`): start the next round.
+   - `rounds` has reached the cap, or the extra round the user asked for is spent: verify, then hand back with the round-limit outcome.
    - A failing criterion is **not achievable** only when all three hold: two genuinely different mechanisms were tried (not the same one with better parameters); the blocker is concrete and checkable by someone else (the API cannot do it, required hardware is missing, two criteria contradict); and it is not "not yet" (slow progress, a hard problem and a full context window do not count). Your own conviction is not proof. Then stop that criterion only: leave it `fail` with `not achievable: <blocker>` in its Evidence cell, log the blocker and the two failed approaches in `## Rounds`, and keep working every criterion that is still closable. Only when no closable criterion is left: verify, then hand back with the not-achievable outcome.
 
    Because the next round is already prepared, a later "continue" starts real work instead of re-judging.

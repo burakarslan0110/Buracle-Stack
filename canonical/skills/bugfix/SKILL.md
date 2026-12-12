@@ -92,7 +92,7 @@ src/billing/total.ts:27 — sumItems loops while i < items.length - 1, so the la
 
 ## 5. Quality gate
 
-`buracle flow phase gate`, then the full suite, type check, lint, build, the diff checks (the root-cause file is in the diff, symptom patterns are justified, `rg -n "BURACLE-DEBUG"` finds nothing), and a changes review of every proven fix: [references/prove-and-finish.md](references/prove-and-finish.md), *Quality gate*.
+`buracle flow phase gate`, then the full suite, type check, lint and build once, the diff checks (the root-cause file is in the diff, symptom patterns are justified, `rg -n "BURACLE-DEBUG"` finds nothing), and a changes review of every proven fix: [references/prove-and-finish.md](references/prove-and-finish.md), *Quality gate*.
 
 ## 6. Finish
 

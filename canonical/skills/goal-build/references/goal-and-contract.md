@@ -42,6 +42,7 @@ Criteria rules:
 
 Task rules:
 
+- **Run size.** Pick it from the goal and record it with `buracle plan set size <small|standard|large>` before the review: it caps the judge rounds (2, 3, 4), the review launches, the full-check runs and the active hours (`buracle plan budget`). Work bigger than large is several runs; say so.
 - Size each task as the largest slice you can finish and verify in one go: a working screen, a working endpoint, a path fixed end to end, a section that reads through. Safe means bounded, verified and reversible, not small; a task that adds one more helper or config file moves no criterion. Use as many tasks as the dependencies need, at least three; name the criteria each serves in its Objective.
 - Same card format as plan-build plans (Objective, Files, a Definition of Done ending in `Verify:`, the checkbox line). The validator requires only the Objective and the checkbox on build cards, but goal-build-review and changes-review rely on Files and the Definition of Done to judge scope and proof. Keep the cards short.
 - No `TBD`, `TODO` or `FIXME`.
@@ -54,6 +55,7 @@ approved: false
 worktree: false
 type: Build
 rounds: 0
+size: standard
 ---
 # Offline mode for the notes app
 
@@ -68,7 +70,7 @@ None.
 |---|---|---|---|
 | C1 | With the network disabled in the browser, a new note can be created and survives a reload. | chrome-devtools: offline emulation, create, reload, snapshot | open |
 | C2 | An edit made offline reaches the server within 10 s of going online. | server log line and `GET /notes/:id` body | open |
-| C3 | `bun test` passes, including new sync-queue tests. | test run output | open |
+| C3 | Queued writes replay in order after a reconnect, with no write lost. | `bun test tests/sync/queue.test.ts` output | open |
 | C4 (oracle) | A note created offline appears in a second browser profile after reconnecting. | screenshots of both profiles | open |
 
 **False pass:** the list only looks saved because the service worker serves a cached copy. C1's reload and C4's second profile catch it.

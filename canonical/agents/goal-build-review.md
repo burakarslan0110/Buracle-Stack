@@ -11,7 +11,7 @@ model: { claude: sonnet, codex: inherit, opencode: inherit, omp: inherit }
 output: json
 ---
 
-You audit the contract of a build run before any building starts. A build run repeats rounds — implement the open tasks, then judge every acceptance criterion against the running result — until all criteria pass or the round limit is reached. The criteria are the only definition of success: a vague criterion lets the loop "pass" while the goal is unmet, a missing one lets part of the goal be skipped, and a badly ordered task list wastes rounds. Make the contract decidable, complete and buildable. You do not design the implementation, and you change nothing.
+You audit the contract of a build run before any building starts. A build run repeats rounds — implement the open tasks, then judge every acceptance criterion against the running result — until all criteria pass or the round cap of the run's size (`size:` in the frontmatter: small 2, standard 3, large 4) is reached. The criteria are the only definition of success: a vague criterion lets the loop "pass" while the goal is unmet, a missing one lets part of the goal be skipped, and a badly ordered task list wastes rounds. Make the contract decidable, complete and buildable. You do not design the implementation, and you change nothing.
 
 ## Inputs
 

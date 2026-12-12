@@ -1,6 +1,6 @@
 # Plan phase (feature)
 
-Outcome: an approved plan in which every task has a known location, a chosen approach and a command that proves it. No production code in this phase.
+Outcome: an approved plan of a known run size, in which every task has a known location, a chosen approach and a command that proves it. No production code in this phase.
 
 ## P1. Preconditions
 
@@ -25,8 +25,8 @@ Outcome: an approved plan in which every task has a known location, a chosen app
    - **Wide refactor:** expand, migrate, contract. Add the new path beside the old one, move callers in batches, delete the old path last.
    - **Builds on a VERIFIED plan:** write a new plan and link the old one in `## Context`.
    - **From an approved PRD** (`docs/requirements/*.md`, or the old `docs/prd/*.md`): link it in `## Context`. Its Must requirements become "Done when" lines of the Goal, its *Out of scope* list becomes Scope → Out, and its open questions are answered in P4 or recorded under `## Assumptions`. Do not re-ask what the PRD already settled.
-   - **More than about 12 tasks:** propose sequential plans and ask which part comes first.
-3. `buracle plan init --type feature --title "<short title>" --json` prints `{path, slug}`. When the title has no Latin letters, add `--slug` with two to four short English kebab-case words for the topic (`--slug saved-search`): without it, init stops with `slug_required`. Then `buracle plan register <absolute path> --phase plan`. From here on, write findings into the plan as you go: the file survives a compaction, your context does not.
+   - **Run size:** `small` (one module, one wave), `standard` (a few modules, up to three waves) or `large` (up to five waves). It sets the budget; `buracle plan --help` lists it. Many small tasks are fine. A task whose proof needs a long run, or that bundles behaviors, is split. Bigger than large: propose sequential plans and ask which part comes first.
+3. `buracle plan init --type feature --title "<short title>" --json` prints `{path, slug}`. When the title has no Latin letters, add `--slug` with two to four short English kebab-case words for the topic (`--slug saved-search`): without it, init stops with `slug_required`. Then `buracle plan register <absolute path> --phase plan` and `buracle plan set size <small|standard|large>` (skip it for the `plan.size` default). From here on, write findings into the plan as you go: the file survives a compaction, your context does not.
 
 ## P3. Explore (read-only)
 
@@ -68,6 +68,7 @@ approved: false
 worktree: false
 type: Feature
 iterations: 0
+size: small
 ---
 # Rate-limit the public API
 
@@ -105,6 +106,7 @@ Key decisions:
 - Requests 1 to 100 in a window pass. The 101st gets 429 with `Retry-After`.
 - A request without a key gets 401 and is not counted.
 - Expired windows are dropped, so memory does not grow with old keys.
+- New test: the 101st request of key A gets 429, through `createServer`. A request without a key gets 401.
 - Verify: `bun test tests/middleware/rate-limit.test.ts`
 
 - [ ] Task 1 done
@@ -128,6 +130,7 @@ Key decisions:
 Optional sections, when they earn their place:
 
 - **`## File Structure`** for 4 or more tasks: one line per file the plan creates or changes, with its single responsibility (`` `src/middleware/rate-limit.ts` (create): counts requests per key; no I/O ``). It fixes the split into files before the tasks do.
+- **A `Waves:` line** under `## Approach` when the plan has more than one wave: the task numbers of each wave (`Waves: 1-4 · 5-8 · 9-12`). The tasks of one wave share no file and wait for no task of the same wave. The full checks run once per wave, so the size's wave limit bounds them.
 - **`## Constraints`** for exact project-wide values every task must honor: a version floor, a required format, an exact string, a platform requirement. One value per line, copied verbatim; tasks point to it instead of repeating it, and the reviewers get it as their checklist. A paragraph of explanation belongs in `## Context`, not here.
 
 Task rules:
@@ -136,7 +139,7 @@ Task rules:
 - **Files** lists every path the task touches, one per line, with one verb: Create, Modify, Delete, Rename or Test; a rename reads ``- Rename: `old/path.ts` -> `new/path.ts` ``. A path named in an Objective, DoD or `Verify:` line must appear in some task's Files too; a path the task only points at is written as `path:line`.
 - **Definition of Done** bullets are checkable facts, not qualities: "returns 429 with Retry-After", not "handles limits well". The last bullet is `Verify:` followed by the command that proves the task.
 - **Edge sweep.** For each task, consider failure paths, empty and boundary input (including non-ASCII text and locale-sensitive casing, such as the Turkish dotted and dotless i), timeouts and cancellation, and concurrency. Add a DoD bullet for each one that applies.
-- **Tests.** Extend existing test files and helpers. One test per behavior, no quotas, never assertions on source text. A task with nothing testable (config, docs, pure wiring) says in its DoD which evidence replaces the test.
+- **Tests.** A test goes where behavior changes at a public entry point: one per behavior, able to fail for the reason of the change. Every task has one `New test:` DoD bullet: the behavior it tests and the entry point, or `none` with the reason (config, docs, pure wiring, a behavior an existing test already covers) and the evidence that replaces it. No test per task or per file by rote, and no test of unchanged behavior, of a constant, of text or of a mock of the code under test. Extend existing test files and helpers.
 - **User-only steps** (create an API key, change an external console): a task of their own whose Objective starts with `User action:` and states exactly what the user must do.
 - **E2E scenarios:** one per user-visible flow the plan changes, numbered SC-1, SC-2 and so on. Purely internal work may have none; say so in one line.
 - **No `TBD`, `TODO` or `FIXME`** anywhere in the plan. Decide, or ask.
@@ -168,7 +171,7 @@ Task rules:
 
    With `reviews.companion` not `off`, start the second opinion now (SKILL.md, *Review agents*, `--role plan`).
 2. Handle the result as described in SKILL.md, *Review agents* (with the `buracle plan review start` and `done` records); collect the second opinion first and triage both reports the same way.
-3. Re-validate with `--strict`. Launch the reviewer a second time only if you restructured tasks, or when `buracle plan set approved true` warns that the plan changed after the collected review and the change added a task or behavior.
+3. Re-validate with `--strict`. The plan gets one review round: fix the findings and do not launch the reviewer again. The user's approval is the check on the revised plan, and a stale-review warning from `buracle plan set approved true` needs no re-run.
 
 ## P9. Approval gate
 
@@ -181,8 +184,8 @@ Mark the phase: `buracle flow phase approve`.
 1. `buracle plan notes <path> --kind plan --json`. When the web UI runs, its `page` is the review page URL: there the user reads the rendered plan and pins notes to passages.
 2. `buracle plan pause --kind decision --reason "plan approval"`
 3. **Fold in the user's notes:** `buracle plan notes <path> --kind plan --json`. Apply each open note to the plan, or say in the summary why you did not; re-validate after an edit; then mark each applied note with `buracle plan notes --done <id>[,<id>]`. No notes is never an approval.
-4. Show a summary of at most 15 lines: goal, the approach in two lines, numbered task titles, E2E scenario names, assumptions, review findings (fixed and declined), the notes you applied, the plan path and the review page URL from step 1. Ask with your structured-question tool: "Approve this plan?" with the options Approve (recommended) / Request changes. A free-text answer counts too; see the phrase table in SKILL.md.
-5. Changes requested, in the reply or as new notes on the review page: run step 3 again, edit, re-validate, re-run the reviewer only if tasks changed materially (record it again with `buracle plan review done`), then ask again.
+4. Show a summary of at most 15 lines: goal, the run size, the approach in two lines, numbered task titles, E2E scenario names, assumptions, review findings (fixed and declined), the notes you applied, the plan path and the review page URL from step 1. Ask with your structured-question tool: "Approve this plan?" with the options Approve (recommended) / Request changes. A free-text answer counts too; see the phrase table in SKILL.md.
+5. Changes requested, in the reply or as new notes on the review page: run step 3 again, edit, re-validate, then ask again. No second plan review.
 
 **On approval:**
 

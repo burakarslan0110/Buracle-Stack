@@ -4,7 +4,7 @@ description: >-
   Goal-and-loop workflow for a clear end state whose path is found while building: agree on a
   goal, tasks sized as the largest slices you can finish and verify, and at least 3 pass/fail
   acceptance criteria (one of them the oracle), have them reviewed, lock the contract, then
-  build in rounds judged on running evidence (at most four), verify and hand back. Tracked in
+  build in rounds judged on running evidence (two to four, by the run size), verify and hand back. Tracked in
   docs/goal-build/. Run only when the user explicitly asks for goal-build.
 when_to_use: >-
   The user invokes goal-build by name, or names an end state and asks you to find the way there,
@@ -26,7 +26,7 @@ Pick another workflow when the idea is still vague (the `requirements` skill), w
 1. **Criteria are the contract.** Tasks serve criteria. After the lock, tasks may be added, split or dropped; criteria change only when the user rewrites one, or when one turns out impossible to judge in its current wording (then make the smallest rewording that rules the same bar and log it), never because one fails. You never reword the oracle; a user who rewrites it starts a new run.
 2. **Ask everything up front.** All questions happen in phase 1. After the lock, the only reasons to talk to the user are a hand-back or a blocker that only they can clear.
 3. **Judge on evidence from the running thing.** Missing or ambiguous evidence is a fail. The oracle is judged last, from its own signal and never from a proxy, and it is never relaxed.
-4. **At most four judge rounds.** Then hand back, whatever the state.
+4. **The run size caps the rounds** (small 2, standard 3, large 4; `buracle plan budget`). At the cap, hand back with the open criteria. A round re-proves only what changed since the last one.
 5. **Evidence or it didn't happen.** Record commands and results; checks you could not run go under `## Unverified`, never into `## Evidence`. `buracle plan verify` refuses while a criterion is not `pass` or `## Unverified` is missing ("None." counts).
 6. **State moves only through `buracle plan …`.** Never hand-edit `status`, `approved` or `phase`; raise `rounds` with `buracle plan set rounds <n>`. Edit the body freely.
 7. **Use the routed tool** (table below). When Buracle Stack denies a call, switch to the tool the denial names.
@@ -50,12 +50,12 @@ Nothing else is an escape: no timers, no repeated stop attempts, no "should I co
 | 1 | Goal and scope | [goal-and-contract.md](references/goal-and-contract.md) | Goal restated; oracle, evidence per criterion and false-pass risk known |
 | 2 | Draft the run file | [goal-and-contract.md](references/goal-and-contract.md) | `buracle plan validate <path> --strict` exits 0 |
 | 3 | Review and lock | [goal-and-contract.md](references/goal-and-contract.md) | goal-build-review handled; `approved: true`; round 1 starts without a question |
-| 4 | Build round | [build-and-judge.md](references/build-and-judge.md) | All of the round's tasks ticked; `buracle plan complete` |
+| 4 | Build round | [build-and-judge.md](references/build-and-judge.md) | All of the round's tasks ticked; the round's one full-check run; `buracle plan complete` |
 | 5 | Judge | [build-and-judge.md](references/build-and-judge.md) | Every criterion ruled with evidence; `rounds` raised by one |
 | 6 | Verify | [verify-and-handback.md](references/verify-and-handback.md) | `## Evidence` and `## Unverified` complete |
 | 7 | Hand back | [verify-and-handback.md](references/verify-and-handback.md) | `buracle plan verify` (done), or a pause and a report (any other outcome) |
 
-The loop is 4, 5, then back to 4 with the failing criteria turned into tasks, until every criterion passes (go to 6), the round limit is reached or no closable criterion is left (go to 6, then 7 without `buracle plan verify`), or a blocker ends it (go to 7). Read each reference in full when you enter its phase.
+The loop is 4, 5, then back to 4 with the failing criteria turned into tasks, until every criterion passes (go to 6), the size's round cap is reached or no closable criterion is left (go to 6, then 7 without `buracle plan verify`), or a blocker ends it (go to 7). Read each reference in full when you enter its phase.
 
 ## Progress
 
@@ -91,7 +91,7 @@ Re-read the run file and the reference of the phase you land in. Do the same aft
 - `buracle plan init --type build --title "<goal title>" --json` prints `{path, slug}` for a file under `docs/goal-build/`.
 - `buracle plan register <absolute path> --phase plan` while drafting; without `--phase` for a locked run (it keeps the recorded phase).
 - `buracle plan validate <path> --strict --json`
-- `buracle plan set approved true`, `buracle plan set status APPROVED|IN_PROGRESS`, `buracle plan set phase implement|verify`, `buracle plan set rounds <n>`
+- `buracle plan set approved true`, `buracle plan set status APPROVED|IN_PROGRESS`, `buracle plan set phase implement|verify`, `buracle plan set rounds <n>`, `buracle plan set size small|standard|large`; `buracle plan budget [--full-check]` shows the budget or counts one full-check run
 - `buracle plan complete` when a round's tasks are done; `buracle plan verify` only for the done outcome.
 - `buracle plan pause --kind discussion|decision --reason "<r>"`, `buracle plan resume`
 - `buracle plan notes [<path>] [--kind plan|code] [--slug <slug>] --json` lists the user's open notes from the review page; `--done <id>[,<id>]` marks the ones you applied.
@@ -117,20 +117,7 @@ Any other message during a run is steering: answer briefly, apply it to tasks (n
 
 ## Tool routing
 
-| Need | Use | Fallback |
-|---|---|---|
-| Find code by intent | semble `search`; similar code: `find_related` | `rg` |
-| Callers, callees, blast radius | codegraph (`codegraph_explore`) | `rg` on the symbol |
-| Exact identifiers and strings | `rg` | none |
-| Library API at the installed version | context7: `resolve-library-id`, then `query-docs` | web-fetch on the official docs |
-| Web facts, error messages, references to compare against | web-search, then web-fetch | none |
-| How public projects solve the same thing | grep (public code search) | web-search |
-| Earlier decisions and gotchas | buracle-memory: `memory_search`, then `memory_get` | `buracle mem search "<q>"` |
-| Judging or testing a web UI | chrome-devtools | the repo's Playwright setup |
-| Long test, build or log output | the shell with the output narrowed, keeping the counts and every failure | none |
-
-An empty search result is not proof of absence: rephrase once or switch tools. If a server is down, use the fallback and say so in the hand-back.
-Where the harness has a built-in browser tool and no chrome-devtools server, use that tool wherever this skill says chrome-devtools.
+Follow *Tool routing (strict)* in your rules: semble for code by intent, codegraph for callers and blast radius, `rg` for exact strings, context7 for library APIs at the installed version, web-search then web-fetch for outside facts and references, grep for public code, buracle-memory for earlier decisions, chrome-devtools (or the harness's built-in browser tool) for a web UI, and the shell with the output narrowed for long output, keeping the counts and every failure. An empty search result is not proof of absence. If a server is down, use the fallback and say so in the hand-back.
 
 ## Lanes and documents
 
@@ -139,7 +126,7 @@ A build round is made for parallel work per the *Parallel agents* rule: you are 
 | Phase | Lanes | Mode | Each lane returns | Then you |
 |---|---|---|---|---|
 | contract (2) | 2 to 4 explorers, as in plan-build's plan phase: the code map, the tests and commands, memory and docs, outside facts | read-only | `path:line` facts and the exact commands | write the tasks and criteria |
-| build (4) | one lane per group of open tasks whose files do not overlap and that wait for no open task | editing; with 2 or more lanes, each in `buracle worktree create <slug>-<n> --prefix goal-build` | the commits on its branch, the test output, the `Verify:` result, the paths it touched | `git merge --squash` of each lane branch, the checks after every merge, the ticks and `## Files Touched` |
+| build (4) | one lane per group of open tasks whose files do not overlap and that wait for no open task | editing; with 2 or more lanes, each in `buracle worktree create <slug>-<n> --prefix goal-build` | the commits on its branch, the test output, the `Verify:` result, the paths it touched | `git merge --squash` of each lane branch, the ticks and `## Files Touched`, then the full checks once after the round's last merge |
 | judge (5) | one lane per non-UI criterion, after you started the artifact and proved it is this round's code; briefed with the judge rules (artifact only, two verdicts, no proxy) | read-only | pass or fail with the command and its key output | judge the UI criteria one at a time yourself, then the oracle last |
 | verify (6) | the changes review in the background | read-only | the JSON report | run the checks meanwhile, then triage |
 

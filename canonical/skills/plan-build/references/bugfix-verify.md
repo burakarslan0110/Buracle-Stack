@@ -28,11 +28,11 @@ Record each item as a row in `## Evidence`.
 
 ## BV3. Quality checks
 
-Full test suite, type check, lint and build, recorded in `## Evidence` with the same rules as [verify.md](verify.md) V2, including the diff hygiene checks.
+The full checks of Task 3 stand while no file changed after them (`git status --porcelain` and `git diff --stat` print the same). Otherwise run them once, recorded in `## Evidence` and counted with `buracle plan budget --full-check`. Add the diff hygiene checks of [verify.md](verify.md) V2.
 
 ## BV4. Review triage
 
-Collect and triage the changes-review report exactly as in [verify.md](verify.md) V3. After any fix, re-run BV2 items 1 and 6 and the BV3 checks the fix touches before you go on.
+Collect and triage the changes-review report exactly as in [verify.md](verify.md) V3. After any fix, re-run BV2 items 1 and 6 and the tests that cover the fix. A scoped re-review only for a fix that added a code path.
 
 ## BV5. Re-run the original symptom
 
@@ -46,17 +46,17 @@ Run the reproduction recorded in the plan's `## Root Cause` section against the 
 
 This step is mandatory. A passing unit test alone does not verify a bugfix.
 
-## BV6. Final regression
+## BV6. Final run
 
-As [verify.md](verify.md) V7: the full suite, type check, lint and build on the final tree, each as an `## Evidence` row (reuse a BV3 row only when no file changed after it), and re-run BV5 if a fix landed after it.
+As [verify.md](verify.md) V6: when a fix landed after BV3, run the full checks once on the final tree and re-run BV5; otherwise the BV3 rows stand.
 
 ## BV7. Decide
 
-All green: the user's code notes and the result review of [verify.md](verify.md) V8 (the plan, the RED proof, the fix and the symptom re-run), then BV8; a fix a note asks for re-runs BV5. Otherwise loop back exactly as in [verify.md](verify.md) V8 (`## Gaps` line, fix tasks, `iterations` plus one, `buracle plan set status IN_PROGRESS`, `buracle plan set phase implement`, then [implement.md](implement.md)), including the three-iteration escalation.
+All green: the user's code notes and the result review of [verify.md](verify.md) V7 (the plan, the RED proof, the fix and the symptom re-run), then BV8; a fix a note asks for re-runs BV5. Otherwise as in [verify.md](verify.md) V7: a fix round while the budget has one left, else hand back with the gaps.
 
 ## BV8. Worktree merge
 
-Worktree runs only: [verify.md](verify.md) V9, with its post-merge checks (the smoke run is the BV5 reproduction).
+Worktree runs only: [verify.md](verify.md) V8, with its post-merge check (on a moved base, the smoke run is the BV5 reproduction).
 
 ## BV9. Mark verified
 

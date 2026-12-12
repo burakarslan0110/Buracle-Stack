@@ -21,7 +21,7 @@
 
 ## Quality gate
 
-1. Run the full test suite once, then the type check, lint and the build. Keep each command with its result for the report.
+1. Run the full test suite, the type check, lint and the build once, while the review below runs. Keep each command with its result for the report. A review fix afterwards runs the tests that cover it, then the full suite once more for all fixes together; nothing else runs twice.
 2. **Unrelated failures:** reproduce them on the unmodified code in a throwaway checkout (`git worktree add --detach "${TMPDIR:-/tmp}/base-<slug>" HEAD`, run the same command, then `git worktree remove --force` that path). Pre-existing failures are reported, never silently fixed or hidden.
 3. **Diff checks:** `git diff --stat`, then read the diff. It holds only the fix, the test and any sibling fixes with the same root cause.
    - The root-cause file appears in `git diff --name-only`. If it does not, the fix sits at a symptom: go back to the fix.
@@ -46,7 +46,7 @@
      ```
 
    - Second opinion: when `buracle config get plan` shows `reviews.companion` not `off`, also run `buracle plan review companion start --role changes --goal "<the goal line>" --input -` with the other lines of that block on stdin, as a heredoc. It runs the same review read-only on another installed harness. Collect it before the triage (`buracle plan review companion collect --role changes --wait 90 --json`, again while it says `running`) and triage its findings with the same rules, weighed equally. When it says `unavailable` or `failed`, carry on and say so in the report's Review line.
-   - Its final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with "goal"), `findings` (each with `severity` `must_fix`, `should_fix` or `suggestion`, plus `category`, `title`, `evidence`, `suggested_fix` and optional `file` and `line`), optional `goal_score` (0–100), and `truths` (each `verified`, `failed` or `unverified`, with `evidence`). If it is missing or malformed, relaunch once, then review the diff yourself and say so. Check each finding against the code; fix `must_fix` and `should_fix` in code this fix touched; list everything else (including its sibling-pattern suggestions) as follow-ups. A `failed` truth means the bug is not fixed yet. Re-run the affected checks.
+   - Its final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with "goal"), `findings` (each with `severity` `must_fix`, `should_fix` or `suggestion`, plus `category`, `title`, `evidence`, `suggested_fix` and optional `file` and `line`), optional `goal_score` (0–100), and `truths` (each `verified`, `failed` or `unverified`, with `evidence`). If it is missing or malformed, relaunch once, then review the diff yourself and say so. Check each finding against the code; fix `must_fix` and `should_fix` in code this fix touched; list everything else (including its sibling-pattern suggestions) as follow-ups. A `failed` truth means the bug is not fixed yet. One review per fix: a second, scoped one only when a review fix added a code path. After two rounds of review fixes, stop and report what is open.
 5. **Docs:** did the fix change documented behavior, a flag, a default or an error message the docs quote? Update those docs in the same change, or record "no doc impact".
 
 ## Finish
@@ -69,7 +69,7 @@
    - **Request changes:** the user describes the problem. It is new evidence: go back to Investigate, *Trace to the source*, then RED onward; the review re-runs on the files changed since the last one.
    - **Explain the fix in more detail** (the first time you ask only): the causal chain from the trigger to the root cause, why that boundary is the right place to fix, what the diff does line by line, and the alternatives you rejected. Change no code, then ask again without this option.
 3. **Worktree run: merge.** In the worktree, stage everything (`git -C <worktree> add -A`) and make one commit as above, so that `git -C <worktree> status --porcelain` prints nothing. Make exactly one: the merge commit reuses its subject and its `Root cause:` body. Then squash-merge with git in the main checkout, on the base branch (the CLI does not merge): `git merge --squash <branch>`, then `git commit -C <branch>`, which reuses that commit's message. Then:
-   - **Merged**: run the full suite in the main checkout. When it fails there, fix it on the base branch and re-run; never report success over a red base. Then `buracle worktree cleanup <slug>` (no `--force` needed after the merge).
+   - **Merged**: `git diff --quiet <branch> HEAD` exits 0 when the merged tree is the tree the gate proved: nothing runs again. Otherwise run the full suite once in the main checkout. When it fails there, fix it on the base branch and re-run; never report success over a red base. Then `buracle worktree cleanup <slug>` (no `--force` needed after the merge).
    - **A conflict or an error**: undo the attempt with `git reset --merge`; never stash or discard the user's own changes. If the base moved on, merge it into the worktree branch (`git -C <worktree> merge <base>`; never rebase), re-run the checks and merge once more. Still failing: report it as blocked and keep the worktree.
 
    No stop guard holds a bugfix run, so finish the merge in the same turn as the answer.
