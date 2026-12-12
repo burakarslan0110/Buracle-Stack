@@ -78,12 +78,23 @@ function endsWithQuestion(message: string): boolean {
   return /[?？]\s*(?:[*_)"'\]]+)?\s*$/.test(message.trim())
 }
 
+// The wait must name the workers: a wait word, then (within the sentence, with no "you" or "your" between) workers,
+// lanes or agents; a "once/when/after/until" cue, then workers, then their report or finish; or workers still running.
+// A wait for the user ("Waiting for your approval.") or for anything else does not count.
+const WORKER = String.raw`\b(?:workers?|lanes?|(?:sub)?agents?)\b`
+const NOT_USER = String.raw`(?:(?!\byour?\b)[^.!?\n])`
+const WAITS_ON_WORKERS = new RegExp([
+  String.raw`\bwait(?:s|ing)?\b${NOT_USER}{0,60}?${WORKER}`,
+  String.raw`\b(?:once|when|after|until)\b${NOT_USER}{0,40}?${WORKER}${NOT_USER}{0,30}?\b(?:report|finish|complete|return|are done)`,
+  String.raw`${WORKER}${NOT_USER}{0,20}?\b(?:are|is) (?:still )?running\b`,
+].join('|'), 'i')
+
 /**
- * An orchestrated session whose last message says it waits (for its workers, lanes or their reports) and asks
+ * An orchestrated session whose last message says it waits for its workers, lanes or their reports, and asks
  * nothing: the orchestrator wakes it when they report, so the stop guard treats the stop as a wait for background
- * work, the way it treats a wait for the harness's own subagents.
+ * work, the way it treats a wait for the harness's own subagents. A waiting phrase alone is not enough.
  */
 export function waitsOnWorkers(lastMessage: string | undefined): boolean {
   if (typeof lastMessage !== 'string' || lastMessage.trim() === '' || endsWithQuestion(lastMessage)) return false
-  return reportsWaiting(lastMessage)
+  return reportsWaiting(lastMessage) && WAITS_ON_WORKERS.test(lastMessage)
 }

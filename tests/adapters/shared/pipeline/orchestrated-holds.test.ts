@@ -29,6 +29,15 @@ describe('orchestration: the neutral marker next to the orchestrators\' markers'
     expect(waitsOnWorkers('Task 3 is done.')).toBe(false)
     expect(waitsOnWorkers(undefined)).toBe(false)
   })
+
+  test('only a wait for workers, lanes or agents counts: a wait for the user or for anything else does not', () => {
+    for (const m of ['Waiting for your approval.', 'It is running in the background.', "I'll continue when you confirm.", 'Waiting for you to review the lane reports.']) {
+      expect({ m, waits: waitsOnWorkers(m) }).toEqual({ m, waits: false })
+    }
+    for (const m of ['Waiting for the lane reports.', "I'll continue once the workers report.", 'Two agents are dispatched; waiting on them and the third lane to finish.']) {
+      expect({ m, waits: waitsOnWorkers(m) }).toEqual({ m, waits: true })
+    }
+  })
 })
 
 function stopDeps(env: Record<string, string | undefined>, h: Harness) {
@@ -78,6 +87,12 @@ describe('stop guard (H08) in an orchestrated session', () => {
     expect(r).toMatchObject({ decision: { action: 'allow' }, why: 'background-wait' })
     registerPlan('opencode')
     expect((await stop(input('opencode', wait), stopDeps({ HERDR_PANE_ID: 'p' }, 'opencode'))).why).toBe('background-wait')
+  }))
+
+  test('under an orchestrator marker, a wait for the user\'s approval does not release an unpaused plan', () => withSandbox(async () => {
+    registerPlan('claude')
+    const r = await stop(input('claude', { lastMessage: 'Waiting for your approval.' }), stopDeps({ ORCA_PANE_KEY: 'k' }, 'claude'))
+    expect(r.decision).toMatchObject({ action: 'block', hook: 'H08' })
   }))
 })
 
