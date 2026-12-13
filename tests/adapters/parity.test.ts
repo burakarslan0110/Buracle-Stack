@@ -287,12 +287,12 @@ function claudeModEvents(register: string): Set<string> {
 }
 
 describe('parity: every user-invocable skill is a workflow on every harness', () => {
-  test('the catalog: ten workflows; the protocol skills memory and buracle and the domain skills are not user-invocable (PLAN §2.2)', async () => {
+  test('the catalog: eleven workflows; the protocol skills memory and buracle and the domain skills are not user-invocable (PLAN §2.2)', async () => {
     const { canonical } = await built()
     const domains = Object.keys(canonical.triggers?.domains ?? {})
     expect(domains.length).toBe(12)
     expect(protocolSkills(canonical)).toEqual(['buracle', 'memory', ...domains].sort())
-    const workflows = ['plan-build', 'goal-build', 'bugfix', 'requirements', 'research', 'inspect', 'dead-code', 'project-rules', 'new-skill', 'ab-test']
+    const workflows = ['plan-build', 'goal-build', 'bugfix', 'requirements', 'research', 'inspect', 'dead-code', 'project-rules', 'new-skill', 'ab-test', 'share-skill']
     expect(workflows.filter(id => !userInvocable(canonical).includes(id))).toEqual([])
   })
 
@@ -330,6 +330,30 @@ describe('parity: every user-invocable skill is a workflow on every harness', ()
     expect(ompCommandName('join')).toBe('buracle-join')
     expect(commandFiles(s.built.files.omp).has('join')).toBe(false)
   }, 60_000)
+})
+
+describe('parity: share-skill, the user-started skill sharing, on all seven harnesses', () => {
+  test('a user-started skill everywhere, never one the model loads on its own', async () => {
+    const { canonical, files, agy, agentsSkills } = await built()
+    expect(ALL_HARNESSES.length).toBe(7)
+    const source = canonical.skills.find(s => s.id === 'share-skill')
+    expect(source?.frontmatter['invocation']).toBe('explicit')
+    // Claude Code: its plugin copy, off the model's own choice and on the slash menu.
+    const claude = frontmatter(file(files.claude, 'skills/share-skill/SKILL.md'))
+    expect({ name: claude['name'], disabled: claude['disable-model-invocation'], hidden: claude['user-invocable'] }).toEqual({ name: 'share-skill', disabled: true, hidden: undefined })
+    // The one shared copy (~/.agents/skills) the other six read, directly or through links: the same marks, and Codex's policy file.
+    const neutral = frontmatter(file(agentsSkills, 'share-skill/SKILL.md'))
+    expect({ name: neutral['name'], disabled: neutral['disable-model-invocation'], hidden: neutral['user-invocable'] }).toEqual({ name: 'share-skill', disabled: true, hidden: undefined })
+    expect(file(agentsSkills, 'share-skill/agents/openai.yaml')).toContain('allow_implicit_invocation: false')
+    const readers = ALL_HARNESSES.filter(h => harnessProfile(h).skills.readsAgentsDir || harnessProfile(h).skills.linkDir !== undefined).sort()
+    expect(readers).toEqual(ALL_HARNESSES.filter(h => h !== 'claude').sort())
+    // The command surfaces that name the workflows: Codex's and AGY CLI's rules, OpenCode's manifest, Oh My Pi's command file.
+    expect(file(files.codex, 'AGENTS.md')).toContain('`$share-skill`')
+    expect(file(agy, 'plugin/rules/AGENTS.md')).toContain('`/share-skill`')
+    expect((JSON.parse(file(files.opencode, 'manifest.json')) as { commands: { workflow: string[] } }).commands.workflow).toContain('share-skill')
+    expect(commandFiles(files.omp).has(ompCommandName('share-skill'))).toBe(true)
+    expect(file(files.omp, `commands/${ompCommandName('share-skill')}.md`)).toContain('the user asked for it explicitly')
+  })
 })
 
 const UTILITY_COMMANDS: ReadonlyArray<{ name: string, on: readonly Harness[], codex?: RegExp }> = [

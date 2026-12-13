@@ -54,7 +54,7 @@ export function defaultConfig(): BuracleConfig {
       runners: { withTools: false },
     },
     statusline: { style: 'buracle', emoji: true },
-    skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], autoload: true, share: 'ask' },
+    skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], autoload: true, share: 'off' },
     update: { minReleaseAgeDays: 0 },
     permissions: { bypass: true, enforce: true },
     agents: { teams: true },

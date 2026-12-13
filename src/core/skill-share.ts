@@ -5,7 +5,7 @@
 import type { Harness } from './events'
 import { HARNESS_LABEL } from './harness/index'
 
-/** `ask`: a session start asks the user once per new skill; `off`: no note (the `skills scan` and `skills share` commands still work). */
+/** `off` (default): no session note; the user starts sharing with the share-skill command (`skills scan` and `skills share` always work). `ask`: a session start also asks the user once per new skill. */
 export type ShareSetting = 'ask' | 'off'
 export const SHARE_SETTINGS: readonly ShareSetting[] = ['ask', 'off']
 

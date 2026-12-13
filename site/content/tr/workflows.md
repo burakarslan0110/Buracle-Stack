@@ -151,6 +151,7 @@ Bir orkestratörün ya da `git worktree add` komutunun açtığı worktree'de de
 | `/project-rules` | Çalıştırdığı komutlara dayanarak `AGENTS.md` ile yol kurallarını yazar ya da yeniler, ardından `buracle project sync` ve `buracle project check` çalıştırır |
 | `/new-skill` | Tekrar ettiğin bir prosedürü skill'e çevirir ya da var olan bir skill'i iyileştirir |
 | `/find-skill <need>` | Bir ihtiyaca uygun skill bulur, denetledikten sonra her harness için kurar |
+| `/share-skill [<id>]` | Bir harness'a elle eklediğin skill'leri onları bulundurmayan harness'larla paylaşır. Her skill için sana sorar, "evet" demeden hiçbir şeyi paylaşmaz |
 | `/ab-test` | Bir skill ya da kural değişikliğinin ajanın davranışını değiştirip değiştirmediğini, geçici yapılandırma klasörlerinde eşli çalıştırmalarla ölçer |
 | `/brain` | [Buracle Stack Konsolunu](console.md) açar, `/brain review` ise inceleme sayfasını açar |
 | `/remember <text>` | Metni hafızaya bir yakalama olarak kaydeder |

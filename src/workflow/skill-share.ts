@@ -12,10 +12,10 @@ import { log } from '../engine/log'
 import * as paths from '../engine/paths'
 import { allowedToolsOf, auditSkillFiles, escapingLinks, skillTree, skillTreeHash, skillTreeStamp, tilde, type SkillAudit, type SkillLink, type SkillTree } from './skill-audit'
 
-// Skill sharing, the part every session start runs: a skill the user put into one harness's skill folder from outside
-// Buracle Stack is found here and the user is asked once about it. It loads no YAML parser, no lint and no transaction
-// engine, since a command host's hook process imports it on every tool call; the commands that write are in
-// ./skill-share-apply.
+// Skill sharing, the part a session start runs under `skills.share: ask` and the share-skill command reads through
+// `skills scan`: a skill the user put into one harness's skill folder from outside Buracle Stack is found here. It loads
+// no YAML parser, no lint and no transaction engine, since a command host's hook process imports it on every tool call;
+// the commands that write are in ./skill-share-apply.
 
 export const SHARE_OWNER = 'skill-share'
 
@@ -280,10 +280,11 @@ function offersLeft(id: string, key: string): boolean {
  * answer or the copy). A question is put to at most SHARE_OFFERS_PER_KEY sessions for one content and one set of lacking
  * harnesses: a session that ends before the agent asks does not use it up, and an answer ends it at once. While nothing
  * changed the check is a walk of `stat` calls against a cached signature, and the cache holds the composed questions;
- * a change runs the full scan. Fails open: any error gives no note.
+ * a change runs the full scan. Fails open: any error gives no note. Only `skills.share: ask` gives a note; any other
+ * value (the default is `off`) returns at once.
  */
 export function sessionShareNote(o: { setting: ShareSetting | undefined, now: number, repoRoot: string, config?: Pick<BuracleConfig, 'harnesses'> }): string {
-  if (o.setting === 'off') return ''
+  if (o.setting !== 'ask') return ''
   try {
     const harnesses = shareHarnesses(o.config)
     const folders = shareFolders()

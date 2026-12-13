@@ -41,6 +41,8 @@ tips:
     text: "Need a skill for a recurring task? /find-skill searches the registry, audits the pick and installs it everywhere"
   - id: new-skill
     text: "Did a procedure twice? /new-skill turns it into a skill every harness can load"
+  - id: share-skill
+    text: "Added a skill to one harness by hand? /share-skill offers it to the others and shares only what you say yes to"
   - id: doctor
     text: "Something feels off? `buracle doctor` checks config, hooks, MCP and LSP servers, memory and code indexes"
   - id: update

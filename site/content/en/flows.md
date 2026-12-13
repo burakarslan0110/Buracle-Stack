@@ -23,6 +23,7 @@ The examples use `/` to start a skill. In Codex, type `$plan-build`, and in Pi, 
 | You suspect unused code | `/dead-code` | A ranked report and a staged removal plan. Nothing is deleted |
 | A rule should hold from now on | Say "from now on, …" | A preference memory that every harness loads |
 | A recurring task has no skill yet | `/find-skill <need>` or `/new-skill` | An audited skill installed for every harness, or a new one |
+| You added a skill to one harness by hand | `/share-skill` | The skill shared with the harnesses you say yes to, after an audit |
 | You want to read a plan or a diff and leave notes | `/brain review` | The review page of the [Console](console.md#review-page) |
 | A plan's lanes should run in other terminals or an orchestrator's panes | `buracle lanes brief <plan>` | One brief per independent lane, for workers started with `BURACLE_ORCHESTRATED=worker` (see [orchestrators](workflows.md#orchestrators-and-several-terminals)) |
 

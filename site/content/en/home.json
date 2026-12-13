@@ -127,7 +127,7 @@
         "label": "hooks guarding every tool call"
       },
       {
-        "value": 25,
+        "value": 26,
         "label": "skills, the same text in every agent"
       },
       {

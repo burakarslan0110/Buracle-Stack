@@ -151,6 +151,7 @@ In a worktree that an orchestrator or `git worktree add` made, `buracle worktree
 | `/project-rules` | Writes or refreshes `AGENTS.md` and path rules from commands it ran, then runs `buracle project sync` and `buracle project check` |
 | `/new-skill` | Turns a procedure you repeat into a skill, or improves an existing one |
 | `/find-skill <need>` | Finds a skill for a need and installs it for every harness after an audit |
+| `/share-skill [<id>]` | Shares the skills you added to one harness by hand with the harnesses that lack them. It asks you about each skill and shares nothing without your yes |
 | `/ab-test` | Measures whether a skill or rule change alters agent behavior, with paired runs in throwaway config folders |
 | `/brain` | Opens the [Buracle Stack Console](console.md), and `/brain review` opens its review page |
 | `/remember <text>` | Saves the text to the memory as a capture |

@@ -356,7 +356,7 @@ describe('capabilityCard (H15)', () => {
       expect(s.short).toBeDefined()
       expect(c).not.toContain(`- ${s.id}: `)
     }
-    expect(skills.filter(s => s.invocation === 'explicit').map(s => s.id)).toEqual(['bugfix', 'dead-code', 'goal-build', 'inspect', 'plan-build', 'requirements'])
+    expect(skills.filter(s => s.invocation === 'explicit').map(s => s.id)).toEqual(['bugfix', 'dead-code', 'goal-build', 'inspect', 'plan-build', 'requirements', 'share-skill'])
     expect(card('codex').split('\n').filter(l => /skill/i.test(l)).length).toBe(2)
   })
 

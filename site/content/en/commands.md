@@ -95,11 +95,11 @@ On Linux, use `wl-paste` or `xclip -o` in place of `pbpaste`. [Tools](tools.md#m
 | `buracle skills scan` | The skills you put into one harness's skill folder by hand: which harnesses have each one, which lack it and your earlier answer |
 | `buracle skills share <id> --dry-run` | Shows where a share would write, and writes nothing |
 | `buracle skills share <id>` | Lints and audits the skill, copies it into `~/.agents/skills` and links it from Claude Code's and AGY CLI's skill folders. Your original stays where it is |
-| `buracle skills share <id> --no` | Records a no, so no session asks again until the skill changes |
+| `buracle skills share <id> --no` | Records a no, so the skill is not offered again until it changes |
 
 In a harness, `/find-skill <need>` runs the same search, audit and install for you.
 
-When you add a skill to one harness by hand, the next session start notices it, and the agent asks you once whether to share it with the harnesses that lack it. `--to <harness>` shares it with only the harnesses you name. A share never writes over another skill with the same name, and a skill with a link that leads outside its folder is refused. A lint error stops the share unless you pass `--force`. `buracle config set skills.share off` turns the question off, and `scan` and `share` still work.
+When you add a skill to one harness by hand, Buracle Stack does not ask about it on its own. Start `/share-skill` (Codex: `$share-skill`, Pi: `/skill:share-skill`) when you want to share: the agent runs `scan`, shows each skill with where it would go and its audit, asks you about each one and runs `share` for each yes. `/share-skill <id>` handles one skill. `--to <harness>` shares it with only the harnesses you name. A share never writes over another skill with the same name, and a skill with a link that leads outside its folder is refused. A lint error stops the share unless you pass `--force`. `buracle config set skills.share ask` makes each session start ask about new skills as well (the default is `off`).
 
 ## Used by your agents
 

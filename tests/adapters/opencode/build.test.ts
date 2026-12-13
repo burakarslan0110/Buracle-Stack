@@ -79,7 +79,7 @@ describe('opencode build', () => {
     expect(manifest.commands.workflow).toEqual(userInvocable())
     expect(manifest.commands.workflow).not.toContain('memory')
     expect(manifest.commands.workflow).not.toContain('buracle')
-    for (const id of ['plan-build', 'goal-build', 'bugfix', 'requirements', 'research', 'inspect', 'dead-code', 'project-rules', 'new-skill', 'ab-test']) expect(manifest.commands.workflow).toContain(id)
+    for (const id of ['plan-build', 'goal-build', 'bugfix', 'requirements', 'research', 'inspect', 'dead-code', 'project-rules', 'new-skill', 'ab-test', 'share-skill']) expect(manifest.commands.workflow).toContain(id)
     expect(manifest.commands.utility).toEqual(['aside', 'brain', 'buracle', 'buracle-ping', 'buracle-status', 'remember'])
     expect(commandNames(canonical())).toEqual(manifest.commands)
   }, 60_000)

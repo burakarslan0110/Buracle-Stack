@@ -32,10 +32,11 @@ skills are model-loaded, not commands: the `domains:` section of `canonical/skil
 phrases, file globs and imports, and the routing hooks (H22 on the prompt, H24 on an edit) name a match once per session,
 recorded in the usage ledger as `skill:<id>` (`src/core/policy/skill-router.ts`; `skills.autoload` turns it off).
 
-Skill sharing finds skills the user put into one harness's own skill folder. `src/core/skill-share.ts` classifies the
-user-level folders the profiles name (`readsAgentsDir`, `readsClaudeUserDir`, AGY's link folder);
-`src/workflow/skill-share.ts` takes the session-start snapshot behind a stat-signature cache and keeps the answers in
-`state/skill-share.json`; `src/workflow/skill-share-apply.ts` runs `skills scan` and `skills share`. A share lints and
+Skill sharing finds skills the user put into one harness's own skill folder. The user starts it with the explicit
+`share-skill` skill, which runs `skills scan` and `skills share`. `src/core/skill-share.ts` classifies the user-level
+folders the profiles name (`readsAgentsDir`, `readsClaudeUserDir`, AGY's link folder); `src/workflow/skill-share.ts`
+keeps the answers in `state/skill-share.json` and, only under `skills.share: ask` (the default is `off`), takes the
+session-start snapshot behind a stat-signature cache; `src/workflow/skill-share-apply.ts` runs `skills scan` and `skills share`. A share lints and
 audits the skill, then writes one transaction with owner `skill-share`: a copy into `~/.agents/skills` and links from
 the folders that hold links. It never writes over another skill of the same id, and a link out of the skill refuses it.
 

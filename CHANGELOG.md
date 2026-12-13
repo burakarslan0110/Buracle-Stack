@@ -3,6 +3,24 @@
 Buracle Stack follows [semantic versioning](https://semver.org). CI publishes every release on `main` with a tag
 `v<version>` and the install script attached; the GitHub release notes list each change.
 
+## 1.1.1
+
+### Changed
+
+- Buracle Stack no longer asks at a session start whether to share a skill you added to one harness by hand.
+  `skills.share` now defaults to `off`, and you start sharing yourself with the new `/share-skill` command (Codex:
+  `$share-skill`, Pi: `/skill:share-skill`), which every harness has. It lists the skills that wait, shows where each
+  would go and its audit, and shares only what you say yes to. `buracle config set skills.share ask` brings the session
+  question back. `buracle doctor` names the command when skills wait.
+
+### Fixed
+
+- `buracle update` kept showing one update waiting for a skill installed with `buracle skills add`, and never applied
+  it. The skill's own Python scripts had written `__pycache__` files into its folder, so the copy looked edited by
+  hand and was kept. A `.DS_Store` file and compiled Python in `__pycache__` no longer count as a local edit, and
+  `skills add` no longer installs such a file from a source. A change to a file of the skill still needs `--force`.
+- In skill sharing the same files asked about a declined skill again, and forced a link where a copy was possible.
+
 ## 1.1.0
 
 ### Added

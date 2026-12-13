@@ -50,8 +50,9 @@ export const usage = `Usage: buracle skills <subcommand> [--json]
                             and audit first, then a copy into ~/.agents/skills and links from the folders that
                             hold links (Claude Code, AGY CLI), all in the ownership ledger. Never writes over
                             another skill of the same name. A lint error needs --force
-  share <id> --no           record a no: the session start does not ask again until the skill changes.
-                            The \`skills.share\` setting (ask | off) turns the session-start question off`
+  share <id> --no           record a no: the skill is not offered again until it changes.
+                            The share-skill command (/share-skill) runs scan and share with the user;
+                            \`skills.share: ask\` (default off) also asks at a session start`
 
 export async function runSkills(argv: string[], io: CommandIO, ctx: WorkflowCtx): Promise<number> {
   const parsed = parseCommandArgs(argv, { strict: 'bool', source: 'string', skill: 'string', all: 'bool', id: 'string', ref: 'string', force: 'bool', 'dry-run': 'bool', 'no-claude-link': 'bool', limit: 'string', to: 'string', no: 'bool' })

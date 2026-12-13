@@ -35,7 +35,7 @@ const page = (l: L): string => readFileSync(join(OUT, l === 'en' ? 'index.html' 
 const between = (html: string, a: string, b: string): string => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)))
 
 describe('landing: the numbers count the code', () => {
-  test('7 harnesses, 9 MCP servers, 6 language servers, 26 hooks, 25 skills, 4 workflows, in both languages', () => {
+  test('7 harnesses, 9 MCP servers, 6 language servers, 26 hooks, 26 skills, 4 workflows, in both languages', () => {
     const mcp = read('canonical/mcp.yaml')
     const servers = [...mcp.slice(mcp.indexOf('servers:')).matchAll(/^ {2}([a-z0-9-]+):\s*$/gm)].length
     const lsp = [...read('canonical/tools.yaml').matchAll(/^\s+kind: lsp\s*$/gm)].length
@@ -45,7 +45,7 @@ describe('landing: the numbers count the code', () => {
     const workflows = [...rule.slice(0, rule.indexOf('start only')).matchAll(/`([a-z-]+)`/g)].map(m => m[1])
     expect(workflows).toEqual(['plan-build', 'goal-build', 'bugfix', 'requirements'])
     const counted = [HARNESSES.length, servers, lsp, hooks, skills, workflows.length]
-    expect(counted).toEqual([7, 9, 6, 26, 25, 4])
+    expect(counted).toEqual([7, 9, 6, 26, 26, 4])
     for (const l of LANGS) {
       expect({ l, values: homes[l].numbers.items.map(i => i.value) }).toEqual({ l, values: counted })
       const band = between(page(l), 'class="numbers"', '</ul>')

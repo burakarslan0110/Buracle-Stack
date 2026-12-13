@@ -90,10 +90,12 @@ export async function sessionStart(input: SessionStartInput, d: PipelineDeps & S
     const r = readJsonSafeSync<unknown>(d.ctx.paths.runtimeConfigFile())
     return profileGuard(H, r.ok ? r.value : undefined, d.hostEnv ?? d.env)
   })
-  // A skill the user added to one harness from outside Buracle Stack: the agent asks whether to share it. A lane worker
-  // (like a subagent, which returned above) cannot ask the user, so it neither gets the note nor uses up an offer.
+  // A skill the user added to one harness from outside Buracle Stack: only under `skills.share: ask` does the agent ask
+  // whether to share it; by default (`off`) the user starts sharing with the share-skill command and this step does no
+  // work at all. A lane worker (like a subagent, which returned above) cannot ask the user, so it neither gets the note
+  // nor uses up an offer.
   const hostEnv = d.hostEnv ?? d.env
-  const shareOff = source !== 'startup' || input.subagent === true || laneWorker(hostEnv) || hostEnv['BURACLE_MEMORY_RUNNER'] === '1'
+  const shareOff = d.ctx.config.skills?.share !== 'ask' || source !== 'startup' || input.subagent === true || laneWorker(hostEnv) || hostEnv['BURACLE_MEMORY_RUNNER'] === '1'
   const shareNote = shareOff ? '' : await d.step('H17 skill sharing', '', () => sessionShareNote({ setting: d.ctx.config.skills?.share, now, repoRoot: d.ctx.repoRoot, config: d.ctx.config }))
   const before = [profile !== undefined ? d.profileNote?.(profile) ?? '' : '', restored, notice?.model ?? '', shareNote, workspace, assets, ...(d.extraContext ?? [])]
   const room = CONTEXT_BUDGET_BYTES - byteLength([...before, card].filter(s => s.trim() !== '').join('\n\n')) - 64

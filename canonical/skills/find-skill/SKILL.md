@@ -10,7 +10,8 @@ description: >-
 when_to_use: >-
   "is there a skill for X", "find a skill that does X", "install the X skill", "add a skill for
   X", a recurring task that no skill in `buracle skills list` covers, "update my skills", "remove
-  the X skill", "share the X skill with my other agents", a session note about skill sharing.
+  the X skill"; for "share the X skill with my other agents" point the user to the share-skill
+  command.
 invocation: implicit
 argument-hint: "<what the skill should do | owner/repo[/path] | skill id>"
 mcp: [buracle-memory, web-search, grep]
@@ -110,10 +111,12 @@ the user cares about (license, a paid API, a heavy toolchain). Otherwise choose.
 
 ## Sharing a skill from one harness
 
-A skill the user put into one harness's folder by hand (`~/.claude/skills/<id>`, say) is offered to
-the harnesses that lack it. When a session starts with a "skill sharing" note, ask the user once per
-skill it names: say where it is, where it would go and the audit result, then run the command the
-note gives. Share nothing without their yes.
+A skill the user put into one harness's folder by hand (`~/.claude/skills/<id>`, say) can go to the
+harnesses that lack it. The user starts that with the `share-skill` workflow (`/share-skill`, Codex:
+`$share-skill`); when they ask to share a skill, tell them to run it rather than share it yourself. A
+session start asks on its own only while the user has set `skills.share: ask`. When a session starts
+with such a "skill sharing" note, ask the user once per skill it names: say where it is, where it
+would go and the audit result, then run the command the note gives. Share nothing without their yes.
 
 - `buracle skills scan` lists such skills, who has each and who lacks it; skills Buracle Stack ships,
   `skills add` installed or a plugin provides are not offered. A project's skills belong to

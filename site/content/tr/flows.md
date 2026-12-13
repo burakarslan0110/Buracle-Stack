@@ -23,6 +23,7 @@ Aşağıdaki her senaryo tek bir oturumdur: Ne yazdığını, ajanın her adımd
 | Kullanılmayan kod olduğundan şüpheleniyorsun | `/dead-code` | Sıralanmış bir rapor ve aşamalı bir kaldırma planı. Hiçbir şey silinmez |
 | Bir kural bundan sonra hep geçerli olsun | "Bundan sonra …" de | Her harness'ın yüklediği bir tercih hafızası |
 | Tekrarlanan bir iş için skill yok | `/find-skill <need>` ya da `/new-skill` | Denetlenip her harness için kurulan bir skill ya da yeni bir skill |
+| Bir harness'a elle skill ekledin | `/share-skill` | Denetimden sonra, "evet" dediğin harness'larla paylaşılan skill |
 | Bir planı ya da farkı okuyup not bırakmak istiyorsun | `/brain review` | [Konsol'un inceleme sayfası](console.md#inceleme-sayfası) |
 | Bir planın kulvarları başka terminallerde ya da bir orkestratörün panellerinde çalışacak | `buracle lanes brief <plan>` | `BURACLE_ORCHESTRATED=worker` ile başlatılan işçiler için her bağımsız kulvara bir özet ([orkestratörler](workflows.md#orkestratörler-ve-birden-çok-terminal)) |
 

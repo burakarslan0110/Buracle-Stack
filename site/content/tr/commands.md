@@ -95,11 +95,11 @@ Linux'ta `pbpaste` yerine `wl-paste` ya da `xclip -o` kullan. Her sunucunun ne i
 | `buracle skills scan` | Bir harness'ın skill klasörüne elle koyduğun skill'ler: her birinin hangi harness'larda olduğu, hangilerinde olmadığı ve önceki yanıtın |
 | `buracle skills share <id> --dry-run` | Paylaşımın nereye yazacağını gösterir, hiçbir şey yazmaz |
 | `buracle skills share <id>` | Skill'i lint'ten ve denetimden geçirir, `~/.agents/skills` içine kopyalar, Claude Code'un ve AGY CLI'ın skill klasörlerinden ona bağlantı verir. Asıl kopya olduğu yerde kalır |
-| `buracle skills share <id> --no` | Bir "hayır" kaydeder. Skill değişene kadar hiçbir oturum yeniden sormaz |
+| `buracle skills share <id> --no` | Bir "hayır" kaydeder. Skill değişene kadar yeniden önerilmez |
 
 Harness içinde `/find-skill <need>` aynı aramayı, denetimi ve kurulumu senin yerine yapar.
 
-Bir harness'a elle bir skill eklediğinde sonraki oturum başı bunu fark eder ve ajan, skill'i onu bulundurmayan harness'larla paylaşıp paylaşmayacağını sana bir kez sorar. `--to <harness>` paylaşımı yalnızca adını verdiğin harness'larla sınırlar. Paylaşım aynı adlı başka bir skill'in üzerine hiçbir zaman yazmaz, klasörünün dışına çıkan bir bağlantı içeren skill ise reddedilir. Lint hatası paylaşımı durdurur, `--force` verirsen sürer. `buracle config set skills.share off` soruyu kapatır, `scan` ve `share` yine çalışır.
+Bir harness'a elle bir skill eklediğinde Buracle Stack bunu kendiliğinden sormaz. Paylaşmak istediğinde `/share-skill` komutunu başlat (Codex: `$share-skill`, Pi: `/skill:share-skill`). Ajan `scan` çalıştırır, her skill'in nereye gideceğini ve denetim sonucunu gösterir, her biri için sana sorar ve her "evet" için `share` çalıştırır. `/share-skill <id>` yalnızca o skill'le ilgilenir. `--to <harness>` paylaşımı yalnızca adını verdiğin harness'larla sınırlar. Paylaşım aynı adlı başka bir skill'in üzerine hiçbir zaman yazmaz, klasörünün dışına çıkan bir bağlantı içeren skill ise reddedilir. Lint hatası paylaşımı durdurur, `--force` verirsen sürer. `buracle config set skills.share ask` her oturum başının yeni skill'leri de sormasını sağlar (varsayılan `off`).
 
 ## Ajanların kullandığı komutlar
 

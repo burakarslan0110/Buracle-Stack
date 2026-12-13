@@ -271,5 +271,5 @@ export function shareDoctorLine(config?: Pick<BuracleConfig, 'harnesses'>): { le
   const state = readShareState()
   const gone = Object.entries(state.skills).filter(([, r]) => r.answer === 'yes').flatMap(([sid, r]) => (r.targets ?? []).filter(t => !exists(t.path)).map(t => `${sid} (${tilde(t.path)})`))
   if (gone.length > 0) return { level: 'warn', detail: `shared skill copies or links are gone: ${gone.join(', ')}; \`buracle skills share <id>\` writes them again` }
-  return { level: 'ok', detail: waiting.length > 0 ? `${waiting.length} skill(s) from outside Buracle Stack can be shared with the harnesses that lack them: ${waiting.join(', ')} (\`buracle skills scan\`)` : 'no skill from outside Buracle Stack waits for an answer' }
+  return { level: 'ok', detail: waiting.length > 0 ? `${waiting.length} skill(s) from outside Buracle Stack can be shared with the harnesses that lack them: ${waiting.join(', ')}; start \`/share-skill\` (Codex: \`$share-skill\`) in a session to choose` : 'no skill from outside Buracle Stack waits for an answer' }
 }

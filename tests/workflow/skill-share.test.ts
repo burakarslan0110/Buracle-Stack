@@ -285,6 +285,17 @@ describe('skill sharing: the setting', () => {
     expect(sessionShareNote({ setting: 'off', now: NOW, repoRoot: REPO, config: defaultConfig() })).toBe('')
     expect(offered(await scan(root))).toEqual(['solo'])
   }))
+
+  test('only ask gives a note: off and an unset setting scan nothing and write no cache or offer', () => withSandbox(async ({ root }) => {
+    harnessHomes()
+    put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo'))
+    expect(defaultConfig().skills.share).toBe('off')
+    for (const setting of ['off', undefined] as const) expect(sessionShareNote({ setting, now: NOW, repoRoot: REPO, config: defaultConfig() })).toBe('')
+    expect(existsSync(join(paths.buracleHome(), 'cache', 'skill-share.json'))).toBe(false)
+    expect(existsSync(join(paths.stateDir(), 'skill-share'))).toBe(false)
+    expect(note()).toContain('solo')
+    expect(offered(await scan(root))).toEqual(['solo'])
+  }))
 })
 
 describe('skill sharing: review fixes', () => {
