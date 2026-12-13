@@ -166,14 +166,31 @@ export function scanShares(o: { repoRoot?: string, config?: Pick<BuracleConfig, 
   const copied = new Set(Object.entries(state.skills).filter(([, r]) => r.copyHash !== undefined && (r.targets ?? []).some(t => t.kind === 'copy')).map(([id]) => id))
   const known = { harnesses, shipped: shippedIds(repoRoot), installed: installedIds(), foreignRoots: foreignRoots(repoRoot) }
   const { candidates, skipped } = classifySkills(folders, entries, known, copied)
+  const settled = new Map<string, string>()
   const skills = candidates.map(c => {
     const tree = skillTree(c.real)
     const hash = skillTreeHash(c.real, tree)
-    const answer = state.skills[c.id]
+    let answer = state.skills[c.id]
+    // An answer older than the rule that passes over leftovers holds the hash of every file. A source that still
+    // matches it that way is unchanged, and the answer takes today's hash, so no leftover asks the question again.
+    if (answer !== undefined && answer.hash !== hash && answer.hash === skillTreeHash(c.real, skillTree(c.real, { leftovers: true }))) {
+      answer = { ...answer, hash }
+      settled.set(c.id, hash)
+    }
     const s: ScannedSkill = { ...c, hash, status: shareStatus(c, hash, answer, userClash(c, entries)), tree, escaping: escapingLinks(tree) }
     if (answer !== undefined) s.answer = answer
     return s
   })
+  if (settled.size > 0) {
+    try {
+      const fresh = readShareState()
+      for (const [id, hash] of settled) {
+        const rec = fresh.skills[id]
+        if (rec !== undefined && rec.hash === state.skills[id]?.hash) rec.hash = hash
+      }
+      writeShareState(fresh)
+    } catch {  }
+  }
   return { harnesses, folders, entries, skills, skipped }
 }
 

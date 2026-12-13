@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { sha256 } from '../engine/fsx'
 import * as paths from '../engine/paths'
 
@@ -17,6 +17,15 @@ export interface SkillTree { root: string, files: SkillFile[], links: SkillLink[
 
 const SKIP = new Set(['.git', 'node_modules'])
 
+/**
+ * What using a skill leaves in its folder, never the skill's own content: Finder's folder file, and the bytecode Python
+ * caches when one of the skill's scripts runs. Counted, they made an untouched install look edited by hand, so its
+ * update never applied. Only those files: anything else in a `__pycache__` folder is walked, so nothing hides there.
+ */
+export function isLeftover(parent: string, name: string): boolean {
+  return name === '.DS_Store' || (parent === '__pycache__' && /\.py[co]$/.test(name))
+}
+
 function realOrUndefined(p: string): string | undefined {
   try { return realpathSync(p) } catch { return undefined }
 }
@@ -28,8 +37,9 @@ function within(root: string, p: string): boolean {
 /**
  * The files and links of a skill folder. The folder itself may be a link (discovery finds some skills that way); a link
  * inside it is recorded and never followed, so a link to `~/.ssh` is not read and a link that loops ends nothing.
+ * `leftovers` keeps the files that using the skill left behind, which the walk otherwise passes over.
  */
-export function skillTree(dir: string): SkillTree {
+export function skillTree(dir: string, opts: { leftovers?: boolean } = {}): SkillTree {
   const root = realOrUndefined(dir) ?? dir
   const out: SkillTree = { root, files: [], links: [] }
   const walk = (abs: string, rel: string): void => {
@@ -47,7 +57,7 @@ export function skillTree(dir: string): SkillTree {
         const real = realOrUndefined(a)
         out.links.push({ rel: r, abs: a, target, ...(real !== undefined ? { real } : {}), inside: real !== undefined && within(root, real) })
       } else if (st.isDirectory()) walk(a, r)
-      else if (st.isFile()) out.files.push({ rel: r, abs: a, mode: st.mode, size: st.size, mtimeMs: st.mtimeMs })
+      else if (st.isFile() && (opts.leftovers === true || !isLeftover(basename(abs), n))) out.files.push({ rel: r, abs: a, mode: st.mode, size: st.size, mtimeMs: st.mtimeMs })
     }
   }
   walk(root, '')

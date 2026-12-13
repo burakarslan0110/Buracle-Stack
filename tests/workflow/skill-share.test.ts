@@ -10,10 +10,10 @@ import { installRecordFile } from '../../src/engine/update/install-core'
 import * as paths from '../../src/engine/paths'
 import { readLedgerSync } from '../../src/engine/txn'
 import type { WorkflowCtx } from '../../src/workflow/result'
-import { sessionShareNote, SHARE_OWNER } from '../../src/workflow/skill-share'
+import { sessionShareNote, SHARE_OWNER, shareStateFile } from '../../src/workflow/skill-share'
 import { withSandbox } from '../helpers/sandbox'
 import { fakeAdapter, fakeCli, makeRepo, memoryIO, withDeps } from '../cli/ops/helpers'
-import { memIO } from './fixture'
+import { everyFileHash, memIO } from './fixture'
 
 const NOW = Date.parse('2026-12-13T10:00:00Z')
 const REPO = join(import.meta.dir, '..', '..')
@@ -336,6 +336,57 @@ describe('skill sharing: review fixes', () => {
     expect((await cli(['remove', 'solo'], root)).code).toBe(0)
     expect(() => lstatSync(join(agents(), 'solo'))).toThrow()
     expect(readFileSync(join(claude(), 'solo', 'logo.png')).length).toBe(7)
+  }))
+
+  test('what running a skill leaves behind (Python\'s cache, Finder\'s folder file) is not a change: no new question, and a copy stays a copy without them', () => withSandbox(async ({ root }) => {
+    harnessHomes()
+    const leave = (id: string): void => {
+      put(join(claude(), id, 'scripts', '__pycache__', 'run.cpython-312.pyc'), '')
+      writeFileSync(join(claude(), id, 'scripts', '__pycache__', 'run.cpython-312.pyc'), Buffer.from([0xcb, 0x0d, 0x0d, 0x0a, 0xff, 0xfe, 0x00]))
+      writeFileSync(join(claude(), id, '.DS_Store'), Buffer.from([0x00, 0x00, 0x00, 0x01, 0xff, 0xfe]))
+    }
+    for (const id of ['quiet', 'solo']) {
+      put(join(claude(), id, 'SKILL.md'), skillMd(id))
+      put(join(claude(), id, 'scripts', 'run.py'), 'print("ran")\n')
+    }
+    expect((await cli(['share', 'quiet', '--no'], root)).code).toBe(0)
+    expect((await cli(['share', 'solo'], root)).code).toBe(0)
+    leave('quiet')
+    leave('solo')
+    const after = await scan(root)
+    expect(status(after, 'quiet')).toBe('declined')
+    expect(status(after, 'solo')).toBe('shared')
+    expect(note()).toBe('')
+
+    // A real change is still shared as a copy: the leftovers are not part of the skill, so they neither force a link nor travel.
+    put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo', 'Do the thing, now in two steps.'))
+    expect(status(await scan(root), 'solo')).toBe('changed')
+    const r = await cli(['share', 'solo'], root)
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
+    expect(lstatSync(join(agents(), 'solo')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(agents(), 'solo', 'SKILL.md'), 'utf8')).toContain('now in two steps')
+    expect(existsSync(join(agents(), 'solo', 'scripts', 'run.py'))).toBe(true)
+    expect(existsSync(join(agents(), 'solo', 'scripts', '__pycache__'))).toBe(false)
+    expect(existsSync(join(agents(), 'solo', '.DS_Store'))).toBe(false)
+  }))
+
+  test('a no recorded while leftovers still counted is not asked again, and its record takes today\'s hash so a leftover that changes later is passed over too', () => withSandbox(async ({ root }) => {
+    harnessHomes()
+    put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo'))
+    put(join(claude(), 'solo', 'scripts', 'run.py'), 'print("ran")\n')
+    put(join(claude(), 'solo', 'scripts', '__pycache__', 'run.cpython-312.pyc'), 'compiled')
+    put(join(claude(), 'solo', '.DS_Store'), 'finder')
+    put(shareStateFile(), JSON.stringify({ v: 1, skills: { solo: { answer: 'no', hash: everyFileHash(join(claude(), 'solo')), at: NOW, source: join(claude(), 'solo') } } }))
+    expect(status(await scan(root), 'solo')).toBe('declined')
+    expect(note()).toBe('')
+
+    put(join(claude(), 'solo', '.DS_Store'), 'finder moved an icon')
+    put(join(claude(), 'solo', 'scripts', '__pycache__', 'run.cpython-313.pyc'), 'compiled')
+    expect(status(await scan(root), 'solo')).toBe('declined')
+    expect(note()).toBe('')
+
+    put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo', 'Do the thing, now in two steps.'))
+    expect(status(await scan(root), 'solo')).toBe('changed')
   }))
 
   test('an edit below scripts/ is seen by the session check, and a harness installed later is asked about again', () => withSandbox(async ({ root }) => {

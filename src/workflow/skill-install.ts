@@ -5,7 +5,7 @@ import { atomicWriteSync, readJsonSafeSync, sha256 } from '../engine/fsx'
 import * as paths from '../engine/paths'
 import { git, gitError } from './gitx'
 import { formatFinding, summarize, type LintFinding } from './lint'
-import { allowedToolsOf, auditSkillFiles, skillTreeHash, tilde, type SkillAudit } from './skill-audit'
+import { allowedToolsOf, auditSkillFiles, isLeftover, skillTree, skillTreeHash, tilde, type SkillAudit } from './skill-audit'
 import { fail, ok, partial, type CmdResult, type WorkflowCtx } from './result'
 import { lintSkillDir, SKILL_ID_RE } from './skills'
 
@@ -204,10 +204,30 @@ export interface AddOptions {
   noClaudeLink?: boolean
 }
 
+/**
+ * Whether the installed copy differs from what `add` or `update` wrote. A record older than the rule that passes over
+ * leftovers holds the hash of every file. A folder that still matches it that way is unchanged, and its record takes
+ * today's hash at once, so a leftover that changes later is passed over like any other.
+ */
+function editedSince(dir: string, rec: InstalledSkill): boolean {
+  const now = skillTreeHash(dir)
+  if (now === rec.sha) return false
+  if (skillTreeHash(dir, skillTree(dir, { leftovers: true })) !== rec.sha) return true
+  const all = readInstalled()
+  const stored = all.find(s => s.id === rec.id)
+  if (stored !== undefined && stored.sha === rec.sha) {
+    stored.sha = now
+    try { writeInstalled(all) } catch {  }
+  }
+  rec.sha = now
+  return false
+}
+
+// A leftover the source carries is not installed: the audit and the hash pass over it, so it would land unread.
 function copySkill(from: string, to: string): void {
   rmSync(to, { recursive: true, force: true })
   mkdirSync(dirname(to), { recursive: true })
-  cpSync(from, to, { recursive: true, dereference: true, filter: p => { const b = basename(p); return b !== '.git' && b !== 'node_modules' } })
+  cpSync(from, to, { recursive: true, dereference: true, filter: p => { const b = basename(p); return b !== '.git' && b !== 'node_modules' && !isLeftover(basename(dirname(p)), b) } })
 }
 
 function ensureClaudeLink(id: string, warnings: string[]): boolean {
@@ -318,7 +338,7 @@ export function skillsRemove(id: string | undefined): CmdResult {
     return fail('not_found', existsSync(dir) ? `${id} was not installed by \`buracle skills add\`; ${dir} is left alone` : `${id} is not installed`)
   }
   const dir = installedSkillDir(id)
-  const edited = existsSync(dir) && skillTreeHash(dir) !== rec.sha
+  const edited = existsSync(dir) && editedSince(dir, rec)
   rmSync(dir, { recursive: true, force: true })
   const unlinked = removeClaudeLink(id)
   writeInstalled(installed.filter(s => s.id !== id))
@@ -344,9 +364,9 @@ export async function skillsUpdate(id: string | undefined, opts: { force?: boole
     if ('error' in fetched) { errors.push(`${rec.id}: ${fetched.error}`); results.push({ id: rec.id, action: 'error' }); continue }
     const dir = rec.subpath !== undefined ? join(fetched.root, rec.subpath) : fetched.root
     if (!existsSync(join(dir, 'SKILL.md'))) { errors.push(`${rec.id}: ${rec.source} no longer holds a SKILL.md at ${rec.subpath ?? '.'}`); results.push({ id: rec.id, action: 'error' }); continue }
-    const local = existsSync(installedSkillDir(rec.id)) ? skillTreeHash(installedSkillDir(rec.id)) : undefined
-    const edited = local !== undefined && local !== rec.sha
-    if (fetched.commit !== undefined && fetched.commit === rec.commit && local !== undefined) { lines.push(`${rec.id}: up to date (${fetched.commit.slice(0, 7)})`); results.push({ id: rec.id, action: 'current', commit: fetched.commit }); continue }
+    const present = existsSync(installedSkillDir(rec.id))
+    const edited = present && editedSince(installedSkillDir(rec.id), rec)
+    if (fetched.commit !== undefined && fetched.commit === rec.commit && present) { lines.push(`${rec.id}: up to date (${fetched.commit.slice(0, 7)})`); results.push({ id: rec.id, action: 'current', commit: fetched.commit }); continue }
     if (edited && opts.force !== true) { lines.push(`${rec.id}: ${fetched.commit?.slice(0, 7) ?? 'a new version'} is available, but the installed copy has local edits; \`buracle skills update ${rec.id} --force\` replaces them`); results.push({ id: rec.id, action: 'kept', reason: 'local-edits', commit: fetched.commit ?? null }); continue }
     // Linted as the folder it is installed into, the name `add` gave it; a dry run lints too, so a
     // check never offers an update that the apply refuses.
@@ -390,7 +410,7 @@ export function installedForList(): Array<Record<string, unknown>> {
       if (typeof fm['description'] === 'string') entry['description'] = (fm['description'] as string).replace(/\s+/g, ' ').trim()
       if (fm['disable-model-invocation'] === true) entry['invocation'] = 'explicit'
     } catch { entry['error'] = 'frontmatter does not parse' }
-    if (skillTreeHash(dir) !== rec.sha) entry['edited'] = true
+    if (editedSince(dir, rec)) entry['edited'] = true
     entry['claude_link'] = linkState(claudeSkillLink(rec.id), dir) === 'ours'
     return entry
   })

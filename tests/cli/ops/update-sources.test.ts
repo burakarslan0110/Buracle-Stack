@@ -6,6 +6,8 @@ import { readJournal } from '../../../src/engine/txn'
 import type { OpsDeps } from '../../../src/engine/update/deps'
 import { readHealth } from '../../../src/engine/update/mcp'
 import { brewUpgradeCommand, npmUrl } from '../../../src/engine/update/updates'
+import { readUpdatesCache } from '../../../src/engine/update/updates-cache'
+import { pendingUpdates } from '../../../src/usage/bar'
 import { skillsAdd } from '../../../src/workflow/skill-install'
 import { fakeExe, narrowPath } from '../../helpers/fake-exe'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
@@ -229,6 +231,48 @@ if (argv[0] === 'outdated') console.log(${q(q(outdated))})`)
       await updateRun(['skills', '--json'], check)
       expect((JSON.parse(check.out()) as { items: Array<Record<string, unknown>> }).items).toMatchObject([{ kind: 'skills', id: 'alpha', action: 'manual', source: 'buracle skills add', note: expect.stringContaining('`buracle skills update alpha --force`') }])
     })
+  }), 60_000)
+
+  test('what running a skill leaves behind (Python\'s cache, Finder\'s folder file) is no local edit: the update applies and nothing stays waiting', () => withSandbox(async ({ root, home }) => {
+    const repo = makeRepo(root)
+    const src = join(root, 'alpha-src')
+    const skill = (extra: string) => `---\nname: alpha\ndescription: alpha does one thing well. Use it when the user asks for alpha.\n${extra}---\n\n# alpha\n\nRun scripts/search.py.\n`
+    mkdirSync(join(src, 'scripts'), { recursive: true })
+    writeFileSync(join(src, 'SKILL.md'), skill(''))
+    writeFileSync(join(src, 'scripts', 'search.py'), 'print("found")\n')
+    await git(src, 'init', '-q', '-b', 'main')
+    await git(src, 'add', '-A')
+    await git(src, 'commit', '-q', '-m', 'v1')
+    const ctx = { cwd: root, now: NOW, env: { ...process.env } }
+    expect((await skillsAdd(`file://${src}`, {}, ctx)).code).toBe(0)
+    const dest = join(home, '.agents', 'skills', 'alpha')
+    // The skill's own script ran, and the user opened the folder in Finder.
+    mkdirSync(join(dest, 'scripts', '__pycache__'))
+    writeFileSync(join(dest, 'scripts', '__pycache__', 'search.cpython-312.pyc'), 'compiled')
+    writeFileSync(join(dest, '.DS_Store'), 'finder')
+    writeFileSync(join(src, 'SKILL.md'), skill('metadata:\n  version: "2"\n'))
+    await git(src, 'add', '-A')
+    await git(src, 'commit', '-q', '-m', 'v2')
+    await withDeps({ repoRoot: () => repo, adapters: async () => [], now: () => NOW }, async () => {
+      const check = memoryIO({ json: true })
+      expect(await updateRun(['skills', '--json'], check)).toBe(0)
+      expect((JSON.parse(check.out()) as { items: Array<Record<string, unknown>> }).items).toMatchObject([{ kind: 'skills', id: 'alpha', action: 'skill-update' }])
+      const io = memoryIO()
+      expect(await updateRun(['--yes', 'skills'], io)).toBe(0)
+      expect(io.out()).toMatch(/applied {2}skills alpha: updated to [0-9a-f]{7}/)
+      expect(readUpdatesCache()?.items).toEqual([])
+      expect(pendingUpdates()).toBe(0)
+
+      // A file of the skill that the user changed is still a local edit, and still waits for --force.
+      writeFileSync(join(dest, 'scripts', 'search.py'), 'print("mine")\n')
+      writeFileSync(join(src, 'SKILL.md'), skill('metadata:\n  version: "3"\n'))
+      await git(src, 'add', '-A')
+      await git(src, 'commit', '-q', '-m', 'v3')
+      const again = memoryIO({ json: true })
+      await updateRun(['skills', '--json'], again)
+      expect((JSON.parse(again.out()) as { items: Array<Record<string, unknown>> }).items).toMatchObject([{ kind: 'skills', id: 'alpha', action: 'manual', note: expect.stringContaining('local edits') }])
+    })
+    expect(readFileSync(join(dest, 'scripts', 'search.py'), 'utf8')).toBe('print("mine")\n')
   }), 60_000)
 
   test('a checkout without an upstream is listed as not checked, never as up to date, and does not change the exit code', () => withSandbox(async ({ root }) => {

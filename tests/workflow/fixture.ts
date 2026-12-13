@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { runPlan } from '../../src/cli/commands/plan'
 import type { CommandIO } from '../../src/cli/router'
@@ -26,6 +27,28 @@ export async function gRaw(cwd: string, ...args: string[]): Promise<{ code: numb
 export function write(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, content)
+}
+
+/**
+ * The content hash of a skill folder as Buracle Stack recorded it before leftovers were passed over: every regular file
+ * (path, exec bit, bytes), `.git` and `node_modules` aside. Written out here so a test's old record does not come from
+ * the code under test.
+ */
+export function everyFileHash(dir: string): string {
+  const hex = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex')
+  const parts: string[] = []
+  const walk = (abs: string, rel: string): void => {
+    for (const n of readdirSync(abs).sort()) {
+      if (n === '.git' || n === 'node_modules') continue
+      const a = join(abs, n)
+      const r = rel === '' ? n : `${rel}/${n}`
+      const st = statSync(a)
+      if (st.isDirectory()) walk(a, r)
+      else parts.push(`${r}\0${st.mode & 0o111}\0${hex(readFileSync(a))}`)
+    }
+  }
+  walk(dir, '')
+  return hex(parts.join('\n'))
 }
 
 export async function makeRepo(root: string, name = 'repo'): Promise<string> {
