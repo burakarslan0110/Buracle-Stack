@@ -1,10 +1,12 @@
 name: CI
 
 # main is dev's own history: CI fast-forwards it to a dev commit that passed, so nothing runs on it.
+# A run started by hand, or by the dependabot-merge job below, counts as a push of the branch it names.
 on:
   push:
     branches-ignore: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -80,7 +82,7 @@ jobs:
   # of its own downloads and runs every pinned tool of the platform. The script never runs sudo or a package manager.
   posix-install:
     name: ${{ matrix.os }} install
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -157,7 +159,7 @@ jobs:
             if [ "$code" = 1 ]; then echo "buracle doctor $topic reported errors"; exit 1; fi
           done
 
-  # A push to dev that passes on every platform moves main to that commit. main is never rewritten and never gets a
+  # A push to dev that passes on every platform moves main to that commit (a run started on dev counts as one). main is never rewritten and never gets a
   # commit of its own: the push must be a fast-forward, so main and dev share one history and one tree (harness/ is
   # built on the user's machine and is not committed anywhere). A GitHub release v<version> is cut when package.json
   # holds a version that has no tag yet, so raising the version there is the one way to publish a release.
@@ -165,7 +167,7 @@ jobs:
   release:
     name: Release
     needs: [checks, posix-install]
-    if: github.event_name == 'push' && github.ref_name == 'dev'
+    if: github.event_name != 'pull_request' && github.ref_name == 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -198,9 +200,36 @@ jobs:
   pages:
     name: Pages
     needs: checks
-    if: github.event_name == 'push' && github.ref_name == 'dev'
+    if: github.event_name != 'pull_request' && github.ref_name == 'dev'
     permissions:
       contents: read
       pages: write
       id-token: write
     uses: ./.github/workflows/pages.yml
+
+  # A Dependabot update reaches dev with no review. Dependabot cannot write to a branch: it opens a pull request
+  # against dev (.github/dependabot.yml), and this job merges it once the checks passed on every platform. Only the
+  # commit the checks ran on is merged. A merge made with this run's token starts no push run, so the job starts CI on
+  # dev itself; main then moves the usual way, when that run passes. A merge that fails (a conflict, or a change this
+  # token may not merge) fails the job and leaves the pull request open.
+  dependabot-merge:
+    name: Merge the Dependabot update
+    needs: checks
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.actor == 'dependabot[bot]' && github.base_ref == 'dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Squash-merge into dev and start CI there
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh pr merge "$PR_URL" --squash --match-head-commit "$HEAD_SHA"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref dev

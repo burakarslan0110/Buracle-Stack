@@ -128,6 +128,10 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
   to publish one.
 - Every push to `dev` that passes the checks builds the site and deploys it to GitHub Pages (the `pages` job calls
   `.github/workflows/pages.yml`). The Pages workflow also runs by hand for another ref.
+- Dependabot (`.github/dependabot.yml`) checks the packages of `package.json` and the actions of the workflows once a
+  month, a week after a release at the earliest, and opens its pull requests against `dev`. CI's `dependabot-merge` job
+  squash-merges one once the checks pass and then starts CI on `dev`, because a merge made with the run's own token
+  starts no push run. A merge that fails leaves the pull request open.
 - `harness/` is built on the user's machine, so released code may use `tests/` and `site/`'s files only as the
   repository has them. The install script clones `main`, and `buracle update` follows the checkout's upstream.
 

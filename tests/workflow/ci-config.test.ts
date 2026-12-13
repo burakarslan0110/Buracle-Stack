@@ -6,13 +6,16 @@ import type { Harness } from '../../src/core/events'
 
 // .github/workflows/ci.yml cannot be run here; these tests pin what a push to a branch relies on: the install job
 // installs the latest release of each harness, the jobs the release waits for exist, main only fast-forwards to
-// a tested dev commit, and every push to dev deploys the website through .github/workflows/pages.yml.
+// a tested dev commit, and every push to dev deploys the website through .github/workflows/pages.yml. They also pin
+// how a Dependabot update reaches dev with no review: a pull request against dev that CI merges once it passed.
 
 const FILE = join(import.meta.dir, '..', '..', '.github', 'workflows', 'ci.yml')
 const HAS_CI = existsSync(FILE)
 const text = HAS_CI ? readFileSync(FILE, 'utf8') : ''
 const PAGES_FILE = join(import.meta.dir, '..', '..', '.github', 'workflows', 'pages.yml')
 const HAS_PAGES = existsSync(PAGES_FILE)
+const DEPENDABOT_FILE = join(import.meta.dir, '..', '..', '.github', 'dependabot.yml')
+const HAS_DEPENDABOT = existsSync(DEPENDABOT_FILE)
 
 interface Step { name?: string, id?: string, uses?: string, run?: string, with?: Record<string, string> }
 interface Job {
@@ -51,7 +54,7 @@ describe.skipIf(!HAS_CI)('ci.yml', () => {
     const include = workflow.jobs['checks']?.strategy?.matrix?.include ?? []
     expect(include.map(i => i['name'])).toEqual(['macOS arm64', 'Linux x64'])
     expect((workflow.jobs['posix-install']?.strategy?.matrix?.include ?? []).map(i => i['runner'])).toEqual(['macos-latest', 'ubuntu-latest'])
-    expect(Object.keys(workflow.jobs).sort()).toEqual(['checks', 'pages', 'posix-install', 'release'])
+    expect(Object.keys(workflow.jobs).sort()).toEqual(['checks', 'dependabot-merge', 'pages', 'posix-install', 'release'])
     expect(text).not.toMatch(/windows-latest|pwsh|install\.ps1/)
     expect(workflow.jobs['release']?.needs).toEqual(['checks', 'posix-install'])
   })
@@ -67,9 +70,43 @@ describe.skipIf(!HAS_CI)('ci.yml', () => {
   test('every push to dev that passes the checks deploys the site through the Pages workflow', () => {
     const job = workflow.jobs['pages']
     expect([job?.needs].flat()).toEqual(['checks'])
-    expect(job?.if?.replace(/\s+/g, ' ')).toBe("github.event_name == 'push' && github.ref_name == 'dev'")
+    expect(job?.if?.replace(/\s+/g, ' ')).toBe("github.event_name != 'pull_request' && github.ref_name == 'dev'")
     expect(job?.uses).toBe('./.github/workflows/pages.yml')
     expect(job?.permissions).toEqual({ contents: 'read', pages: 'write', 'id-token': 'write' })
+  })
+
+  test('a Dependabot pull request against dev that passed the checks is merged by CI, which then starts CI on dev', () => {
+    const job = workflow.jobs['dependabot-merge']
+    expect([job?.needs].flat()).toEqual(['checks'])
+    // Only Dependabot's own pull request, as Dependabot pushed it, and only into dev: main never gets a merge.
+    const when = job?.if?.replace(/\s+/g, ' ') ?? ''
+    for (const cond of ["github.event_name == 'pull_request'", "github.event.pull_request.user.login == 'dependabot[bot]'", "github.actor == 'dependabot[bot]'", "github.base_ref == 'dev'"]) expect(when).toContain(cond)
+    expect(when).not.toContain('||')
+    // The one job that may write; every other job keeps the workflow's read-only token.
+    expect(job?.permissions).toEqual({ contents: 'write', 'pull-requests': 'write', actions: 'write' })
+    expect((workflow as unknown as { permissions?: Record<string, string> }).permissions).toEqual({ contents: 'read' })
+    const script = (job?.steps ?? []).map(s => s.run ?? '').join('\n')
+    // The commit that is merged is the commit the checks ran on.
+    expect(script).toMatch(/gh pr merge "\$PR_URL" [^\n]*--match-head-commit "\$HEAD_SHA"/)
+    expect(script).not.toMatch(/--admin|--auto/)
+    // A merge made with the run's own token starts no push run, so the job starts CI on dev itself.
+    expect(script).toMatch(/gh workflow run ci\.yml [^\n]*--ref dev/)
+    expect(Object.keys(workflow.on ?? {}).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch'])
+    // That run is no push: the install job, the release and the site still follow it on dev.
+    expect(workflow.jobs['posix-install']?.if?.replace(/\s+/g, ' ')).toBe("github.event_name != 'pull_request'")
+    expect(workflow.jobs['release']?.if?.replace(/\s+/g, ' ')).toBe("github.event_name != 'pull_request' && github.ref_name == 'dev'")
+  })
+})
+
+describe.skipIf(!HAS_DEPENDABOT)('dependabot.yml', () => {
+  test('every update goes to dev, never to main, and waits a week after a release', () => {
+    const config = parse(readFileSync(DEPENDABOT_FILE, 'utf8')) as { updates?: Array<{ 'package-ecosystem'?: string, 'target-branch'?: string, cooldown?: { 'default-days'?: number } }> }
+    const updates = config.updates ?? []
+    expect(updates.map(u => u['package-ecosystem']).sort()).toEqual(['bun', 'github-actions'])
+    for (const u of updates) {
+      expect(u['target-branch']).toBe('dev')
+      expect(u.cooldown?.['default-days']).toBe(7)
+    }
   })
 })
 

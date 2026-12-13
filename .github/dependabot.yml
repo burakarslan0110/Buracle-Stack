@@ -1,11 +1,21 @@
 version: 2
+# Updates go to dev, like every other change: main only moves to a dev commit that passed CI. Dependabot cannot write
+# to a branch itself, so it opens a pull request against dev, and CI merges it once the checks pass
+# (the dependabot-merge job of .github/workflows/ci.yml). This file is read from the default branch.
+# Nobody reviews such a merge, so a release is taken only a week after it came out.
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
   - package-ecosystem: bun
     directory: /
+    target-branch: dev
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
