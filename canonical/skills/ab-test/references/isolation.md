@@ -33,7 +33,7 @@ When the arm loads Buracle Stack's hooks, copy `~/.buracle/config.yaml` to `<arm
 
 The runner already removes the caller's session variables from the child environment
 (`BURACLE_SESSION_ID`, `BURACLE_HARNESS`, every `CLAUDE_CODE_*`, `CLAUDECODE`, `CLAUDE_PID`,
-`CLAUDE_EFFORT`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `OPENCODE_SESSION_ID`, `OMP_SESSION_ID`), so a trial can never
+`CLAUDE_EFFORT`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `OPENCODE_SESSION_ID`, `OMP_SESSION_ID` and the other harnesses' session ids), so a trial can never
 write into your own session's plan state. Because `CLAUDE_CODE_*` is stripped, pass
 `CLAUDE_CODE_OAUTH_TOKEN` explicitly with `--env`.
 

@@ -3,6 +3,69 @@
 Buracle Stack follows [semantic versioning](https://semver.org). CI publishes every release on `main` with a tag
 `v<version>` and the install script attached; the GitHub release notes list each change.
 
+## Unreleased
+
+### Added
+
+- `/bugfix` has a budget: 2 active hours, 1 review, 1 fix round and 2 long runs. At a limit the agent finishes the step
+  in progress and hands back with the open points. `buracle flow budget` shows the use, and `--grant` records one more
+  round you agreed to. Every fix still gets its independent review.
+- The agent hears in the middle of a turn that a budget is spent, at its next tool call and again every 30 minutes.
+  Before, only the end of a turn said so.
+- Buracle Stack recognizes a session that t3code started (`T3CODE_THREAD_ID`: Claude Code, Pi, ACP agents and its
+  terminals), so a lead that waits for its workers may end its turn there. For Codex and OpenCode in t3code, set
+  `BURACLE_ORCHESTRATED=1` in the provider's environment variables.
+- `buracle plan pause --for workers` records a wait for lanes or workers, and `buracle plan review start --also` records
+  a second reviewer beside a running one.
+
+### Changed
+
+- The active hours of a run are halved: `standard` 3 (was 6), `large` 6 (was 12).
+- Only you choose the size `large`. `buracle plan set size large` and `buracle config set plan.size large` wait for your
+  yes when the agent runs them. A plan that says `size: large` without that yes counts as `standard`. This includes a
+  run that was `large` before the update.
+- Active time leaves out only the time the run waits for you. The time it waits for workers and long commands counts.
+- The guide lists every environment variable you can set (Commands page).
+- The descriptions of the skills the agent loads by itself are shorter, so a harness cuts fewer of them from its list.
+- Minimum versions: Codex CLI 0.173.0 (was 0.154.0) and AGY CLI 1.5.22 (was 1.5.9).
+- AGY CLI reads the skills from `~/.agents/skills` like every other harness, so `buracle skills add` reaches it too. The
+  install removes the links it made in `~/.gemini/config/skills`.
+- Qwen Code gets the always-on rules as a file in `~/.qwen/rules/buracle` in place of a block in `QWEN.md`, which its 1.0
+  line does not read.
+- The skills and the messages about project rules and skills speak of all seven harnesses. Some named only four.
+- The workflow skills run a long measurement in full once before the change and once on the final code, with a small
+  sample in between. They count every reviewer, also one in a worker, in another terminal or on another model.
+
+### Fixed
+
+- The time a run waited for your approval or answer after its turn ended counted as active time.
+- A wait for workers was left out of the active time when the agent had recorded a pause, and counted when it had not.
+- A message from Orca or t3code that wakes a session counted as a message from the user, so it could answer an open
+  question or a consent request.
+- Qwen Code 1.0 (`1.0.0-preview.2`) names its tools as Claude Code does, and no guard, routing rule or file check knew
+  the new names: a `git push` ran without your yes. Every harness's guards now also read a tool they do not know by its
+  arguments, so a renamed shell or edit tool stays guarded.
+- Oh My Pi 19.5 and later edit files in a new format the write guard could not read, so an `edit` reached a protected file
+  such as `.env`. The guard reads the current formats and refuses an edit whose files it cannot tell.
+- AGY CLI renamed its tools (`write_file`, `edit_file`, `call_mcp_tool`), and the write guard, the file checks and the MCP
+  tracking no longer saw them. A subagent's turn also counted as a session of yours.
+- Codex: a guard hook that cannot start or runs out of time now refuses the call. Codex can ask you once more to trust
+  the hook when `permissions.bypass` is off.
+- OpenCode: with several folders open, the plugin answered for every session once per folder. Each session was captured
+  and read that many times, the stop guard could run in the wrong folder, and a machine could run out of processes.
+- Pi: the MCP servers the rules name were not on the model's tool list. A note on a call from a codemode script took the
+  call's result away from the script. The plan state did not reach a run that went on after a compaction.
+- Oh My Pi: a question in the new form format got no reminder to pause the run.
+- Qwen Code: a `buracle` command in the agent's shell found no session, so no plan was bound and the stop guard, the
+  pauses and the approvals did nothing there.
+- Qwen Code: its own automatic memory stayed on beside the shared one. The install now turns it off, unless you set it.
+- Qwen Code 0.x: the memory's model call used flags only 1.x knows, so it always failed. The hook timeouts were read as
+  hours by 1.0.
+- The shell guard refused a text search (`rg`, `grep`) whose pattern was the address of the Console's settings API.
+- "Continue" did not end a pause that waited for workers, and "stop" did not replace it.
+- A second reviewer of the same role replaced the first one's record.
+- A subagent or a worker could grant the run another round with `buracle plan budget --grant`.
+
 ## 1.1.1
 
 ### Changed

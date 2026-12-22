@@ -45,6 +45,12 @@ export function harnessesWhere(test: (p: HarnessProfile) => boolean): Harness[] 
 /** The product names ("Claude Code", "Codex", "OpenCode", "Oh My Pi", ...). */
 export const HARNESS_LABEL: Readonly<Record<Harness, string>> = harnessTable(p => p.label)
 
+/** The product names of the harnesses whose profile passes, for a sentence: "Codex, Qwen Code, Pi and AGY CLI". */
+export function harnessNames(test: (p: HarnessProfile) => boolean): string {
+  const names = harnessesWhere(test).map(h => HARNESS_LABEL[h])
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
 /** The harnesses that read the installed copy of the skills (`~/.agents/skills`) themselves. */
 export const NEUTRAL_SKILL_HARNESSES: readonly Harness[] = harnessesWhere(p => p.skills.readsAgentsDir)
 

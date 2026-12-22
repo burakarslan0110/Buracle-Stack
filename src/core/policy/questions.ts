@@ -39,7 +39,9 @@ function questionsOf(input: Record<string, unknown>): Question[] {
     }
     return out
   }
-  const text = str(input['question']) ?? str(input['prompt']) ?? str(input['message']) ?? str(input['text'])
+  // omp's `ask` takes the whole form as HTML since 18.18.3: its words are the question.
+  const form = str(input['html'])?.replace(/<[^>]*>/g, ' ')
+  const text = str(input['question']) ?? str(input['prompt']) ?? str(input['message']) ?? str(input['text']) ?? str(form)
   if (text !== undefined) {
     const { options, details } = optionsOf(input['options'] ?? input['choices'])
     out.push({ text, options, details })

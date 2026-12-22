@@ -75,9 +75,9 @@
       "folder": "~/.qwen",
       "files": [
         "settings.json",
-        "QWEN.md"
+        "rules/"
       ],
-      "plugs": "Hooks and MCP servers in `settings.json`, a `QWEN.md` block, path rules, review agents and commands.",
+      "plugs": "Hooks and MCP servers in `settings.json`, rules, review agents and commands.",
       "invoke": "/plan-build"
     },
     {

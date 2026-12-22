@@ -15,8 +15,11 @@ export const qwenProfile: HarnessProfile = {
   statusLineCommand: true,
   editBudgetMs: 28_000,
   configDir: { key: 'qwenHome', env: 'QWEN_HOME', under: '.qwen' },
-  relocationEnv: ['QWEN_HOME'],
-  sessionEnv: [],
+  relocationEnv: ['QWEN_HOME', 'QWEN_CONFIG_DIR'],
+  // The stable line sets the variable; the 1.0 line sets none (its QWEN_ENV_FILE breaks every shell command when a hook
+  // writes to it: 1.0.0-preview.2 joins the file's text and the command with a line break before `&&`).
+  sessionEnv: ['QWEN_CODE_SESSION_ID'],
+  sessionByProcess: true,
   protectedDirs: [{ key: 'qwenHome', under: '.qwen', entries: ['settings.json', 'hookApprovals.json', 'plugins/', 'extensions/'] }],
   selfText: { what: "Qwen Code's own configuration, which registers Buracle Stack's guard hooks", remedy: "ask the user to make this change themselves, or use Qwen Code's own commands (`qwen mcp …`, `/hooks`)" },
   skills: {
@@ -56,9 +59,9 @@ export const qwenProfile: HarnessProfile = {
     native: QWEN_EVENTS,
   },
   tools: {
-    // The stable line (tool-names.ts of v0.14.0 to v0.27.4, the minimum 0.26.1 among them) names every tool in snake_case;
-    // the 1.0.0-preview.1 program still carries the Claude-style names for the ask, plan and todo tools (its own prompt
-    // text says "use AskUserQuestion"), so both spellings are classified and prose uses the stable names.
+    // The stable line (tool-names.ts of v0.14.0 to v0.31.0, the minimum 0.26.1 among them) names every tool in snake_case.
+    // The 1.0 line names them as Claude Code does since 1.0.0-preview.2 (definitions/base-declarations.ts), so both
+    // spellings are classified and prose uses the stable names.
     kinds: {
       run_shell_command: 'bash', monitor: 'bash',
       edit: 'edit', notebook_edit: 'edit',
@@ -72,6 +75,13 @@ export const qwenProfile: HarnessProfile = {
       EnterPlanMode: 'plan_enter', enter_plan_mode: 'plan_enter',
       TodoWrite: 'todo', todo_write: 'todo',
       agent: 'agent', Agent: 'agent', task: 'agent',
+      Bash: 'bash', BashInput: 'bash', Monitor: 'bash',
+      Edit: 'edit', NotebookEdit: 'edit',
+      Write: 'write',
+      Read: 'read',
+      Glob: 'search', Grep: 'search',
+      WebSearch: 'web_search',
+      WebFetch: 'web_fetch',
     },
     names: { ask_user: 'ask_user_question', todo: 'todo_write', spawn_agent: 'agent' },
   },

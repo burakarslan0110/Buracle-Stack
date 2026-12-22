@@ -40,6 +40,8 @@ export interface CodexCommandHandler {
   timeout: number
   async?: boolean
   statusMessage?: string
+  /** Codex 0.173.0 and later: `block` refuses the call when the hook cannot start, crashes or runs out of time. */
+  onFailure?: 'continue' | 'block'
 }
 export interface CodexMatcherGroup { matcher?: string, hooks: CodexCommandHandler[] }
 export interface CodexHooksFile { description?: string, hooks: Partial<Record<CodexHookEvent, CodexMatcherGroup[]>> }
@@ -61,7 +63,7 @@ export function buracleHookGroups(prefix: string = HOOK_COMMAND_PREFIX): Record<
   return {
     SessionStart: [{ hooks: [h('SessionStart', 15)] }],
     UserPromptSubmit: [{ hooks: [h('UserPromptSubmit', 10)] }],
-    PreToolUse: [{ matcher: PRE_TOOL_MATCHER, hooks: [h('PreToolUse', 10)] }],
+    PreToolUse: [{ matcher: PRE_TOOL_MATCHER, hooks: [h('PreToolUse', 10, { onFailure: 'block' })] }],
     PermissionRequest: [{ matcher: PERMISSION_MATCHER, hooks: [h('PermissionRequest', 10)] }],
     PostToolUse: [
       { matcher: POST_PATCH_MATCHER, hooks: [h('PostToolUse', 45, { statusMessage: 'Buracle Stack: checking edited files' })] },
@@ -127,6 +129,8 @@ export function hookTrustHash(event: string, group: { matcher?: unknown }, h: Re
     : Math.max(raw ?? 600, 1)
   const normalized: Record<string, unknown> = { type: 'command', command, timeout, async: h['async'] === true }
   if (typeof h['statusMessage'] === 'string') normalized['statusMessage'] = h['statusMessage']
+  if (h['onFailure'] === 'continue' || h['onFailure'] === 'block') normalized['onFailure'] = h['onFailure']
+  if (typeof h['includeWorkspaceRoots'] === 'boolean') normalized['includeWorkspaceRoots'] = h['includeWorkspaceRoots']
   const limit = h['additionalContextLimit']
   if (EVENTS_WITH_CONTEXT.has(event) && typeof limit === 'number' && limit !== DEFAULT_CONTEXT_LIMIT) normalized['additionalContextLimit'] = limit
   const identity: Record<string, unknown> = { event_name: label, hooks: [normalized] }

@@ -76,7 +76,7 @@ Düzenleme sonrası kontroller ESLint, go vet, gofmt ve `dotnet format` da çal�
 | [Codex CLI](https://github.com/openai/codex) | OpenAI'ın terminalde çalışan kodlama ajanı | `hooks.json`, `config.toml`, bir `AGENTS.md` bloğu ve skill'ler | Apache-2.0 |
 | [OpenCode](https://opencode.ai) | Birçok model sağlayıcısıyla çalışan açık kaynak bir terminal kodlama ajanı | Ortak hook hattını çalıştıran sunucu ve TUI eklentileri | MIT |
 | [Oh My Pi](https://github.com/can1357/oh-my-pi) | Alt ajanları, plan modu ve LSP desteği olan bir terminal kodlama ajanı | Extension'lı bir omp eklentisi | MIT |
-| [Qwen Code](https://github.com/QwenLM/qwen-code) | Qwen ekibinin terminal kodlama ajanı | Ayarlarında hook'lar ve MCP, bir `QWEN.md` bloğu, inceleme ajanları ve komutlar | Apache-2.0 |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) | Qwen ekibinin terminal kodlama ajanı | Ayarlarında hook'lar ve MCP, kurallar, inceleme ajanları ve komutlar | Apache-2.0 |
 | [Pi](https://github.com/earendil-works/pi) | Sade bir terminal kodlama ajanı | Bir extension, bir `AGENTS.md` bloğu ve `mcp.json` içinde MCP | MIT |
 | [AGY CLI](https://antigravity.google) | Google Antigravity'nin terminal ajanı | `hooks.json`, `mcp_config.json` ve bir `buracle` eklentisi | Tescilli |
 

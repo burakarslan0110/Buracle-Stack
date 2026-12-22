@@ -16,8 +16,8 @@ import { lintSkillDir } from './skills'
 // Skill sharing, the commands: `skills scan`, `skills share` and taking a share back. The shared folder
 // (`~/.agents/skills`) gets a real copy, as `skills add` and the install put there: every harness that reads that folder
 // takes a real folder, and the copy keeps the original the user's (an edit of it is offered again rather than reaching
-// the other harnesses unasked). A folder that holds links (Claude Code's, AGY CLI's) gets a link, as `skills add` links
-// Claude Code's and the install links AGY CLI's. Every write goes through the transaction engine under SHARE_OWNER, so
+// the other harnesses unasked). A folder that holds links (Claude Code's) gets a link, as
+// `skills add` makes one there. Every write goes through the transaction engine under SHARE_OWNER, so
 // `skills remove` and `uninstall` take back exactly what the share wrote.
 
 const PLAN_ID = 'skill-share'

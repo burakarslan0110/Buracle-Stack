@@ -1,16 +1,12 @@
 ---
 name: new-skill
 description: >-
-  Capture a repeatable procedure as a Buracle Stack skill, or improve an existing one. Picks the right
-  home (global skills in the Buracle Stack repo's canonical/skills or a configured skills git source;
-  project-only skills in .agents/skills), writes SKILL.md in the canonical format with
-  references/, scripts/ and trigger evals, lints it with `buracle skills lint`, and explains how
-  publishing reaches every harness. Use when the user wants to turn a workflow into a skill, edit,
-  split or rename a skill, or fix a skill that triggers too often or never.
+  Capture a repeatable procedure as a skill for every harness, or improve an existing one: pick
+  its home, write SKILL.md with references, scripts and trigger evals, and lint it.
 when_to_use: >-
-  A multi-step procedure was done more than once or took real effort and will recur; an existing
-  skill misfires, has grown too long or misses a step ("turn this into a skill", "create a new
-  skill", "update the skill").
+  A multi-step procedure that will recur; a skill that misfires, never triggers, has grown too
+  long or misses a step ("turn this into a skill", "create a new skill", "update the skill",
+  "split this skill").
 invocation: implicit
 argument-hint: "<skill id or the procedure to capture>"
 mcp: [buracle-memory, semble]
@@ -85,7 +81,9 @@ the user has the publish steps. The calls are cheap and best effort; a failing o
    `buracle skills new <id>` and check the path it prints. Otherwise create the folder by hand. Fill
    it from [references/template.md](references/template.md):
    - **Description** = what it does + when to use it (situations and trigger phrases) + what it is
-     not for. Together with `when_to_use`, at most 1,024 characters; `short-description` at most 80.
+     not for. Together with `when_to_use`, aim for 450 characters (the limit is 1,024): every session
+     lists every description, and a harness cuts them when the list outgrows its budget.
+     `short-description`: at most 80.
      Write it in English. Trigger phrases in the user's language go into `when_to_use`: the agent
      picks a skill from its description, and no prompt router matches phrases.
    - **Body:** purpose, outputs and "done" criteria, ground rules, numbered phases with gates,

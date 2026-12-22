@@ -39,7 +39,7 @@ function fake(over: { version?: string, installed?: boolean, features?: string, 
   const res = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: '', timedOut: false })
   return {
     ...(over.env !== undefined ? { env: () => over.env as Record<string, string | undefined> } : {}),
-    detect: async () => (over.installed === false ? { installed: false } : { installed: true, version: over.version ?? '0.161.0', path: '/opt/homebrew/bin/codex' }),
+    detect: async () => (over.installed === false ? { installed: false } : { installed: true, version: over.version ?? '0.179.0', path: '/opt/homebrew/bin/codex' }),
     run: async argv => {
       seen.push(argv)
       if (argv[1] === 'doctor') return res(over.doctor ?? doctorJson(), 1)
@@ -52,9 +52,9 @@ const by = (items: DoctorItem[], check: string) => items.filter(i => i.check ===
 
 describe('codex doctor', () => {
   test('version ranges', async () => {
-    expect(compareVersions('0.161.0', '0.154.0')).toBe(1)
-    expect(compareVersions('0.154.0', '0.154.0')).toBe(0)
-    expect(compareVersions('0.99.9', '0.154.0')).toBe(-1)
+    expect(compareVersions('0.179.0', '0.173.0')).toBe(1)
+    expect(compareVersions('0.173.0', '0.173.0')).toBe(0)
+    expect(compareVersions('0.99.9', '0.173.0')).toBe(-1)
     await withSandbox(async () => {
       const old = by(await codexDoctor(ctx(), fake({ version: '0.150.0' })), 'codex.version')[0]
       expect(old?.level).toBe('error')
@@ -74,7 +74,7 @@ describe('codex doctor', () => {
 
   test('host limits (PARITY-10) and the workflow view (PARITY-9): the summary row is ok on every version, each limit is a row with its fallback and the guide pointer', () => withSandbox(async () => {
     const limits = () => by(items, 'codex.limits')[0]
-    let items = await codexDoctor(ctx(), fake({ version: '0.166.0' }))
+    let items = await codexDoctor(ctx(), fake({ version: '0.177.3' }))
     expect(limits()).toMatchObject({ level: 'ok' })
     expect(limits()?.detail).toContain('commands-without-turn')
     const row = by(items, 'codex.commands-without-turn')[0]
@@ -243,9 +243,9 @@ describe('codex doctor', () => {
     expect(configLoadCheck(r(doctorJson({ status: 'fail', summary: 'config could not be loaded', details: { error: 'invalid data' }, remediation: 'Fix the reported config error, then rerun codex doctor.' })))).toEqual({ level: 'error', check: 'codex.config', detail: expect.stringContaining('does not start: invalid data') })
     expect(configLoadCheck({ code: -1, stdout: '', stderr: '', timedOut: true })).toEqual({ level: 'warn', check: 'codex.config', detail: expect.stringContaining('timed out') })
     // A Codex older than the minimum: the cause and the way out replace Codex's generic advice.
-    const tooOld = configLoadCheck(r(doctorJson({ status: 'fail', summary: 'config could not be loaded', details: { error: 'invalid type: string "xhigh", expected struct AgentRoleToml' }, remediation: 'Fix the reported config error, then rerun codex doctor.' })), '0.154.0')
+    const tooOld = configLoadCheck(r(doctorJson({ status: 'fail', summary: 'config could not be loaded', details: { error: 'invalid type: string "xhigh", expected struct AgentRoleToml' }, remediation: 'Fix the reported config error, then rerun codex doctor.' })), '0.173.0')
     expect(tooOld.level).toBe('error')
-    expect(tooOld.detail).toContain('older than 0.154.0 and cannot read the keys Buracle Stack writes: update Codex with the installer that installed it, then run `buracle install codex`')
+    expect(tooOld.detail).toContain('older than 0.173.0 and cannot read the keys Buracle Stack writes: update Codex with the installer that installed it, then run `buracle install codex`')
     expect(tooOld.detail).not.toContain('Fix the reported config error')
   })
 

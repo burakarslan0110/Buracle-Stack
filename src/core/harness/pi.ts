@@ -38,7 +38,7 @@ export const piProfile: HarnessProfile = {
     separator: '__',
     token: wordToken,
     syntax: 'mcp__<server>__<tool>, with characters other than letters, digits and _ written as _',
-    hiddenNote: '* = may be hidden by tool exposure settings: find its tools with tool search before assuming they are missing',
+    hiddenNote: '* = its tools are not on your tool list: find them with searchTools() in a codemode script and call them from there',
   },
   // Pi's MCP client calls itself `pi`, the name omp's client uses too: the host is told apart by other means.
   mcpClient: { includes: ['pi-coding'], exact: ['pi'] },

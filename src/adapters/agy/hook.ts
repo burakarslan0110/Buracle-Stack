@@ -6,11 +6,11 @@ import { skillOf } from '../../core/policy/usage'
 import { atomicWriteSync, ensureDirSync, readJsonSafeSync } from '../../engine/fsx'
 import type { AdapterContext } from '../registry'
 import {
-  afterTool, commandDeps, guardTool, knownServers, promptContext, runFrame, startContext, stopReason, trackSkillLoad, trackSlashWorkflow, type FrameSpec,
+  afterTool, commandDeps, guardTool, knownServers, promptContext, runFrame, sharedSkillsDir, startContext, stopReason, trackSkillLoad, trackSlashWorkflow, type FrameSpec,
 } from '../shared/command-host/index'
 import { isObj, str, out, type HookOutcome } from '../shared/claude-dialect'
 import { claudeChanges, type FileChange } from '../shared/write-content'
-import { clipBytes, CONTEXT_BUDGET_BYTES, fitParts, spool, type PipelineDeps } from '../shared/pipeline/index'
+import { clipBytes, CONTEXT_BUDGET_BYTES, fitParts, spool, workspaceStart, type PipelineDeps } from '../shared/pipeline/index'
 
 const H = 'agy' as const
 /** What a PostToolUse or PreToolUse note may keep waiting for the next model call. */
@@ -46,19 +46,41 @@ function unquote(v: unknown): unknown {
   try { return JSON.parse(v) as unknown } catch { return v }
 }
 
+function jsonObject(v: unknown): Record<string, unknown> {
+  if (isObj(v)) return v
+  if (typeof v !== 'string') return {}
+  try { const o: unknown = JSON.parse(v); return isObj(o) ? o : {} } catch { return {} }
+}
+
+/** AGY gives a subagent a conversation of its own and names the user's in `rootConversationId` (1.5.22 and later). */
+function isSubagent(p: Record<string, unknown>): boolean {
+  const root = str(p['rootConversationId'])
+  return root !== undefined && root !== '' && root !== p['conversationId']
+}
+
 /**
  * The call as the shared classifier reads it: AGY's argument names (`CommandLine`, `TargetFile`, ...) renamed to the
  * names it knows. An edit tool the profile does not list but that names a `TargetFile` counts as an edit, and an
  * unclassifiable `mcp…` name is an MCP call of an unknown server, so the MCP write guard looks at its arguments.
  */
 function decodeCall(p: Record<string, unknown>, sid: string, ctx: AdapterContext): ToolCall {
+  // An MCP tool is called through one tool, with its arguments as an object or as JSON text.
+  const outer = isObj(p['toolCall']) ? p['toolCall'] : {}
+  if (outer['name'] === 'call_mcp_tool' && isObj(outer['args'])) {
+    const a = outer['args']
+    const server = str(unquote(a['ServerName'])) ?? 'unclassified'
+    const tool = str(unquote(a['ToolName'])) ?? 'unclassified'
+    const cwd = str(p['cwd']) ?? str((p['workspacePaths'] as unknown[] | undefined)?.[0]) ?? ''
+    return { harness: H, sessionId: sid, cwd, tool: `mcp_${server}_${tool}`, input: jsonObject(a['Arguments']), kind: 'mcp', paths: [], mcp: { server, tool } }
+  }
   const tc = isObj(p['toolCall']) ? p['toolCall'] : {}
   const tool = str(tc['name']) ?? ''
   const args = isObj(tc['args']) ? tc['args'] : {}
   const arg = (k: string): string | undefined => str(unquote(args[k]))
   const target = arg('TargetFile') ?? arg('AbsolutePath') ?? arg('Path')
   const input: Record<string, unknown> = { ...args }
-  const command = arg('CommandLine')
+  // `manage_task` types its `Input` into a running command, which the guards read as a command.
+  const command = arg('CommandLine') ?? (tool === 'manage_task' ? arg('Input') : undefined)
   if (command !== undefined) input['command'] = command
   if (target !== undefined) input['file_path'] = target
   const cwd = (tool === 'run_command' ? arg('Cwd') : undefined) ?? str(p['cwd']) ?? str((p['workspacePaths'] as unknown[] | undefined)?.[0]) ?? ''
@@ -70,10 +92,22 @@ function decodeCall(p: Record<string, unknown>, sid: string, ctx: AdapterContext
   return { harness: H, sessionId: sid, cwd, tool, input, ...cls }
 }
 
+function jsonList(v: unknown): unknown[] {
+  if (typeof v !== 'string') return []
+  try { const o: unknown = JSON.parse(v); return Array.isArray(o) ? o : [] } catch { return [] }
+}
+
 /** The text each file gets, as far as the call shows it, in the shape the write guard reads. */
 function changesOf(c: ToolCall): FileChange[] {
   const a = (k: string): unknown => unquote(c.input[k])
   if (c.tool === 'write_to_file') return claudeChanges('Write', { content: a('CodeContent') }, c.paths)
+  // An append leaves the old text in place, which `Content` alone does not show: the guard then says it cannot see the result.
+  if (c.tool === 'write_file') return a('Append') === true || a('Append') === 'true' ? [] : claudeChanges('Write', { content: a('Content') }, c.paths)
+  if (c.tool === 'edit_file') {
+    const list = Array.isArray(c.input['Edits']) ? c.input['Edits'] : jsonList(c.input['Edits'])
+    const edits = list.length > 0 ? list : [{ Target: a('Target'), Replacement: a('Replacement') }]
+    return claudeChanges('MultiEdit', { edits: edits.map(e => { const o = isObj(e) ? e : {}; return { old_string: o['Target'], new_string: o['Replacement'] } }) }, c.paths)
+  }
   if (c.tool === 'multi_replace_file_content' && Array.isArray(a('ReplacementChunks'))) {
     const edits = (a('ReplacementChunks') as unknown[]).map(e => { const o = isObj(e) ? e : {}; return { old_string: o['TargetContent'], new_string: o['ReplacementContent'] } })
     return claudeChanges('MultiEdit', { edits }, c.paths)
@@ -126,6 +160,7 @@ export async function handleAgyHook(event: string, stdin: string, ctx: AdapterCo
 async function run(d: PipelineDeps, event: string, p: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
   switch (event) {
     case 'SessionStart': {
+      if (isSubagent(p)) return injectOut([await d.step('H21 workspace (subagent)', '', () => workspaceStart({ sessionId: sid, cwd, subagent: true, now }, d))])
       const model = str(p['modelName'])
       return injectOut(await startContext(d, { sid, cwd, source: 'startup', now, ...(model !== undefined ? { model } : {}) }))
     }
@@ -147,9 +182,10 @@ async function preInvocation(d: PipelineDeps, p: Record<string, unknown>, sid: s
   const text = str(p['lastUserInput']) ?? ''
   const state = readTurn(d.ctx, sid)
   const parts: string[] = []
-  if (text !== '' && text !== state.prompt) {
+  // A subagent's first message is the brief of the agent that started it: it carries no word of the user.
+  if (text !== '' && text !== state.prompt && !isSubagent(p)) {
     await trackSlashWorkflow(d, { sid, text, now })
-    parts.push(...await promptContext(d, { sid, cwd, text, userText: true, now, skillsDir: join(d.ctx.paths.harnessConfigDir(H), 'skills'), readOnly: false }))
+    parts.push(...await promptContext(d, { sid, cwd, text, userText: true, now, skillsDir: sharedSkillsDir(d.ctx), readOnly: false }))
   }
   parts.push(...state.pending)
   if (text !== state.prompt || state.pending.length > 0) writeTurn(d.ctx, sid, { ...(text !== '' ? { prompt: text } : {}), pending: [] })
@@ -160,7 +196,7 @@ async function preToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: stri
   const call = decodeCall(p, sid, d.ctx)
   if (guardsOnly && call.kind === 'other') return allowOut()
   if (call.kind === 'bash' && call.command === undefined) return askOut()
-  const r = await guardTool(d, { call, now: Date.now(), subagent: false, guardsOnly, changes: changesOf })
+  const r = await guardTool(d, { call, now: Date.now(), subagent: isSubagent(p), guardsOnly, changes: changesOf })
   if (r.action === 'deny') return denyOut(r.reason)
   later(d.ctx, sid, r.context)
   return call.kind === 'bash' ? askOut() : allowOut()
@@ -171,7 +207,7 @@ async function postToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: str
   const server = call.kind === 'mcp' ? call.mcp?.server : undefined
   // AGY loads a skill by reading its SKILL.md: a workflow's run starts with that read.
   if (call.kind === 'read' && str(p['error']) === undefined) await trackSkillLoad(d, { sid, skillId: skillOf(call, H), now })
-  const context = await afterTool(d, { sid, cwd, now, subagent: false, call, ok: str(p['error']) === undefined, ...(server !== undefined && server !== 'unclassified' ? { mcpServer: server } : {}) })
+  const context = await afterTool(d, { sid, cwd, now, subagent: isSubagent(p), call, ok: str(p['error']) === undefined, ...(server !== undefined && server !== 'unclassified' ? { mcpServer: server } : {}) })
   later(d.ctx, sid, context)
   return out({})
 }
@@ -212,6 +248,7 @@ export function lastModelAnswer(path: string | undefined): string | undefined {
  * model's last answer from the transcript, since AGY's payload carries no assistant text.
  */
 async function stopHook(d: PipelineDeps, p: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
+  if (isSubagent(p)) return stopOut()
   const reason = str(p['terminationReason'])
   const last = lastModelAnswer(str(p['transcriptPath']))
   if (reason !== undefined && reason !== 'NO_TOOL_CALL') {

@@ -13,6 +13,7 @@ import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { log } from '../../../engine/log'
 import { updateLedger } from '../../../workflow/ledger'
 import { notePauseChange } from '../../../workflow/plan-budget'
+import { noteActivity, noteUserWait, spentBudgetNotice } from '../../../workflow/run-clock'
 import { loadState, updateState } from '../../../workflow/session-store'
 import type { AdapterContext } from '../../registry'
 import { consentGate } from '../consent-store'
@@ -127,10 +128,10 @@ function domainStep(l: UsageLedger, call: ToolCall, d: PipelineDeps, facts: Remi
   return text !== undefined ? { ids: hits.map(h => h.id), text } : undefined
 }
 
-/** Where the harness reads a skill from, for a host that reads only its own links folder (the profile's `skills.linkDir`). */
+/** Where the harness reads a skill from, for a host that reads only its own folder (the profile's `skills.linkDir`). */
 function skillFileOf(d: Pick<PipelineDeps, 'ctx' | 'harness'>, id: string): string | undefined {
-  const dir = harnessProfile(d.harness).skills.linkDir
-  return dir !== undefined ? join(d.ctx.paths.harnessConfigDir(d.harness), dir, id, 'SKILL.md') : undefined
+  const { linkDir: dir, readsAgentsDir } = harnessProfile(d.harness).skills
+  return dir !== undefined && !readsAgentsDir ? join(d.ctx.paths.harnessConfigDir(d.harness), dir, id, 'SKILL.md') : undefined
 }
 
 /**
@@ -258,6 +259,13 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
   if (early !== undefined) {
     context.push(early.note)
     await d.step('H03 early edit mark', undefined, () => { early.commit() })
+  }
+  if (!input.subagent && !worker) {
+    context.push(await d.step('H25 run clock', undefined as string | undefined, () => {
+      noteActivity(H, sid, 'user', now)
+      if (call.kind === 'ask_user') { if (input.asyncQuestion !== true) noteUserWait(H, sid, 'question', now); return undefined }
+      return spentBudgetNotice(H, sid, now)
+    }))
   }
   return { action: 'allow', context: context.filter((s): s is string => s !== undefined), ...(held !== undefined ? { held } : {}) }
 }

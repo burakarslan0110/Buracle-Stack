@@ -33,6 +33,15 @@ const EXCLUDE: readonly RegExp[] = [
   /^Documents\/Buracle\/\.trash(\/|$)/,
 ]
 
+// Claude Code refreshes its plugin marketplaces on its own and rewrites each one's `lastUpdated`, so a session that runs
+// next to the tests changes the bytes of this file. Everything else in it still counts.
+const REFRESHED_BY_HOST = '.claude/plugins/known_marketplaces.json'
+
+function comparable(rel: string, bytes: Buffer): Buffer | string {
+  if (rel !== REFRESHED_BY_HOST) return bytes
+  try { return JSON.stringify(JSON.parse(bytes.toString('utf8')), (key, value: unknown) => (key === 'lastUpdated' ? undefined : value)) } catch { return bytes }
+}
+
 const MAX_HASH_BYTES = 8 * 1024 * 1024
 const MAX_ENTRIES = 50_000
 
@@ -64,7 +73,7 @@ function visit(home: string, rel: string, out: Fingerprint, budget: { left: numb
   if (st.isFile()) {
     if (st.size > MAX_HASH_BYTES) { out[rel] = `big:${st.size}:${st.mtimeMs}`; return }
     let digest = 'unreadable'
-    try { digest = createHash('sha256').update(readFileSync(abs)).digest('hex') } catch {  }
+    try { digest = createHash('sha256').update(comparable(rel, readFileSync(abs))).digest('hex') } catch {  }
     out[rel] = `file:${(st.mode & 0o7777).toString(8)}:${digest}`
     return
   }

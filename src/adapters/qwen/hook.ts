@@ -17,6 +17,19 @@ import {
 
 const H = 'qwen' as const
 
+/** The tool's arguments. `BashInput` types text into a running shell, which the guards read as a command. */
+function toolInput(p: Record<string, unknown>): Record<string, unknown> {
+  const input = isObj(p['tool_input']) ? p['tool_input'] : {}
+  return p['tool_name'] === 'BashInput' && typeof input['chars'] === 'string' ? { ...input, command: input['chars'] } : input
+}
+
+/** The 1.0 line hands over a call of an MCP tool the model has not loaded yet as `mcp_call`: the guards judge the inner call. */
+function unwrapped(p: Record<string, unknown>): Record<string, unknown> {
+  const input = p['tool_name'] === 'mcp_call' && isObj(p['tool_input']) ? p['tool_input'] : undefined
+  const name = input !== undefined ? str(input['toolName']) : undefined
+  return name === undefined ? p : { ...p, tool_name: name, tool_input: isObj(input?.['arguments']) ? input['arguments'] : {} }
+}
+
 const isSubagent = (p: Record<string, unknown>): boolean => str(p['agent_id']) !== undefined
 
 export async function handleQwenHook(event: string, stdin: string, ctx: AdapterContext): Promise<HookOutcome> {
@@ -25,13 +38,14 @@ export async function handleQwenHook(event: string, stdin: string, ctx: AdapterC
     harness: H, label: H, quiet: () => QUIET, sessionIdOf: p => p['session_id'], cwdOf: p => str(p['cwd']) ?? process.cwd(),
     // The memory runner's own `qwen -p` child must neither load context nor be recorded.
     runnerSkips: ['SessionStart', 'UserPromptSubmit'],
-    guards: (p, sid, now) => preToolUse(d, p, sid, now, true),
+    guards: (p, sid, now) => preToolUse(d, unwrapped(p), sid, now, true),
     event: (ev, p, sid, cwd, now) => run(d, ev, p, sid, cwd, now),
   }
   return runFrame(spec, event, stdin)
 }
 
-async function run(d: PipelineDeps, event: string, p: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
+async function run(d: PipelineDeps, event: string, raw: Record<string, unknown>, sid: string, cwd: string, now: number): Promise<HookOutcome> {
+  const p = unwrapped(raw)
   switch (event) {
     case 'SessionStart': {
       const model = str(p['model'])
@@ -68,7 +82,7 @@ async function run(d: PipelineDeps, event: string, p: Record<string, unknown>, s
 
 async function preToolUse(d: PipelineDeps, p: Record<string, unknown>, sid: string, now: number, guardsOnly: boolean): Promise<HookOutcome> {
   const tool = str(p['tool_name']) ?? ''
-  const input = isObj(p['tool_input']) ? p['tool_input'] : {}
+  const input = toolInput(p)
   const cwd = str(p['cwd']) ?? ''
   const cls = classifyTool(H, tool, input, cwd, knownServers(d.ctx, H))
   if (guardsOnly && cls.kind === 'other') return QUIET

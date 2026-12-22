@@ -10,7 +10,8 @@ whether the skill will actually be picked and followed.
 - [ ] Frontmatter parses as YAML (use folded `>-` blocks for long text) and holds only the
       canonical keys: `name`, `description`, `when_to_use`, `invocation`, `argument-hint`, `mcp`,
       `short-description`.
-- [ ] `description` plus `when_to_use` at most 1,024 characters; `short-description` at most 80.
+- [ ] `description` plus `when_to_use` at most 1,024 characters, better about 450; `short-description` at
+      most 80.
 - [ ] `mcp` lists exactly the MCP servers the body tells the agent to use, by id.
 - [ ] SKILL.md stays focused (aim for about 2,000 words; there is no hard limit, long procedures
       belong in references). References are one level deep, linked by relative path, and every

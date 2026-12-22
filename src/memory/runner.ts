@@ -62,12 +62,30 @@ export function sessionModel(h: Harness, sid: string): string | undefined {
   try { return runnerModelId(readTelemetry(h, sid)?.modelId) } catch { return undefined }
 }
 
+// What `qwen --bare` of the 0.x line (read from 0.31.0) still offers a model; with these excluded it offers nothing.
+const QWEN_BARE_TOOLS: readonly string[] = ['edit', 'write_file', 'notebook_edit', 'read_file', 'run_shell_command', 'get_goal', 'update_goal']
+
+/** Qwen Code 1.x has other flags than 0.x, which refuses a flag it does not know. */
+export function qwenIsModern(version: string | undefined): boolean {
+  const major = Number.parseInt(version ?? '', 10)
+  return Number.isFinite(major) && major >= 1
+}
+
+/** The version a CLI prints for `--version`; undefined when it prints none. */
+export function cliVersion(bin: string): string | undefined {
+  try {
+    const r = Bun.spawnSync([bin, '--version'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', env: { ...process.env }, timeout: 15_000 })
+    return /\d+\.\d+\.\d+\S*/.exec(r.stdout.toString())?.[0]
+  } catch { return undefined }
+}
+
 /**
  * The headless command line of a harness CLI. A harness whose print mode reads no stdin (`noStdinPrint`) gets the
  * prompt as the last argument from `harnessRunner`; every other one reads it on stdin. Codex runs at low reasoning
- * effort: a distillation is a summary, and the user's default effort can take longer than the runner's time.
+ * effort: a distillation is a summary, and the user's default effort can take longer than the runner's time. Qwen Code
+ * spells its flags by `version` (`cliVersion`); without one it gets those of the stable line.
  */
-export function runnerArgv(h: Harness, model?: string): string[] {
+export function runnerArgv(h: Harness, model?: string, version?: string): string[] {
   const m = runnerModelId(model)
   const withModel = m !== undefined ? ['--model', m] : []
   switch (h) {
@@ -75,7 +93,9 @@ export function runnerArgv(h: Harness, model?: string): string[] {
     case 'codex': return ['codex', 'exec', ...withModel, '-c', 'model_reasoning_effort="low"', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-']
     case 'opencode': return ['opencode', 'run', '--agent', OPENCODE_RUNNER_AGENT, ...withModel]
     case 'omp': return ['omp', '-p', ...withModel, '--no-session', '--no-tools', '--no-skills', '--no-rules', '--no-lsp', '--no-title']
-    case 'qwen': return ['qwen', '-p', ...withModel, '--no-session-persistence', '--tools', '']
+    case 'qwen': return qwenIsModern(version)
+      ? ['qwen', '-p', ...withModel, '--no-session-persistence', '--tools', '']
+      : ['qwen', '--bare', '--exclude-tools', QWEN_BARE_TOOLS.join(','), '--chat-recording=false', ...withModel, '-p']
     case 'pi': return ['pi', '-p', ...withModel, '--no-session', '--no-tools', '--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-context-files']
     case 'agy': return ['agy', ...withModel, '--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', 'plan', '--sandbox']
   }
@@ -263,7 +283,7 @@ export function harnessRunner(h: Harness): ModelRunner {
         cwd = scratch
       }
       const stdin = streamJson ? streamJsonPrompt(prompt) : prompt
-      const r = await run(runnerArgv(h, opts.model), { stdin, timeoutMs: opts.timeoutMs, cwd, env: runnerChildEnv(cwd) })
+      const r = await run(runnerArgv(h, opts.model, h === 'qwen' ? cliVersion(bin) : undefined), { stdin, timeoutMs: opts.timeoutMs, cwd, env: runnerChildEnv(cwd) })
       if (r.code === 127 && /not found/i.test(r.stderr)) {
         markRunnerUnavailable(h, Date.now(), `${bin} is not on PATH`)
         return { ok: false, text: '', error: `${h}: ${bin} is not on PATH`, unavailable: true }

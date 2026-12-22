@@ -1,10 +1,11 @@
 import type { PromptDecision, PromptInput } from '../../../core/events'
 import { spoolPromptExcerpt } from '../../../core/memory/spool'
-import type { PromptSignals } from '../../../core/policy/intents'
+import { isWorkWake, type PromptSignals } from '../../../core/policy/intents'
 import { deliveredDomain, PROMPT_CONTEXT_MAX_CHARS, type PromptRoute } from '../../../core/policy/skill-router'
 import { markDomainNamed } from '../../../core/policy/usage'
 import { updateLedger } from '../../../workflow/ledger'
 import { notePauseChange } from '../../../workflow/plan-budget'
+import { noteActivity } from '../../../workflow/run-clock'
 import { loadState, updateState } from '../../../workflow/session-store'
 import { recordPromptGrants } from '../consent-store'
 import { readOnlyStart, startedWorkflow } from '../plan-mode'
@@ -63,7 +64,7 @@ function workspaceNotice(sid: string, now: number, d: PipelineDeps): string | un
 }
 
 /**
- * prompt: the user's intents and the plan interaction (H10), review notes, consent grants (H20), skill and MCP
+ * prompt: the run's clock (H25), the user's intents and the plan interaction (H10), review notes, consent grants (H20), skill and MCP
  * routing (H22, H24), the read-only start note, the workspace notice (H21), the context warning (H05), then the
  * spool, the session record and the memory UI (H14).
  */
@@ -72,6 +73,9 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
   const opt = <T>(name: string, fn: () => T | Promise<T>) => d.step(name, undefined as T | undefined, fn)
   const continuation = await d.step('H10 isGuardContinuation', false, () => d.core.isGuardContinuation(text))
   const user = !continuation && input.userText !== false
+  // The wait ends before the intents run, so a pause this prompt records starts now.
+  const waker = user ? 'user' as const : !continuation && isWorkWake(text) ? 'work' as const : undefined
+  if (waker !== undefined) await d.step('H25 run clock', undefined, () => { noteActivity(H, sid, waker, now) })
   const parts: Array<string | undefined | void> = []
   let named: { route: PromptRoute, text?: string } | undefined
   if (user) {

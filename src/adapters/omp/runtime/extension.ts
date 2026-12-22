@@ -50,6 +50,7 @@ export { runawayNotice, stopReason } from './stop'
 
 const H = 'omp' as const
 const FENCE_TOOLS_WAIT_MS = 2_000
+const UNREAD_EDIT = denyReason('H02', 'the write guard cannot tell which files this edit changes, because it does not know the format, so the edit is blocked. Make the change with `write`, or with an `edit` that names its files as the description of the tool says.')
 const WRITE_KINDS: ReadonlySet<ToolKind> = new Set(['edit', 'write', 'patch'])
 
 interface SessionMemo extends BaseMemo {
@@ -188,6 +189,8 @@ export function createBuracleExtension(data: OmpGenerated = emptyGenerated(), ov
       const own = await ownDenial(event, ctx, input, d)
       if (own !== undefined) return deny(own.reason, own.hook)
       const edit = WRITE_KINDS.has(call.kind)
+      // omp has changed its edit format twice: one Buracle Stack cannot read must not reach a file unseen.
+      if (edit && !device && callPaths.length === 0 && typeof input['input'] === 'string' && input['input'].trim() !== '') return deny(UNREAD_EDIT, 'H02')
       const decision = await preTool({
         call, now: deps.now(), subagent: !isMain(ctx), guardsOnly: sid === undefined,
         usage: lsid !== undefined && !device,

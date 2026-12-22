@@ -96,6 +96,8 @@ describe('stop guard (H08) in an orchestrated session', () => {
     expect(r).toMatchObject({ decision: { action: 'allow' }, why: 'background-wait' })
     registerPlan('opencode')
     expect((await stop(input('opencode', wait), stopDeps({ HERDR_PANE_ID: 'p' }, 'opencode'))).why).toBe('background-wait')
+    registerPlan('claude')
+    expect((await stop(input('claude', { lastMessage: 'Two tasks are delegated. Waiting for the agents to finish.' }), stopDeps({ T3CODE_THREAD_ID: 't' }, 'claude'))).why).toBe('background-wait')
   }))
 
   test('under an orchestrator marker, a wait for the user\'s approval does not release an unpaused plan', () => withSandbox(async () => {

@@ -89,13 +89,18 @@ export interface HarnessProfile {
   relocationEnv: readonly string[]
   /** Variables that carry the host's session id, in the order they are read. */
   sessionEnv: readonly string[]
+  /**
+   * A release of the host puts no session id into the shell of its agent. The session-start hook then records the host
+   * process it runs under, and a `buracle` command under the same process finds the session there.
+   */
+  sessionByProcess?: true
   protectedDirs: readonly ProtectedDir[]
   /** The denial text for a write into `protectedDirs`. */
   selfText: { what: string, remedy: string }
   skills: {
     /** Lists the user's `~/.agents/skills` (where Buracle Stack installs the one copy of its skills), the user's `~/.claude/skills` and a project's `.claude/skills` itself. */
     readsAgentsDir: boolean
-    /** For a host that does not read `~/.agents/skills` and gets the skills no other way: the folder of its config dir that holds one link per skill to the installed copy. */
+    /** The host's own skills folder in its config dir. A host that does not read `~/.agents/skills` gets one link per skill to the installed copy there. */
     linkDir?: string
     readsClaudeUserDir: boolean
     readsClaudeProjectDir: boolean

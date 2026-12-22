@@ -48,7 +48,7 @@ export const usage = `Usage: buracle skills <subcommand> [--json]
   share <id> [--to <harness>[,<harness>]] [--dry-run] [--force]
                             share such a skill with the harnesses that lack it (or only those of --to): lint
                             and audit first, then a copy into ~/.agents/skills and links from the folders that
-                            hold links (Claude Code, AGY CLI), all in the ownership ledger. Never writes over
+                            hold links (Claude Code), all in the ownership ledger. Never writes over
                             another skill of the same name. A lint error needs --force
   share <id> --no           record a no: the skill is not offered again until it changes.
                             The share-skill command (/share-skill) runs scan and share with the user;

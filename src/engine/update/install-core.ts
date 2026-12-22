@@ -169,8 +169,8 @@ export function installedSkillsDir(): string {
 
 /** The folder of a harness that does not read `~/.agents/skills` where each skill is a link to the installed copy. */
 export function harnessSkillLinksDir(h: Harness): string | undefined {
-  const dir = harnessProfile(h).skills.linkDir
-  return dir !== undefined ? join(paths.harnessConfigDir(h), dir) : undefined
+  const { linkDir: dir, readsAgentsDir } = harnessProfile(h).skills
+  return dir !== undefined && !readsAgentsDir ? join(paths.harnessConfigDir(h), dir) : undefined
 }
 
 function skillFiles(dir: string, rel = ''): Array<{ rel: string, content: string, exec: boolean }> {

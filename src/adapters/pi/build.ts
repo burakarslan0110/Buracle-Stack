@@ -14,7 +14,8 @@ export const EXTENSION_PATH = 'extensions/buracle.js'
 
 /** Pi's `timeout` is in seconds. */
 export function piMcpEntry(id: string, spec: McpServerSpec): Record<string, unknown> {
-  return familyMcpEntry(id, spec, 'pi', 1, { BURACLE_HARNESS: 'pi' })
+  // By default Pi shows the model none of a server's tools (`codemode`), and the rules send it to the critical ones by name.
+  return { ...familyMcpEntry(id, spec, 'pi', 1, { BURACLE_HARNESS: 'pi' }), ...(spec.critical ? { exposure: 'direct' } : {}) }
 }
 
 /** The `mcpServers` Buracle Stack puts in Pi's `mcp.json`; a server that is off for Pi (`mcp.off.pi`) stays listed with `enabled: false`. */

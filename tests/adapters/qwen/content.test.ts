@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { qwenAgentFiles, qwenAgentTools, qwenCommandFiles, qwenContentFiles, qwenMemoryBlock, qwenPathRuleFiles, QWEN_COMMANDS } from '../../../src/adapters/qwen/content'
+import { qwenAgentFiles, qwenAgentTools, qwenCommandFiles, qwenContentFiles, qwenPathRuleFiles, QWEN_COMMANDS } from '../../../src/adapters/qwen/content'
 import { handleQwenHook } from '../../../src/adapters/qwen/hook'
 import { adapter } from '../../../src/adapters/qwen/index'
 import { harnessProfile } from '../../../src/core/harness/index'
@@ -17,8 +17,11 @@ const qwenDir = (home: string) => join(home, '.qwen')
 const readIn = (home: string, rel: string) => readFileSync(join(qwenDir(home), rel), 'utf8')
 
 describe('the files the Qwen install adds (rules, path rules, agents, commands)', () => {
-  test('the QWEN.md block holds the always-loaded rules and the commands, not the path rules', () => {
-    const block = qwenMemoryBlock(canonical)
+  // Qwen Code 1.0 reads AGENTS.md and no QWEN.md; a rule file without `paths:` loads in every session on both lines.
+  test('one rule file without frontmatter holds the always-loaded rules and the commands, not the path rules', () => {
+    const file = qwenContentFiles(canonical).find(f => f.path === 'rules/buracle/always.md')
+    const block = file?.content ?? ''
+    expect(block).not.toStartWith('---')
     for (const r of canonical.rules.filter(r => r.scope === 'always')) expect(block).toContain(r.body.trim().split('\n')[0] as string)
     expect(block).toContain('# Buracle Stack commands in Qwen Code')
     for (const c of QWEN_COMMANDS) expect(block).toContain(`/${c.name}`)
@@ -43,11 +46,12 @@ describe('the files the Qwen install adds (rules, path rules, agents, commands)'
       expect(head).toContain('  - read_file')
       expect(head).toContain('  - mcp__codegraph__codegraph_explore')
       expect(head).toContain('  - mcp__context7__resolve-library-id')
-      for (const w of ['write_file', '  - edit', 'notebook_edit']) expect(head).not.toContain(w)
+      expect(head).toContain('  - Read')
+      for (const w of ['write_file', '  - edit', 'notebook_edit', '  - Write', '  - Edit', 'NotebookEdit']) expect(head).not.toContain(w)
     }
     const agent = canonical.agents[0]
     if (agent === undefined) throw new Error('no agents')
-    expect(qwenAgentTools({ ...agent, frontmatter: { ...agent.frontmatter, access: 'read-write', tools: ['read', 'write'] } })).toEqual(['read_file', 'write_file', 'edit', 'notebook_edit'])
+    expect(qwenAgentTools({ ...agent, frontmatter: { ...agent.frontmatter, access: 'read-write', tools: ['read', 'write'] } })).toEqual(['read_file', 'Read', 'write_file', 'Write', 'edit', 'Edit', 'notebook_edit', 'NotebookEdit'])
   })
 
   test('the commands are Markdown files with a description and the arguments placeholder', () => {
@@ -56,28 +60,26 @@ describe('the files the Qwen install adds (rules, path rules, agents, commands)'
     for (const f of files) expect(f.content).toMatch(/^---\ndescription: ".+"\n---\n[\s\S]*\{\{args\}\}/)
   })
 
-  test('install writes the block and the files; the build lists the same files', async () => {
+  test('install writes the files and no QWEN.md; the build lists the same files', async () => {
     await withSandbox(async ({ home }) => {
       const r = await install()
       expect(r.conflicts).toEqual([])
-      expect(readIn(home, 'QWEN.md')).toContain('<!-- buracle:buracle:start -->')
+      expect(existsSync(join(qwenDir(home), 'QWEN.md'))).toBe(false)
       for (const f of qwenContentFiles(canonical)) expect(readIn(home, f.path)).toBe(f.content)
       const built = await adapter.build(ctx())
-      expect(built.map(f => f.path)).toEqual(expect.arrayContaining(['settings.fragment.json', 'QWEN.md', ...qwenContentFiles(canonical).map(f => f.path)]))
+      expect(built.map(f => f.path)).toEqual(expect.arrayContaining(['settings.fragment.json', ...qwenContentFiles(canonical).map(f => f.path)]))
       expect((await install()).applied).toBe(0)
     })
   })
 
-  test('a user\'s QWEN.md text stays around the block, and uninstall removes only Buracle Stack\'s part', async () => {
+  test('a user\'s QWEN.md and agents stay as they are, and uninstall removes only Buracle Stack\'s files', async () => {
     await withSandbox(async ({ home }) => {
       mkdirSync(qwenDir(home), { recursive: true })
       writeFileSync(join(qwenDir(home), 'QWEN.md'), '# My notes\n\nAlways answer briefly.\n')
       mkdirSync(join(qwenDir(home), 'agents'), { recursive: true })
       writeFileSync(join(qwenDir(home), 'agents', 'mine.md'), '---\nname: mine\ndescription: x\n---\nhi\n')
       expect((await install()).conflicts).toEqual([])
-      const text = readIn(home, 'QWEN.md')
-      expect(text).toContain('Always answer briefly.')
-      expect(text).toContain('# Buracle Stack commands in Qwen Code')
+      expect(readIn(home, 'QWEN.md')).toBe('# My notes\n\nAlways answer briefly.\n')
       await uninstall()
       expect(readIn(home, 'QWEN.md')).toBe('# My notes\n\nAlways answer briefly.\n')
       expect(readIn(home, 'agents/mine.md')).toContain('name: mine')
@@ -123,11 +125,11 @@ describe('the second opinion host', () => {
     const stable = qwenArgv('0.27.4')
     expect(stable.slice(0, 5)).toEqual(['qwen', '--core-tools', 'read_file,grep_search,glob,list_directory', '--approval-mode', 'default'])
     const modern = qwenArgv('1.0.0-preview.1')
-    expect(modern).toEqual(expect.arrayContaining(['--print', '--no-session-persistence', '--tools', 'read_file,grep_search,glob,list_directory', '--permission-mode', 'dont_ask']))
+    expect(modern).toEqual(expect.arrayContaining(['--print', '--no-session-persistence', '--tools', 'read_file,grep_search,glob,list_directory,Read,Grep,Glob', '--permission-mode', 'dont_ask']))
     for (const argv of [stable, modern]) {
       expect(argv[argv.indexOf('--allowed-mcp-server-names') + 1]).toBe('codegraph,semble,context7')
       expect(argv[argv.indexOf('--allowed-tools') + 1]).toContain('mcp__codegraph__codegraph_explore')
-      expect(argv.join(' ')).not.toMatch(/run_shell_command|write_file|edit/)
+      expect(argv.join(' ')).not.toMatch(/run_shell_command|write_file|edit|Bash|Write|Edit/)
     }
     expect(qwenArgv(undefined)).toContain('--core-tools')
   })

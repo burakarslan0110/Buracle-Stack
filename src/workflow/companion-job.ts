@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import type { Harness } from '../core/events'
+import { HARNESSES, harnessProfile, type Harness } from '../core/harness/index'
 import type { ReviewRole } from '../core/plan/reviews'
 import { REVIEWER_AGENT_ENV } from '../core/policy/companion-fence'
 import type { ReviewReport } from '../core/policy/review'
@@ -44,7 +44,7 @@ export interface CompanionJob {
 export interface CompanionRequest { inputs: string, diff?: { text: string, truncated: boolean } }
 
 export const COMPANION_DROP_ENV: readonly string[] = [
-  'BURACLE_SESSION_ID', 'BURACLE_HARNESS', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCODE_SESSION_ID', 'OMP_SESSION_ID',
+  'BURACLE_SESSION_ID', 'BURACLE_HARNESS', ...HARNESSES.flatMap(h => harnessProfile(h).sessionEnv),
   'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', REVIEWER_AGENT_ENV,
 ]
 

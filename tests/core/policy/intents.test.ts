@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import * as core from '../../../src/core/index'
 import {
-  CONTROL_GUIDANCE, RESULT_REVIEW_REASON, VERIFICATION_OFF_REASON, controlGuidance, detectIntent, detectSignals, isGuardContinuation, isManualDone, isResultApproval, isResultReview, isUserText, pausedReply,
+  CONTROL_GUIDANCE, RESULT_REVIEW_REASON, VERIFICATION_OFF_REASON, controlGuidance, detectIntent, detectSignals, isGuardContinuation, isManualDone, isResultApproval, isResultReview, isUserText, isWorkWake, pausedReply,
   reportsWaiting, type Intent, type PromptSignals,
 } from '../../../src/core/policy/intents'
 import { STOP_GUARD_ESCAPE, stopVerdict, emptyState } from '../../../src/core/plan/state'
@@ -123,6 +123,39 @@ describe('precedence and guard prompts', () => {
   test("the routing check's continuation is Buracle Stack's, not the user's", () => {
     expect(isGuardContinuation('Buracle Stack routing check: the user asked for plan-build and it was not loaded.')).toBe(true)
     expect(detectIntent('Buracle Stack routing check: stop and load it')).toBeNull()
+  })
+})
+
+// The exact lines the orchestrators put into a session as its next prompt (Orca 1.4.287's app bundle; t3code's
+// NotificationMailbox.ts and withMessageSenderNote at 9a810ecc). A person who quotes one still writes user text.
+describe('an orchestrator\'s wake lines and another agent\'s mail are not the user\'s text', () => {
+  const RULE = '\u2500'.repeat(4)
+  const WAKES: Record<string, string> = {
+    'orca: one message': 'You have 1 orchestration message. Run `orca orchestration check --run run_1 --terminal term_1`.',
+    'orca: a message too large for the chat names its id': 'You have 1 orchestration message (msg_8f2c). Run `orca orchestration check --run run_1`.',
+    'orca: another CLI name': 'You have 2 orchestration messages. Run `orca-dev orchestration check --terminal term_1`.',
+    'orca: new mail behind an unacknowledged delivery': 'You have 3 new orchestration messages after delivery delivery_7, which you have not acknowledged. If you no longer have it, run `orca orchestration check --run run_1` to see it again; once it is handled, run `orca orchestration check --run run_1 --ack delivery_7`, then `orca orchestration check --run run_1` for the new mail.',
+    'orca: mail for a finished worker': 'You have new orchestration messages. Read them with the `check` command above, then continue.',
+    'orca: mail for a finished chat worker': 'You have new orchestration messages. They arrive next, one at a time; act on each.',
+    'orca: a message delivered whole': `${RULE} From: WORKER 2 (dispatch:ctx_1) [HIGH] (worker_done) ${RULE}\nSubject: Lane 2 done\nstop`,
+    't3code: one task': 'Delegated task finished. Read the result with task_status {"taskId":"task-1"}',
+    't3code: several tasks': 'Delegated tasks finished. Call task_status once per taskId in ["task-1","task-2"]',
+    't3code: another thread': '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]\n\nstop',
+    't3code: a scheduled task': '[T3 Code: scheduled task "s-1" sent this prompt, not the user typing in this chat.]\n\ncontinue',
+    't3code: its tools': "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nyes",
+  }
+  for (const [name, text] of Object.entries(WAKES)) {
+    test(name, () => {
+      expect({ wake: isWorkWake(`\n${text}\n`), user: isUserText(text), intent: detectIntent(text) }).toEqual({ wake: true, user: false, intent: null })
+    })
+  }
+
+  test('a person who writes about them is the user', () => {
+    for (const t of [
+      'You have 1 orchestration message, what does that mean?', 'You have new orchestration messages in the sidebar, read them',
+      'Delegated task finished? Then merge it.', 'Why does it say "[T3 Code: the agent in T3 thread x sent this message, not the user.]"?',
+      '[T3 Code: rename the title in the header]', `${RULE} From: the design team`, 'From: Ada (question) see below',
+    ]) expect({ t, wake: isWorkWake(t), user: isUserText(t) }).toEqual({ t, wake: false, user: true })
   })
 })
 

@@ -12,6 +12,11 @@ const SECTION = /^\[(.+)#([0-9A-Fa-f]{4})\]\s*$/
 const RANGE = /^(?:PUT|CUT)\s+(\d+)\s*\.=\s*(\d+)/
 const BLOCK = /^(?:PUT|CUT)\s+(\d+)\s*\*/
 const MOVE = /^MV\s+(?:"([^"]+)"|'([^']+)'|(\S.*?))\s*$/
+// The sloppy format up to omp 19.4 has `*** ` headers; since 19.5.0, where it is the default, it has `@@:` headers.
+const COLON_START = /^(?:[ \t]*\r?\n)*@@:open /
+const COLON_FILE = /^@@:open (.*)$/
+const COLON_PART = /^@@:(find|repn?|before|after)\s*$/
+const MAGIC_START = /^(?:[ \t]*\r?\n)*# \S/
 const SLOPPY_FILE = /^\*\*\* Edit File:\s*(.*?)\s*$/
 const SLOPPY_PART = /^\*\*\* (Find|Replace|Insert Before|Insert After)\s*$/
 
@@ -67,6 +72,50 @@ function hashline(text: string, cwd: string, read: (path: string) => string | un
   return { paths, changes }
 }
 
+/** A path may be JSON-quoted. */
+function headerPath(raw: string): string {
+  const t = raw.trim()
+  if (!t.startsWith('"')) return t
+  try { const v: unknown = JSON.parse(t); return typeof v === 'string' ? v : '' } catch { return t.replace(/^"|"$/g, '') }
+}
+
+function colon(text: string, cwd: string, home: string | undefined): EditTargets | undefined {
+  const byFile = new Map<string, { removed: string[], added: string[] }>()
+  let entry: { removed: string[], added: string[] } | undefined
+  let part: 'removed' | 'added' | undefined
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    const f = COLON_FILE.exec(line)
+    if (f !== null) {
+      const name = headerPath(f[1] as string)
+      const file = abs(cwd, name, home)
+      entry = name === '' ? undefined : byFile.get(file) ?? { removed: [], added: [] }
+      if (entry !== undefined) byFile.set(file, entry)
+      part = undefined
+      continue
+    }
+    const p = COLON_PART.exec(line)
+    if (p !== null) { part = p[1] === 'find' ? 'removed' : 'added'; continue }
+    // One leading backslash marks a header row that is text.
+    if (entry !== undefined && part !== undefined) entry[part].push(line.replace(/^\\(?=\\*@@:)/, ''))
+  }
+  if (byFile.size === 0) return undefined
+  return { paths: [...byFile.keys()], changes: [...byFile].map(([file, c]) => ({ file, removed: c.removed.join('\n'), added: c.added.join('\n') })) }
+}
+
+/** `edit.mode: magic`: a `# path` line opens a file and prose says what to change, so there is no changed text to show. */
+function magic(text: string, cwd: string, home: string | undefined): EditTargets | undefined {
+  const paths: string[] = []
+  let fenced = false
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (/^\s*(?:```|~~~)/.test(line)) { fenced = !fenced; continue }
+    const file = !fenced && line.startsWith('# ') ? abs(cwd, headerPath(line.slice(2)), home) : undefined
+    if (file !== undefined && !paths.includes(file)) paths.push(file)
+  }
+  return paths.length > 0 ? { paths, changes: [] } : undefined
+}
+
 function sloppy(text: string, cwd: string, home: string | undefined): EditTargets | undefined {
   const paths: string[] = []
   const byFile = new Map<string, { removed: string[], added: string[] }>()
@@ -98,5 +147,8 @@ function sloppy(text: string, cwd: string, home: string | undefined): EditTarget
 export function editTargets(input: Record<string, unknown>, cwd: string, read: (path: string) => string | undefined, home?: string): EditTargets | undefined {
   const text = input['input']
   if (typeof text !== 'string' || text.trim() === '') return undefined
+  // The first header decides the format: a header of another one further down is text of the edit.
+  if (COLON_START.test(text)) return colon(text, cwd, home)
+  if (MAGIC_START.test(text)) return magic(text, cwd, home)
   return hashline(text, cwd, read, home) ?? sloppy(text, cwd, home)
 }

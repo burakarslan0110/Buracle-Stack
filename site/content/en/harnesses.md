@@ -14,13 +14,13 @@ All seven harnesses get the same 26 hooks, the same skills, the same memory and 
 | Codex CLI | `hooks.json`, `config.toml`, an `AGENTS.md` block, exec-policy rules | `~/.agents/skills` | Native items, one-line notices | None | Codex's approval prompt |
 | OpenCode | Server and TUI plugins | `~/.agents/skills` | Band, footer | Home screen | TUI dialog, question tool |
 | Oh My Pi | An omp plugin with an extension | `~/.agents/skills` | Widget, pane, native preset | None | omp's select dialog |
-| Qwen Code | Hooks and MCP in `~/.qwen/settings.json`, plus a `QWEN.md` block, path rules, review agents and commands in `~/.qwen` | `~/.agents/skills` | Status line command | Loading phrases | The denial tells the agent what to ask |
+| Qwen Code | Hooks and MCP in `~/.qwen/settings.json`, plus rules, review agents and commands in `~/.qwen` | `~/.agents/skills` | Status line command | Loading phrases | The denial tells the agent what to ask |
 | Pi | An extension, an `AGENTS.md` block and MCP in `mcp.json` | `~/.agents/skills` | Widget band, footer | Working message | Pi's select dialog |
-| AGY CLI | `hooks.json`, `mcp_config.json` and a `buracle` plugin with rules and review agents, in `~/.gemini/config` | Links in AGY's skills folder | Status line command | None | The denial tells the agent what to ask |
+| AGY CLI | `hooks.json`, `mcp_config.json` and a `buracle` plugin with rules and review agents, in `~/.gemini/config` | `~/.agents/skills` | Status line command | None | The denial tells the agent what to ask |
 
 Every harness gets the four always-on rules and the path rules. Every harness except Pi also gets the three review agents (plan-build-review, changes-review and goal-build-review). Pi has no subagents, so its reviews run in the main session.
 
-Buracle Stack switches off the built-in memory of Claude Code, Codex and Oh My Pi, so the shared brain is the only memory.
+Buracle Stack switches off the built-in memory of Claude Code, Codex, Oh My Pi and Qwen Code, so the shared brain is the only memory.
 
 ## Commands per harness
 
@@ -78,23 +78,21 @@ Where a host lacks something Buracle Stack needs, [`src/adapters/shared/host-lim
 | `codex.live-exec-mask` | Codex | `write_stdin` polls of a running command reach no hook | Every completed shell and MCP result is masked |
 | `codex.failed-mcp-mask` | Codex | PostToolUse runs only for a successful call | Every successful result is masked |
 | `codex.live-panes` | Codex | Hooks get no pane, widget or dialog | `buracle mem status`, `buracle plan status` and one-line notices (`workflow.codexNotices`) |
-| `codex.custom-status-line` | Codex | The footer shows only Codex's own items | Buracle Stack picks the native items |
+| `codex.custom-status-line` | Codex | The footer runs no command. It can take a line from an MCP tool since 0.171, which Buracle Stack does not serve yet | Buracle Stack picks the native items |
 | `codex.summary-keep-list` | Codex | Remote compaction ignores `compact_prompt` | The handoff memory carries the state |
 | `opencode.consent-dialog` | OpenCode | The dialog needs the TUI plugin, which web, desktop, the API and `opencode run` do not load | The denial tells the agent to ask with the `question` tool |
 | `opencode.approved-plan-capture` | OpenCode | The plan agent has no approval tool or event | A draft plan when the session leaves the plan agent |
 | `opencode.native-plan-approval` | OpenCode | Leaving the plan agent is no approval | The plan is filled in as a draft and plan-build asks you to approve it |
-| `opencode.goal-command` | OpenCode | No native goal command | The goal-build brief states the condition first |
-| `opencode.quiet-stop-feedback` | OpenCode | No plugin hook runs before a session stops | A capped re-prompt after the session stops |
-| `opencode.stop-veto` | OpenCode | No hook can hold a session that is about to stop | A capped re-prompt after the session stops |
+| `opencode.quiet-stop-feedback` | OpenCode | The hook that runs before a session stops is still experimental, so Buracle Stack does not use it | A capped re-prompt after the session stops |
+| `opencode.stop-veto` | OpenCode | Only that experimental hook can hold a session that is about to stop | A capped re-prompt after the session stops |
 | `opencode.subagent-stop-hold` | OpenCode | No subagent-stop hook | A note asks the agent to continue the reviewer once |
 | `opencode.rate-windows` | OpenCode | No quota API, so the usage windows come from response headers | The 5-hour and 7-day segments stay empty until a response carries them |
-| `omp.companion-shell` | Oh My Pi | Print mode cannot hold bash to read-only commands | The second opinion gets read, grep and glob only |
+| `omp.companion-shell` | Oh My Pi | Buracle Stack does not yet use the way print mode has to hold bash to read-only commands | The second opinion gets read, grep and glob only |
 | `qwen.readonly-shell` | Qwen Code | Tool lists name tools, not command patterns, so the shell cannot be held to read-only commands | The second opinion gets read, grep, glob and list tools only, and review agents run under the guard hooks |
 | `agy.no-compaction-event` | AGY CLI | No event before or after compaction | The memory context comes in at session start, and the context size is watched before each model call |
 | `agy.commands-without-turn` | AGY CLI | No custom command runs without a model turn | Workflows are `/<id>` skills, and the rules name the CLI twins of `/remember`, `/brain`, `/aside` and `/buracle-status` |
-| `agy.no-subagent-result` | AGY CLI | A hook gets no subagent result, so there is no review report check (H19) | The review steps check the report themselves |
+| `agy.no-subagent-result` | AGY CLI | A subagent reports later and on its own, so no hook sees its review report (H19) | The review steps check the report themselves |
 | `agy.no-session-end` | AGY CLI | No end-of-conversation event, only a Stop per turn | Every Stop arms the waiting capture, which runs 10 minutes after the last turn |
-| `agy.no-stop-message` | AGY CLI | The Stop payload has no last message, so a coordinator's reported wait for its workers is not seen | The coordinator pauses with `buracle plan pause --kind manual` while its workers run |
 | `pi.no-subagents` | Pi | No subagent tool, so no review agents | No agents are installed, H19 is not bound and reviews run in the main session |
 | `pi.no-path-rules` | Pi | No rule scoped to file paths | The `AGENTS.md` block names the rules and H03 hands one over at the first edit of a matching file |
 
@@ -104,6 +102,6 @@ Below these versions `buracle doctor` reports an error, and the install skips th
 
 | Claude Code | Codex CLI | OpenCode | Oh My Pi | Qwen Code | Pi | AGY CLI |
 |---|---|---|---|---|---|---|
-| 2.1.290 | 0.154.0 | 2.0.20 | 18.8.0 | 0.26.1 | 1.5.2 | 1.5.9 |
+| 2.1.290 | 0.173.0 | 2.0.20 | 18.8.0 | 0.26.1 | 1.5.2 | 1.5.22 |
 
 The list lives in [`src/engine/update/min-versions.ts`](https://github.com/burakarslan0110/Buracle-Stack/blob/main/src/engine/update/min-versions.ts).

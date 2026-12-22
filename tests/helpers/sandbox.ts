@@ -9,18 +9,19 @@ export interface Sandbox {
 }
 
 export const ISOLATED_ENV: readonly string[] = [
-  'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'PI_CONFIG_DIR',
+  'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'PI_CONFIG_DIR', 'QWEN_HOME', 'QWEN_CONFIG_DIR',
   'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR',
   'BURACLE_TXN_FAIL_AT', 'BURACLE_LOG_LEVEL', 'BURACLE_HOOK_TIMEOUT_MS',
   'BURACLE_SESSION_ID', 'BURACLE_HARNESS',
   'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'OPENCODE_SESSION_ID', 'OMP_SESSION_ID', 'CLAUDE_PID',
+  'QWEN_CODE_SESSION_ID', 'QWEN_ENV_FILE', 'PI_SESSION_ID', 'ANTIGRAVITY_CONVERSATION_ID',
   'CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_ENV_FILE',
   'HOMEBREW_NO_AUTO_UPDATE', 'HOMEBREW_NO_ENV_HINTS',
   'WSL_DISTRO_NAME', 'WSL_INTEROP', 'WSLENV', 'BURACLE_PLATFORM',
   // An MCP server's API key in the developer's shell would change which backend a forwarder uses.
   'CONTEXT7_API_KEY',
-  // An orchestrator pane (Orca, herdr) around the test run would switch off the stop pipeline's turn audit (H23).
-  'ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'HERDR_PANE_ID', 'BURACLE_ORCHESTRATED',
+  // An orchestrator (Orca, herdr, t3code) around the test run would switch off the stop pipeline's turn audit (H23).
+  'ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'HERDR_PANE_ID', 'T3CODE_THREAD_ID', 'BURACLE_ORCHESTRATED',
 ]
 
 export const TEST_DEFAULT_ENV: Readonly<Record<string, string>> = {

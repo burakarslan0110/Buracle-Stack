@@ -14,6 +14,7 @@ import { COMPANION_MCP_SERVERS, COMPANION_MCP_TOOLS, COMPANION_OMP_TOOLS } from 
 import { harnessMcpToolName } from '../core/policy/routing'
 import { tomlParse, tomlValue } from '../engine/merge'
 import * as paths from '../engine/paths'
+import { cliVersion, qwenIsModern } from '../memory/runner'
 import { MEMORY_RUNNER_DIR_PREFIX } from '../memory/spawn'
 
 export const COMPANION_MCP: readonly string[] = COMPANION_MCP_SERVERS
@@ -174,6 +175,8 @@ const omp: CompanionHost = {
 }
 
 const QWEN_READ_TOOLS: readonly string[] = ['read_file', 'grep_search', 'glob', 'list_directory']
+// 1.0.0-preview.2 renamed them; the earlier preview still has the names above, and an unknown name is passed over.
+const QWEN_MODERN_READ_TOOLS: readonly string[] = [...QWEN_READ_TOOLS, 'Read', 'Grep', 'Glob']
 
 /**
  * A Qwen Code second opinion: the prompt on stdin (a piped stdin runs one non-interactive turn and prints the answer), the
@@ -183,28 +186,20 @@ const QWEN_READ_TOOLS: readonly string[] = ['read_file', 'grep_search', 'glob', 
  */
 export function qwenArgv(version: string | undefined): string[] {
   const mcp = COMPANION_MCP.flatMap(s => (COMPANION_MCP_TOOLS[s] ?? []).map(t => harnessMcpToolName('qwen', s, t)))
-  const major = Number.parseInt(version ?? '', 10)
-  const modern = Number.isFinite(major) && major >= 1
+  const modern = qwenIsModern(version)
   return [
     'qwen',
-    ...(modern ? ['--print', '--no-session-persistence', '--tools', QWEN_READ_TOOLS.join(','), '--permission-mode', 'dont_ask'] : ['--core-tools', QWEN_READ_TOOLS.join(','), '--approval-mode', 'default']),
+    ...(modern ? ['--print', '--no-session-persistence', '--tools', QWEN_MODERN_READ_TOOLS.join(','), '--permission-mode', 'dont_ask'] : ['--core-tools', QWEN_READ_TOOLS.join(','), '--approval-mode', 'default']),
     '--allowed-tools', mcp.join(','),
     '--allowed-mcp-server-names', COMPANION_MCP.join(','),
   ]
-}
-
-function qwenVersion(): string | undefined {
-  try {
-    const r = Bun.spawnSync(['qwen', '--version'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', env: { ...process.env }, timeout: 15_000 })
-    return /\d+\.\d+\.\d+\S*/.exec(r.stdout.toString())?.[0]
-  } catch { return undefined }
 }
 
 const qwen: CompanionHost = {
   harness: 'qwen',
   shell: false,
   scratch: false,
-  prepare: o => ({ argv: qwenArgv(qwenVersion()), cwd: o.repo, stdin: o.prompt, read: plain, cleanup: () => undefined }),
+  prepare: o => ({ argv: qwenArgv(cliVersion('qwen')), cwd: o.repo, stdin: o.prompt, read: plain, cleanup: () => undefined }),
 }
 
 

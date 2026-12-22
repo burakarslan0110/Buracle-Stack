@@ -12,13 +12,13 @@ export function normalizeSize(x: unknown): RunSize | undefined {
 
 /** The budget a run size sets. `src/workflow/plan-budget.ts` measures a run against it. */
 export interface Budget {
-  /** Active hours: wall time since registration, minus the time the run was paused. */
+  /** Active hours: wall time since registration, minus the time the run waited for the user. A wait for workers counts. */
   hours: number
   tasks: number
   waves: number
   /** Full suite, type check and build together: once per wave, once on the final tree, once after a merge onto a moved base. */
   fullChecks: number
-  /** Review launches (`buracle plan review start`), second opinions not counted. */
+  /** Review launches (`buracle plan review start`), wherever the reviewer runs; the `reviews.companion` second opinion is not counted. */
   reviews: number
   /** plan-build loops from verify back to implement (`iterations`). */
   fixRounds: number
@@ -28,8 +28,8 @@ export interface Budget {
 
 export const BUDGETS: Readonly<Record<RunSize, Budget>> = {
   small: { hours: 2, tasks: 6, waves: 1, fullChecks: 3, reviews: 2, fixRounds: 1, judgeRounds: 2 },
-  standard: { hours: 6, tasks: 16, waves: 3, fullChecks: 5, reviews: 3, fixRounds: 1, judgeRounds: 3 },
-  large: { hours: 12, tasks: 30, waves: 5, fullChecks: 7, reviews: 4, fixRounds: 2, judgeRounds: 4 },
+  standard: { hours: 3, tasks: 16, waves: 3, fullChecks: 5, reviews: 3, fixRounds: 1, judgeRounds: 3 },
+  large: { hours: 6, tasks: 30, waves: 5, fullChecks: 7, reviews: 4, fixRounds: 2, judgeRounds: 4 },
 }
 
 /** The judge-round cap of a goal-build run file: its own `size:`, else the configured default (passed in, never read here). */

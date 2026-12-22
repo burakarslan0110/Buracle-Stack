@@ -2,7 +2,7 @@ import { AGY_EVENTS } from './native-events'
 import { lowerWordToken, type HarnessProfile } from './profile'
 
 // AGY CLI (the `agy` program, Antigravity): command hooks read from `hooks.json` in its customization root. The shapes
-// are those of the hooks reference embedded in the program (v1.5.9).
+// are those of the hooks reference embedded in the program (v1.6.2) and published at https://antigravity.google/docs/hooks.
 export const agyProfile: HarnessProfile = {
   id: 'agy',
   label: 'AGY CLI',
@@ -28,9 +28,9 @@ export const agyProfile: HarnessProfile = {
   ],
   selfText: { what: "AGY CLI's own configuration, which registers Buracle Stack's guard hooks", remedy: "ask the user to make this change themselves, or use AGY's own commands (`agy mcp …`, `agy plugin …`, `/hooks`)" },
   skills: {
-    // AGY reads skills from <config>/skills only (the ~/.agents/skills folder is read per workspace, not globally): the
-    // install links every skill of the one copy into that folder.
-    readsAgentsDir: false,
+    // AGY reads the user's ~/.agents/skills since 1.5.16. Before that the install linked every skill into <config>/skills,
+    // which AGY still reads for the skills the user puts there.
+    readsAgentsDir: true,
     linkDir: 'skills',
     readsClaudeUserDir: false,
     readsClaudeProjectDir: false,
@@ -38,24 +38,24 @@ export const agyProfile: HarnessProfile = {
     mention: id => `/${id}`,
     agentPrefix: '',
     howto: 'the user starts a workflow with /<id>; you load one by reading its SKILL.md',
-    load: (id, _explicit, file) => `read ${file ?? `skills/${id}/SKILL.md`}`,
-    candidateHow: 'read skills/<id>/SKILL.md',
+    load: (id, _explicit, file) => `read ${file ?? `~/.agents/skills/${id}/SKILL.md`}`,
+    candidateHow: 'read ~/.agents/skills/<id>/SKILL.md',
   },
   plan: {
     enter: 'ask the user to switch to plan mode (`--mode plan`), then to say "continue", and end the turn',
     readOnly: { name: "AGY's plan mode", leave: 'leave plan mode' },
     approval: false,
   },
-  // Unverified: the embedded MCP reference does not say how a tool is named in a hook payload or in the model's tool list
-  // (the hooks reference derives a name from the step type, which for an MCP call would be `mcp_tool`). The adapter treats
-  // any `mcp…` name it cannot place as an MCP call, so the MCP write guard still reads its arguments.
+  // An MCP tool reaches the model through `call_mcp_tool` (ServerName, ToolName, Arguments), or under this name when its
+  // server is loaded eagerly. The adapter treats any `mcp…` name it cannot place as an MCP call, so the MCP write guard
+  // still reads its arguments.
   mcp: {
     prefix: 'mcp_',
     separator: '_',
     token: lowerWordToken,
     ambiguous: true,
-    syntax: 'mcp_<server>_<tool> (to be confirmed against a real session)',
-    hiddenNote: '* = may be hidden: find its tools before assuming they are missing',
+    syntax: 'mcp_<server>_<tool>, or call_mcp_tool with ServerName <server> and ToolName <tool>',
+    hiddenNote: '* = not on your tool list: call its tools through call_mcp_tool',
   },
   mcpClient: { includes: ['antigravity', 'agy'] },
   events: {
@@ -72,6 +72,12 @@ export const agyProfile: HarnessProfile = {
   },
   tools: {
     kinds: {
+      // The names AGY uses today, then the ones it used before (its matchers do not translate them).
+      write_file: 'write',
+      edit_file: 'edit',
+      read_file: 'read',
+      ask_question: 'ask_user',
+      update_steps: 'todo',
       run_command: 'bash', send_command_input: 'bash',
       replace_file_content: 'edit', multi_replace_file_content: 'edit', notebook_edit: 'edit',
       write_to_file: 'write',
@@ -82,7 +88,6 @@ export const agyProfile: HarnessProfile = {
       ask_user: 'ask_user',
       invoke_subagent: 'agent',
     },
-    names: { ask_user: 'ask_user', todo: 'task_boundary', spawn_agent: 'invoke_subagent' },
-    todoProse: 'keep the list in your reply',
+    names: { ask_user: 'ask_question', todo: 'update_steps', spawn_agent: 'invoke_subagent' },
   },
 }

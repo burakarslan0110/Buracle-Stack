@@ -36,6 +36,14 @@ describe('the Pi build', () => {
     if (timed !== undefined) expect(piMcpEntry(timed[0], timed[1])['timeout']).toBe(timed[1].tool_timeout_sec)
   })
 
+  // Pi's default exposure is `codemode`: the model sees no tool of the server until a script searches for it (docs/mcp.md).
+  test('the servers the rules send every question to are on the model\'s own tool list; the others stay behind codemode', () => {
+    const c = ctx()
+    for (const [id, e] of Object.entries(piMcpServers(c.canonical))) {
+      expect({ id, exposure: e['exposure'] }).toEqual({ id, exposure: c.canonical.mcp.servers[id]?.critical === true ? 'direct' : undefined })
+    }
+  })
+
   test('every entry that starts through the buracle launcher says it runs for Pi (both Pi and omp send the client name `pi`)', () => {
     const servers = piMcpServers(ctx().canonical)
     for (const [id, e] of Object.entries(servers)) {

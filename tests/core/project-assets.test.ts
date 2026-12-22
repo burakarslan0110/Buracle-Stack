@@ -91,10 +91,10 @@ describe('assetsContextText', () => {
 
   test('empty for Claude Code (it loads .claude/rules natively) and when there is nothing to say', () => {
     expect(assetsContextText({ harness: 'claude', rules, claudeOnly: skills })).toBe('')
-    for (const h of ['codex', 'opencode', 'omp'] as const) expect(assetsContextText({ harness: h, rules: [], claudeOnly: [] })).toBe('')
+    for (const h of ['codex', 'opencode', 'omp', 'qwen', 'pi', 'agy'] as const) expect(assetsContextText({ harness: h, rules: [], claudeOnly: [] })).toBe('')
   })
 
-  test('the rule list for Codex, OpenCode and omp; Claude-only skills on Codex alone', () => {
+  test('the rule list for every harness but Claude Code; Claude-only skills on the ones that do not read .claude/skills, each under its own name', () => {
     const codex = assetsContextText({ harness: 'codex', rules, claudeOnly: skills })
     expect(codex).toContain('- `.claude/rules/sql.md` \u2014 `db/**`')
     expect(codex).toContain('- `.claude/rules/all.md` \u2014 every file (no `paths:`)')
@@ -104,6 +104,12 @@ describe('assetsContextText', () => {
       const text = assetsContextText({ harness: h, rules, claudeOnly: skills })
       expect(text).toContain('.claude/rules/sql.md')
       expect(text).not.toContain('deploy')
+    }
+    for (const [h, name] of [['codex', 'Codex'], ['qwen', 'Qwen Code'], ['pi', 'Pi'], ['agy', 'AGY CLI']] as const) {
+      const text = assetsContextText({ harness: h, rules, claudeOnly: skills })
+      expect(text).toContain('.claude/rules/sql.md')
+      expect(text).toContain(`these skills live only in .claude/skills, which ${name} does not read`)
+      expect(text).toContain('- `deploy`: Deploy the app to the staging cluster')
     }
   })
 
@@ -161,7 +167,7 @@ describe('edit notes', () => {
 
   test('a skill that lives only in .claude/skills gets a note naming both ways out', () => {
     const note = claudeOnlySkillNote('review')
-    expect(note).toContain('.claude/skills/review exists only in .claude/skills, so Codex cannot see it')
+    expect(note).toContain('.claude/skills/review exists only in .claude/skills, so Codex, Qwen Code, Pi and AGY CLI cannot see it')
     expect(note).toContain('.agents/skills/review')
     expect(note).toContain('`buracle project sync --adopt`')
   })

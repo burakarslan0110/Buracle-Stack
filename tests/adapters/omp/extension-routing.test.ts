@@ -321,6 +321,23 @@ describe('omp H02 on line-anchored edits', () => {
   }))
 })
 
+describe('omp H02 on the sloppy format, the default since omp 19.5.0', () => {
+  test('an `@@:open` edit of a secret file is blocked, one of a source file passes', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, { policy: realPolicy({ checkWrite }) })
+    const edit = async (file: string) => await fp.emit('tool_call', toolCall('edit', { input: `@@:open ${file}\n@@:find\nA=1\n@@:rep\nA=2` }), ctx) as { block?: boolean, reason?: string } | undefined
+    for (const file of ['.env', '~/.ssh/config', '"src/../.env"']) expect({ file, reason: (await edit(file))?.reason?.slice(0, 18) }).toEqual({ file, reason: 'Buracle Stack H02:' })
+    expect((await edit('src/a.ts'))?.block).toBeUndefined()
+  }))
+
+  test('an edit whose files Buracle Stack cannot read is blocked: a format it does not know must not pass the guard', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, { policy: realPolicy({ checkWrite }) })
+    const r = await fp.emit('tool_call', toolCall('edit', { input: '%%next-format .env\nA=2' }), ctx) as { block?: boolean, reason?: string }
+    expect(r.block).toBe(true)
+    expect(r.reason).toStartWith('Buracle Stack H02:')
+    expect(r.reason).toContain('`write`')
+  }))
+})
+
 describe('omp H02 on `~/` paths', () => {
   test('omp writes `~/...` into the home folder: the write guard sees that path and blocks ~/.ssh', () => withSandbox(async sb => {
     const seen: string[][] = []

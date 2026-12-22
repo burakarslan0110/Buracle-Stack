@@ -47,4 +47,23 @@ describe('fingerprintHome', () => {
     writeFileSync(join(home, 'Documents', 'Buracle', 'note.md'), 'x')
     expect(diffFingerprints(base, fingerprintHome(home))).toEqual(['Documents/Buracle/note.md: (absent) -> ' + fingerprintHome(home)['Documents/Buracle/note.md']])
   }))
+
+  test('a marketplace refresh by a running Claude Code session is no change; any other edit of that file is', () => withSandbox(({ root }) => {
+    const home = join(root, 'fake-home')
+    const file = join(home, '.claude', 'plugins', 'known_marketplaces.json')
+    mkdirSync(join(home, '.claude', 'plugins'), { recursive: true })
+    const marketplaces = (path: string, lastUpdated: string): string => JSON.stringify({ buracle: { source: { source: 'directory', path }, installLocation: path, lastUpdated } }, null, 2)
+    writeFileSync(file, marketplaces('/repo', '2026-12-01T20:51:18.976Z'))
+    const base = fingerprintHome(home)
+    const changed = (): string[] => diffFingerprints(base, fingerprintHome(home)).map(d => d.split(':')[0] as string)
+
+    writeFileSync(file, marketplaces('/repo', '2026-12-22T17:00:00.000Z'))
+    expect(changed()).toEqual([])
+    writeFileSync(file, marketplaces('/elsewhere', '2026-12-01T20:51:18.976Z'))
+    expect(changed()).toEqual(['.claude/plugins/known_marketplaces.json'])
+    writeFileSync(file, 'not json')
+    expect(changed()).toEqual(['.claude/plugins/known_marketplaces.json'])
+    rmSync(file)
+    expect(changed()).toEqual(['.claude/plugins/known_marketplaces.json'])
+  }))
 })

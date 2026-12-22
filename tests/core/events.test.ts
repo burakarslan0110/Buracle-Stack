@@ -35,6 +35,17 @@ describe('tool tables', () => {
     expect(classifyTool('claude', 'bash', {}, CWD).kind).toBe('other')
   })
 
+  // Qwen Code 1.0 renamed its shell from `run_shell_command` to `Bash`, and every guard let it through.
+  test('a tool the profile does not know is read by the shape of its arguments, so a renamed shell or edit tool still meets the guards', () => {
+    expect(classifyTool('codex', 'renamed_shell', { command: 'ls -la' }, CWD)).toEqual({ kind: 'bash', command: 'ls -la', paths: [] })
+    expect(classifyTool('codex', 'renamed_shell', { command: ['bash', '-lc', 'ls'] }, CWD)).toEqual({ kind: 'bash', command: 'ls', paths: [] })
+    expect(classifyTool('agy', 'renamed_write', { file_path: 'a.ts', content: 'x' }, CWD)).toEqual({ kind: 'write', paths: ['/work/repo/a.ts'] })
+    expect(classifyTool('qwen', 'renamed_edit', { file_path: 'a.ts', old_string: 'x', new_string: 'y' }, CWD)).toEqual({ kind: 'edit', paths: ['/work/repo/a.ts'] })
+    expect(classifyTool('qwen', 'renamed_read', { file_path: 'a.ts' }, CWD)).toEqual({ kind: 'other', paths: [] })
+    expect(classifyTool('qwen', 'notes', { content: 'x' }, CWD)).toEqual({ kind: 'other', paths: [] })
+    expect(classifyTool('claude', 'mcp__db__query', { command: 'ls' }, CWD).kind).toBe('mcp')
+  })
+
   test('missing or malformed input is tolerated', () => {
     expect(classifyTool('claude', 'Bash', undefined as unknown as Record<string, unknown>, CWD)).toEqual({ kind: 'bash', paths: [] })
     expect(classifyTool('codex', 'apply_patch', null as unknown as Record<string, unknown>, CWD)).toEqual({ kind: 'patch', paths: [] })
@@ -328,7 +339,8 @@ describe('classifyTool: shell and code tools outside Bash', () => {
   test('a WebSocket Monitor (no command) is not a shell call', () => {
     expect(classifyTool('claude', 'Monitor', { ws: { url: 'wss://x' }, description: 'x', timeout_ms: 1 }, CWD)).toEqual({ kind: 'other', paths: [] })
     expect(classifyTool('claude', 'Monitor', {}, CWD)).toEqual({ kind: 'other', paths: [] })
-    expect(classifyTool('codex', 'Monitor', { command: 'x' }, CWD).kind).toBe('other')
+    // Not a Codex tool, but it carries a command, so the shell guards read it (the shape rule above).
+    expect(classifyTool('codex', 'Monitor', { command: 'x' }, CWD).kind).toBe('bash')
   })
 
   test('omp eval is its own kind; its code goes to checkEval', () => {

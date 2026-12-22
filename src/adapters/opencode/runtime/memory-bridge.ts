@@ -47,6 +47,7 @@ export const uiBridge: UiBridge = {
   },
 }
 
+/** False when there is no shim to run. A start the machine refused is logged and not tried another way: the next session end takes the session. */
 export function spawnShimFinalizer(sid: string): boolean {
   const argv = paths.isValidSessionId(sid) ? shimArgv(['mem', 'finalize', '--harness', 'opencode', '--session', sid]) : undefined
   if (argv === undefined) return false
@@ -60,7 +61,7 @@ export function spawnShimFinalizer(sid: string): boolean {
     return true
   } catch (e) {
     log('warn', 'opencode: cannot spawn the finalizer through the shim', { sid, error: e })
-    return false
+    return true
   }
 }
 

@@ -128,10 +128,12 @@ export function classifySkills(folders: readonly ShareFolder[], entries: readonl
     const clashes = list.filter(e => !same(e)).map(e => e.path).sort()
     if (lacks.length === 0 && !answered.has(id)) { skipped.push({ id, path: source.path, reason: 'everywhere' }); continue }
     const taken = new Set(list.map(e => e.folder))
-    const wanted = folders.filter(f => !taken.has(f.dir) && f.readers.some(h => lacks.includes(h)))
+    const open = folders.filter(f => !taken.has(f.dir) && f.readers.some(h => lacks.includes(h)))
     const hub = folders.find(f => f.hub)
     const hubHas = hub !== undefined && list.some(e => e.folder === hub.dir && same(e) && e.skillMd)
-    const hubTarget = hub !== undefined && wanted.some(f => f.dir === hub.dir)
+    const hubTarget = hub !== undefined && open.some(f => f.dir === hub.dir)
+    // A harness that reads the hub gets the skill there, so its own folder needs no link.
+    const wanted = hubTarget ? open.filter(f => f.hub || f.readers.some(h => lacks.includes(h) && !hub.readers.includes(h))) : open
     const linkTo = hub !== undefined && (hubHas || hubTarget) ? `${hub.dir}/${id}` : source.path
     const targets: ShareTarget[] = wanted.map(f => {
       const t: ShareTarget = { folder: f.dir, path: `${f.dir}/${id}`, readers: uniq(f.readers, order).filter(h => lacks.includes(h)), kind: f.hub ? 'copy' : 'link' }

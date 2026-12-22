@@ -165,7 +165,7 @@ agent:  Runs buracle mem ui --open. The Console shows the memory in region 4, Yo
 - Run `buracle project sync` and `/project-rules` once in each repository. Every harness then follows the same `AGENTS.md`.
 - Start fuzzy work with `/requirements`, and hand the PRD to `/plan-build` or `/goal-build`.
 - Use `/bugfix` for one broken behavior and `/plan-build` for a change across modules. Use `/goal-build` when you can write pass/fail criteria.
-- Keep runs small. One module is a `small` run. A change bigger than `large` works better as several plans in a row. `buracle plan budget` shows what a run has used.
+- Keep runs small. One module is a `small` run. A change bigger than `large` works better as several plans in a row. `buracle plan budget` shows what a run has used, and `buracle flow budget` does so for a bugfix.
 - Let plan-build and goal-build work in a worktree. It is the recommended answer while branch isolation is on, and your checkout stays as it was until the merge.
 - Read the diff on the review page before you approve the result, and pin your notes to the lines there. The agent reads every open note before it asks for an approval.
 - Answer an approval question with a clear "approve". A bare "continue" never approves a plan or a result.

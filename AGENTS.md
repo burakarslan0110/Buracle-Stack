@@ -43,9 +43,10 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
 - `src/core/` is pure logic, copied verbatim into the Claude plugin (`harness/claude/hooks/core/`).
   `src/core/events.ts` defines the seven canonical events; `src/core/harness/` holds one `HarnessProfile` per harness,
   and the `Harness` type, tool tables, MCP name shapes, event maps, labels, skill syntax and path tables derive from it.
-  `src/core/plan/budget.ts` holds the run sizes and their budgets (`BUDGETS`), `src/core/skill-share.ts` classifies the
-  skills in the user-level skill folders, and `src/core/policy/orchestrator.ts` reads `BURACLE_ORCHESTRATED` and the
-  orchestrator markers.
+  `src/core/plan/budget.ts` holds the run sizes and their budgets (`BUDGETS`), `src/core/flow/budget.ts` the budget of
+  a workflow without a plan file (bugfix), and `src/core/plan/clock.ts` what counts as active time in both.
+  `src/core/skill-share.ts` classifies the skills in the user-level skill folders, and
+  `src/core/policy/orchestrator.ts` reads `BURACLE_ORCHESTRATED` and the orchestrator markers.
 - `src/engine/` is IO: paths, files, processes, git, log, config and canonical loaders, the transaction engine, merge.
 - `src/cli/main.ts` is a thin entry; never import it. The router is `src/cli/router.ts`, with one module per command in
   `src/cli/commands/<name>.ts`. `src/cli/commands/lanes.ts` is the `buracle lanes brief` command.
@@ -54,8 +55,8 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
   Code and AGY CLI call it from command hooks; OpenCode, Oh My Pi and Pi from in-process runtimes. An adapter only
   decodes its host's payload and encodes its host's answer.
 - `src/workflow/` has plans, flows, worktrees, review scope, project sync and check, skill and rule lint, the session
-  store, the usage ledger, code indexes, lane briefs (`lane-brief.ts`), the plan budget (`plan-budget.ts`), skill
-  sharing (`skill-share.ts`, `skill-share-apply.ts`, `skill-audit.ts`) and the second opinion (`companion*`).
+  store, the usage ledger, code indexes, lane briefs (`lane-brief.ts`), the plan budget (`plan-budget.ts`), the
+  hooks' side of both budgets (`run-clock.ts`), skill sharing (`skill-share.ts`, `skill-share-apply.ts`, `skill-audit.ts`) and the second opinion (`companion*`).
   `src/workflow/non-project.ts` holds the one "never a project" rule.
 - `src/memory/` is the memory on CortexDB: one `brain.db` with a bucket per project and one for the person; prefixed ids
   live in `src/memory/store.ts` only. Three detached processes: the session-end `mem finalize`, one quiet finalizer per
@@ -96,6 +97,8 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
 - Child processes. Pass `env: { ...process.env }` to every `Bun.spawn` and `Bun.spawnSync`. Without it the child
   gets the environment the process started with, which in tests is the real `HOME` (the preload sandboxes
   `HOME` through `process.env`). `tests/engine/spawn-env.test.ts` enforces it under `src/`.
+- Environment variables. A new `BURACLE_*` variable needs a row on the Commands page of both guide editions, or an entry
+  with its reason in `tests/workflow/env-vars-documented.test.ts`.
 - Dependencies. Add none, with one registered exception: `beautiful-mermaid` (exact pin, MIT) draws the review page's
   Mermaid blocks as SVG. Only `src/workflow/diagram-worker.ts` imports it, inside a Bun `Worker` with a time limit.
   Dependencies are pinned exactly in `package.json`. Bun built-ins are fine outside `src/core/`.

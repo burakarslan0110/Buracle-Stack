@@ -1,16 +1,13 @@
 ---
 name: research
 description: >-
-  Evidence-backed research that must use MCP tools instead of recall: web-search to discover sources,
-  web-fetch to read them in full, context7 for library and framework documentation, grep for real-world
-  code on GitHub, and buracle-memory for prior decisions. Produces a cited research note (answer,
-  findings, options, conflicts, gaps, confidence) and can save durable findings to memory as knowledge
-  memories pending review.
+  Evidence-backed research with MCP tools instead of recall: web-search, web-fetch, context7, grep
+  and buracle-memory. Gives a cited note with the answer, findings, options, conflicts, gaps and
+  confidence.
 when_to_use: >-
-  Time-sensitive or unfamiliar questions: current versions, API behavior, best practices, standards,
-  comparisons of libraries, tools or approaches, "is X still maintained"; requests such as "research",
-  "compare", "which one is better", "is this still current", "find sources", "cite sources". The
-  requirements workflow also runs it.
+  Time-sensitive or unfamiliar questions: current versions, API behavior, best practices,
+  standards, comparisons of libraries, tools or approaches ("research", "compare", "which one is
+  better", "is X still maintained", "find sources", "cite sources").
 invocation: implicit
 argument-hint: "<question or topic>"
 mcp: [web-search, web-fetch, context7, grep, buracle-memory]

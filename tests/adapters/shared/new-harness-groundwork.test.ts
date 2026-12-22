@@ -103,7 +103,7 @@ describe('Qwen Code, Pi and AGY CLI profiles', () => {
   })
 
   test('the minimum versions are plain releases the hosts were checked on (Qwen: the first stable release that reads ~/.agents/skills and has every hook event the install registers)', () => {
-    expect([MIN_VERSIONS.qwen, MIN_VERSIONS.pi, MIN_VERSIONS.agy]).toEqual(['0.26.1', '1.5.2', '1.5.9'])
+    expect([MIN_VERSIONS.qwen, MIN_VERSIONS.pi, MIN_VERSIONS.agy]).toEqual(['0.26.1', '1.5.2', '1.5.22'])
   })
 
   test('the config folders: QWEN_HOME and PI_CODING_AGENT_DIR relocate theirs, AGY has one fixed folder', () => withSandbox(({ home }) => {
@@ -200,7 +200,7 @@ describe('the stub adapters', () => {
 
   test('detect finds each program on PATH and its version', () => withSandbox(async ({ root }) => {
     const bin = join(root, 'bin')
-    const outputs: Record<string, string> = { qwen: '1.0.0-preview.1', pi: '1.5.2', agy: '1.5.9' }
+    const outputs: Record<string, string> = { qwen: '1.0.0-preview.1', pi: '1.5.2', agy: '1.5.22' }
     const adapters: Record<(typeof NEW)[number], Adapter> = { qwen, pi, agy }
     const exe = Object.fromEntries(Object.entries(outputs).map(([name, out]) => [name, fakeExe(join(bin, name), `console.log(${JSON.stringify(out)})`)]))
     await withEnv({ PATH: narrowPath(bin) }, async () => {
@@ -226,7 +226,11 @@ describe('the stub adapters', () => {
 
   test('the usage collectors answer an entry with no windows; the memory runner has an argv for Qwen, Pi and AGY (whose prompt goes on stdin as stream-json)', async () => {
     for (const h of NEW) expect(await COLLECTORS[h]({ nowMs: 0 })).toEqual({ harness: h, computed_at: new Date(0).toISOString(), windows: [] })
-    expect(runnerArgv('qwen', 'm1')).toEqual(['qwen', '-p', '--model', 'm1', '--no-session-persistence', '--tools', ''])
+    // The 0.x line refuses flags it does not know (`Unknown arguments: tools`), and only `--bare` with the rest excluded leaves it no tool.
+    expect(runnerArgv('qwen', 'm1', '1.0.0-preview.2')).toEqual(['qwen', '-p', '--model', 'm1', '--no-session-persistence', '--tools', ''])
+    for (const version of ['0.26.1', '0.31.0', undefined]) {
+      expect(runnerArgv('qwen', 'm1', version)).toEqual(['qwen', '--bare', '--exclude-tools', 'edit,write_file,notebook_edit,read_file,run_shell_command,get_goal,update_goal', '--chat-recording=false', '--model', 'm1', '-p'])
+    }
     expect(runnerArgv('pi')).toEqual(['pi', '-p', '--no-session', '--no-tools', '--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-context-files'])
     expect(harnessProfile('agy').noStdinPrint).toBe(true)
     expect(runnerArgv('agy', 'gemini-4-carbon-low')).toEqual(['agy', '--model', 'gemini-4-carbon-low', '--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', 'plan', '--sandbox'])

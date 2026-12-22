@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import {
   agentsImportLine, DOT_CLAUDE_MD, indexLine, ruleParity, SCOPED_RULES_HEADING, type ClaudeOnlySkill, type GlobMismatch, type RuleFacts, type ScopedRuleEntry,
 } from '../core/project-assets'
+import { harnessNames } from '../core/harness/index'
 import { parseFrontmatter as parseYamlFrontmatter } from '../engine/canonical'
 import { git, type RepoFacts } from './gitx'
 import {
@@ -79,13 +80,13 @@ export async function auditAgentFiles(rootIn: string, facts: RepoFacts | undefin
   const note = (kind: AgentProblemKind, message: string): void => { problems.push({ level: 'note', kind, message }) }
 
   if (!index.exists) drift('agents-md', `${root} has no AGENTS.md; create it with the project-rules workflow (\`/project-rules\`, Codex: \`$project-rules\`)`)
-  else if (rules.some(r => r.private !== true) && !index.found) drift('rules', `AGENTS.md has no \`## ${SCOPED_RULES_HEADING}\` list, so Codex, OpenCode and omp never find the path rules in .claude/rules`)
+  else if (rules.some(r => r.private !== true) && !index.found) drift('rules', `AGENTS.md has no \`## ${SCOPED_RULES_HEADING}\` list, so only Claude Code finds the path rules in .claude/rules`)
   for (const r of parity.unindexed) if (index.found || !index.exists) drift('rules', `${r.path} is not in AGENTS.md's \`## ${SCOPED_RULES_HEADING}\` list; add ${indexLine(r)}`)
   for (const m of parity.mismatched) drift('rules', `${m.path}: the \`## ${SCOPED_RULES_HEADING}\` line names ${globList(m.index)}, but its \`paths:\` are ${globList(m.rule)}`)
   for (const d of parity.dangling) drift('rules', `AGENTS.md:${d.line} lists ${d.path}, which does not exist`)
   for (const r of parity.invalid) drift('rules', `${r.path} has ${r.problem ?? 'a problem'}`)
   for (const p of parity.privateIndexed) note('rules', `${p} is gitignored but AGENTS.md lists it; teammates do not have that file`)
-  if (parity.privateUnindexed.length > 0) note('rules', `${parity.privateUnindexed.length} gitignored rule(s) stay out of the tracked index; Buracle Stack lists them for Codex, OpenCode and omp at session start (H28): ${parity.privateUnindexed.map(r => r.path).join(', ')}`)
+  if (parity.privateUnindexed.length > 0) note('rules', `${parity.privateUnindexed.length} gitignored rule(s) stay out of the tracked index; Buracle Stack lists them for the other harnesses at session start (H28): ${parity.privateUnindexed.map(r => r.path).join(', ')}`)
 
   for (const b of layout.blocked) drift('layout', b)
   for (const c of plan.create) drift('links', `.claude/skills/${c.id} is missing, so Claude Code does not see .agents/skills/${c.id}`)
@@ -93,7 +94,7 @@ export async function auditAgentFiles(rootIn: string, facts: RepoFacts | undefin
   for (const c of plan.conflicts) note('links', `.claude/skills/${c.id}: ${c.reason}`)
   for (const s of plan.skipped) note('links', `.agents/skills/${s.id} skipped: ${s.reason}`)
   const claudeOnly = claudeOnlySkills(layout, agents, claude)
-  if (claudeOnly.length > 0) note('skills', `Claude-only skills Codex cannot see (they live only in .claude/skills): ${claudeOnly.map(s => s.id).join(', ')}; \`buracle project sync --adopt\` links them for Codex`)
+  if (claudeOnly.length > 0) note('skills', `skills ${harnessNames(p => !p.skills.readsClaudeProjectDir)} cannot see (they live only in .claude/skills): ${claudeOnly.map(s => s.id).join(', ')}; \`buracle project sync --adopt\` links them into .agents/skills`)
 
   const anyImport = routing.some(c => c.importsAgents)
   const dot = routing.find(c => c.name === DOT_CLAUDE_MD)

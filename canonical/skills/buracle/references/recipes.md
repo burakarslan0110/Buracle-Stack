@@ -102,7 +102,7 @@ Use this when the session is orchestrated or the user asks for it (`references/l
 2. Give each `brief` file to one worker, with `BURACLE_ORCHESTRATED=worker` in its environment where the runner can
    set it. Do the `kept` tasks yourself.
 3. Say that you wait for the reports and end the turn (under an orchestrator), or pause with
-   `buracle plan pause --kind manual --reason "waiting for lane reports"`.
+   `buracle plan pause --for workers --reason "<which lanes>"`. This pause does not stop the run's clock.
 4. For each report: read `git diff <base>...<lane branch>`, check 2 claims, merge in dependency order
    (`git merge --squash <lane branch>`, then `git commit`), run the focused checks of the lane's files and tick its boxes.
    Run the full checks once, after the last merge of the wave.

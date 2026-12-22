@@ -2,11 +2,13 @@ import { join } from 'node:path'
 import * as core from '../../../core/index'
 import type { Harness, StopInput, ToolCall } from '../../../core/events'
 import { catalogMcp } from '../../../core/catalog'
+import { harnessProfile } from '../../../core/harness/index'
 import { mcpUnavailable } from '../../../core/policy/routing'
 import { indexSettings } from '../../../core/workspace'
 import { log } from '../../../engine/log'
 import { isValidSessionId } from '../../../engine/paths'
 import { loadLedger } from '../../../workflow/ledger'
+import { recordHostSession } from '../../../workflow/session-store'
 import { refreshWorkspaceInfo } from '../../../workflow/workspace'
 import type { AdapterContext } from '../../registry'
 import { parsePayload, type HookOutcome } from '../claude-dialect'
@@ -110,6 +112,7 @@ export async function runFrame(spec: FrameSpec, event: string, stdin: string): P
 
 export async function startContext(d: PipelineDeps, a: { sid: string, cwd: string, source: string, model?: string, now: number }): Promise<string[]> {
   const { harness: h, ctx } = d
+  if (harnessProfile(h).sessionByProcess === true) recordHostSession(h, a.sid)
   const r = await sessionStart({ harness: h, sessionId: a.sid, cwd: a.cwd, source: a.source, subagent: false, now: a.now, ...(a.model !== undefined ? { model: a.model } : {}) }, {
     ...d,
     capabilityCard: () => capabilityCardText(ctx, h, mcpHealth(ctx, h, a.now, { sid: a.sid })),

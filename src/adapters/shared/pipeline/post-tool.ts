@@ -1,6 +1,7 @@
 import type { PostToolDecision } from '../../../core/events'
 import type { SpoolEntry } from '../../../core/memory/spool'
 import { loadLedger, updateLedger } from '../../../workflow/ledger'
+import { noteActivity } from '../../../workflow/run-clock'
 import { updateState } from '../../../workflow/session-store'
 import { fileCheckNotes, sessionOnce, type FileCheckDeps } from '../file-checks'
 import { assetsAfterEdit, assetsOptions } from '../project-assets'
@@ -47,6 +48,7 @@ export async function postTool(input: PostToolInput, d: PipelineDeps & PostToolP
     if (assets !== undefined) out.assets = assets
   }
   if (input.answered === true) await d.step('H08 answer receipt', undefined, () => { updateState(H, sid, s => d.core.answerReceipt(s, now)) })
+  if (input.answered === true && !input.subagent) await d.step('H25 run clock', undefined, () => { noteActivity(H, sid, 'user', now) })
   await spool(d, sid, input.entries)
   if (mcp !== undefined) await d.step('H24 MCP result', undefined, () => { recordMcpResult(d, sid, mcp.server(), mcp.ok) })
   out.context = [...out.fileNotes, ...(out.assets !== undefined ? [out.assets] : [])]

@@ -70,7 +70,7 @@ describe('codex build (harness/codex)', () => {
           expect(Number.isInteger(h['timeout'])).toBe(true)
           if (event === 'SessionEnd') expect(h['timeout'] as number).toBeLessThanOrEqual(3)
           else expect(h['timeout'] as number).toBeLessThanOrEqual(60)
-          expect(Object.keys(h).every(k => ['type', 'command', 'timeout', 'async', 'statusMessage'].includes(k))).toBe(true)
+          expect(Object.keys(h).every(k => ['type', 'command', 'timeout', 'async', 'statusMessage', 'onFailure'].includes(k))).toBe(true)
         }
       }
     }

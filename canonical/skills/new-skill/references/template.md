@@ -55,7 +55,8 @@ Track the phases with your todo tool.
 Field rules (`buracle skills lint` enforces them):
 
 - `name` equals the folder name: kebab-case, at most 64 characters.
-- `description` plus `when_to_use`: at most 1,024 characters together. Routing depends on them.
+- `description` plus `when_to_use`: at most 1,024 characters together, better about 450. Routing
+  depends on them, and what the skill does step by step belongs in the body.
 - `invocation`: `explicit` makes the skill user-started only (the build writes each harness's
   switch for it); `implicit` lets the agent pick it up.
 - `mcp`: ids from `canonical/mcp.yaml` (`context7`, `codegraph`, `semble`, `web-search`,
@@ -92,8 +93,8 @@ disable-model-invocation: true
 ---
 ```
 
-- Keep `disable-model-invocation: true` only for user-started skills; Claude Code, OpenCode and omp
-  honor it. For Codex, add `agents/openai.yaml`:
+- Keep `disable-model-invocation: true` only for user-started skills. Not every harness honors it, so
+  the description also says that the user starts the skill. For Codex, add `agents/openai.yaml`:
 
   ```yaml
   interface:

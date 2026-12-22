@@ -41,6 +41,10 @@ describe('consentNeeded', () => {
     ['git cherry-pick --abort', 'discard-changes'],
     ['git revert --abort', 'discard-changes'],
     ['git am --abort', 'discard-changes'],
+    ['buracle plan set size large', 'large-run'],
+    ['cd app && buracle plan set size large --session s1', 'large-run'],
+    ['buracle config set plan.size large', 'large-run'],
+    ['bun src/cli/main.ts plan set size LARGE', 'large-run'],
     ['git -C repo merge --abort', 'discard-changes'],
   ])('%s needs %s', (cmd, kind) => {
     expect(consentNeeded(cmd)?.kind).toBe(kind as never)
@@ -51,6 +55,7 @@ describe('consentNeeded', () => {
     'git restore --staged a.ts', 'git clean -n', 'git checkout main', 'git branch -a', 'rm -rf node_modules', 'rm -rf dist build .next',
     'rm file.txt', 'npm publish --dry-run', 'ls -la', 'psql -c "select 1"', 'git stash', 'git stash pop',
     'git merge --continue', 'git merge feature', 'git cherry-pick abc1234', 'git cherry-pick --continue', 'git revert --continue', 'git am --continue', 'git am patch.mbox',
+    'buracle plan set size standard', 'buracle config set plan.size standard', 'buracle config get plan.size', 'buracle plan set size small', 'buracle plan status', 'echo plan set size large',
   ])('%s needs nothing', cmd => {
     expect(consentNeeded(cmd)).toBeUndefined()
   })

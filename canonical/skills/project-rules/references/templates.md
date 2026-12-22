@@ -106,7 +106,7 @@ other harnesses load nested files when they work in that directory. Never repeat
 - <Claude Code note, if any; otherwise nothing else in this file>
 ```
 
-Codex, OpenCode and omp read the `AGENTS.md` in the same folder instead, so a note here reaches
+The other harnesses read the `AGENTS.md` in the same folder instead, so a note here reaches
 Claude Code alone. Personal notes go into the gitignored `CLAUDE.local.md`. When `CLAUDE.md` is a
 symlink to `AGENTS.md`, keep the link and do not write to it. A `.claude/CLAUDE.md` starts with
 `@../AGENTS.md` instead: Claude Code and omp both read it in place of the root `AGENTS.md`.

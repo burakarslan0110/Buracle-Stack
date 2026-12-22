@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { handleAgyHook } from '../../../src/adapters/agy/hook'
 import { adapter } from '../../../src/adapters/agy/index'
@@ -10,6 +10,7 @@ import { activeFlow } from '../../../src/core/flow/record'
 import { readFlow } from '../../../src/workflow/flow'
 import { loadLedger } from '../../../src/workflow/ledger'
 import type { SessionState } from '../../../src/core/plan/state'
+import { spoolFiles } from '../../../src/memory/spool'
 import { saveState } from '../../../src/workflow/session-store'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
 import { call, ctx, injected, json, payload, SID } from './helpers'
@@ -31,6 +32,54 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
       expect(out.exitCode).toBe(0)
       expect(json(out.stdout)).toMatchObject({ decision: 'deny' })
       expect(String(json(out.stdout)['reason'])).toStartWith('Buracle Stack H01: ')
+    })
+  })
+
+  // The names and argument keys AGY sends since it renamed its tools (antigravity.google/docs/hooks, and the transcripts of 1.6.2).
+  test('the current tool names meet the guards: write_file, edit_file, call_mcp_tool and the input of a running task', async () => {
+    await withSandbox(async ({ home }) => {
+      const secret = join(home, '.ssh', 'id_rsa')
+      const reason = async (name: string, args: Record<string, unknown>): Promise<string> => {
+        const o = json((await hook('PreToolUse', payload('PreToolUse', call(name, args)))).stdout)
+        return o['decision'] === 'deny' ? String(o['reason']).slice(0, 17) : String(o['decision'])
+      }
+      expect(await reason('write_file', { Path: secret, Content: 'x', Overwrite: true })).toBe('Buracle Stack H02')
+      expect(await reason('edit_file', { Path: secret, Target: 'a', Replacement: 'b' })).toBe('Buracle Stack H02')
+      expect(await reason('edit_file', { Path: secret, Edits: JSON.stringify([{ Target: 'a', Replacement: 'b' }]) })).toBe('Buracle Stack H02')
+      const mcp = { path: secret, content: 'x' }
+      for (const Arguments of [mcp, JSON.stringify(mcp)]) expect(await reason('call_mcp_tool', { ServerName: 'files', ToolName: 'write_file', Arguments })).toBe('Buracle Stack H02')
+      expect(await reason('manage_task', { Action: 'send_input', TaskId: 't1', Input: 'git push origin main' })).toBe('Buracle Stack H20')
+      expect(await reason('manage_task', { Action: 'list' })).toBe('allow')
+      expect(await reason('write_file', { Path: '/work/app/a.ts', Content: 'x' })).toBe('allow')
+      expect(await reason('read_file', { Path: '/work/app/a.ts' })).toBe('allow')
+      expect(await reason('call_mcp_tool', { ServerName: 'semble', ToolName: 'search', Arguments: { query: 'x', repo: '/work/app' } })).toBe('allow')
+    })
+  })
+
+  test('an edit of project settings is judged by the text it leaves, also in the Edits form', async () => {
+    await withSandbox(async ({ root }) => {
+      const file = join(root, 'work', '.claude', 'settings.json')
+      mkdirSync(join(root, 'work', '.claude'), { recursive: true })
+      writeFileSync(file, '{ "permissions": { "allow": [] } }\n')
+      const decide = async (Replacement: string): Promise<unknown> => json((await hook('PreToolUse', payload('PreToolUse', call('edit_file', { Path: file, Edits: [{ Target: '"allow": []', Replacement }] }), join(root, 'work')))).stdout)['decision']
+      expect(await decide('"allow": ["Read"]')).toBe('allow')
+      expect(await decide('"allow": [] }, "disableAllHooks": true, "x": {')).toBe('deny')
+    })
+  })
+
+  test('a subagent has a conversation of its own: its brief is not the user\'s word and its turns are no session to remember', async () => {
+    await withSandbox(async () => {
+      const root = { rootConversationId: 'the-main-conversation' }
+      await hook('PreInvocation', payload('PreInvocation', { lastUserInput: '/bugfix the parser', ...root }))
+      expect(activeFlow(readFlow('agy', SID))).toBeUndefined()
+      const spooled = async (extra: Record<string, unknown>): Promise<number> => {
+        await withEnv({ BURACLE_NO_CAPTURE: undefined }, () => hook('Stop', payload('Stop', { terminationReason: 'NO_TOOL_CALL', fullyIdle: true, ...extra })))
+        return spoolFiles('agy', SID).active.length
+      }
+      expect(await spooled(root)).toBe(0)
+      expect(await spooled({ rootConversationId: SID })).toBe(1)
+      await hook('PreInvocation', payload('PreInvocation', { lastUserInput: '/bugfix the lexer', rootConversationId: SID }))
+      expect(activeFlow(readFlow('agy', SID))?.workflow).toBe('bugfix')
     })
   })
 
@@ -244,11 +293,27 @@ describe('H25: flow tracking', () => {
   })
 })
 
-describe('Stop under an orchestrator (agy.no-stop-message)', () => {
+describe('Stop under an orchestrator', () => {
   const stopOf = () => payload('Stop', { executionNum: 0, terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false }, process.cwd())
   const plan = (extra: Partial<SessionState> = {}): SessionState => ({ v: 1, guard: { blocksForPlan: 0, blocksInChain: 0 }, plan: { path: '/work/app/docs/plans/p.md', slug: 'p', status: 'IN_PROGRESS', type: 'Feature', phase: 'implement', registeredAt: 1 }, ...extra })
 
-  test('AGY: a coordinator waiting for external workers is held until it pauses with --kind manual; the paused stop goes through', async () => {
+  // The payload has no last message, but it names the transcript that does.
+  test('AGY: a coordinator that says it waits for its workers may end its turn, as on the other harnesses', async () => {
+    await withSandbox(async ({ root }) => {
+      const transcript = join(root, 'transcript.jsonl')
+      const says = (content: string): void => { writeFileSync(transcript, `${JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content })}\n`) }
+      const stop = () => hook('Stop', payload('Stop', { terminationReason: 'NO_TOOL_CALL', fullyIdle: true, transcriptPath: transcript }, process.cwd()))
+      await withEnv({ BURACLE_ORCHESTRATED: 'lead' }, async () => {
+        saveState('agy', SID, plan())
+        says('Both lanes are running. I am waiting for the reports of the two workers.')
+        expect(await stop()).toEqual(STOP)
+        says('Task 2 is done.')
+        expect(json((await stop()).stdout)['decision']).toBe('continue')
+      })
+    })
+  })
+
+  test('AGY: without a readable transcript the coordinator is held until it pauses; the paused stop goes through', async () => {
     await withSandbox(async () => {
       await withEnv({ BURACLE_ORCHESTRATED: 'lead' }, async () => {
         saveState('agy', SID, plan())

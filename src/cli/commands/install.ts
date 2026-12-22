@@ -79,7 +79,7 @@ menu counts (\`buracle update tools\` upgrades them). Then composes:
   - the core plan: ~/.buracle/bin/buracle shim, ~/.local/bin/buracle link, repo: in
     config.yaml, and the path rules Codex and OpenCode read (~/.buracle/rules/paths/<id>.md)
   - the skills plan: one copy of every skill (harness/agents-skills/<id>) in ~/.agents/skills,
-    which Codex, OpenCode and Oh My Pi read; a harness that does not read that folder gets one
+    the folder most harnesses read; a harness that does not read that folder gets one
     link per skill to the copy, in the skills folder its profile names. Claude Code keeps the
     skills of its own plugin
   - each enabled and detected harness adapter's install plan

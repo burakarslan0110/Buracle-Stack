@@ -44,7 +44,7 @@ results never mix; use a new `--out` or another arm name.
 
 **Environment.** The child inherits the runner's environment minus the caller's session
 variables (`BURACLE_SESSION_ID`, `BURACLE_HARNESS`, `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`,
-every `CLAUDE_CODE_*`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `OPENCODE_SESSION_ID`, `OMP_SESSION_ID`). Then the
+every `CLAUDE_CODE_*`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `OPENCODE_SESSION_ID`, `OMP_SESSION_ID` and the session ids of the other harnesses). Then the
 profile's `env`, the case's `env` and `--env` apply, in that order.
 
 **Timeouts.** At the timeout the runner sends SIGTERM, then SIGKILL 5 s later. If a grandchild

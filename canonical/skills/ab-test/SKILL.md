@@ -2,16 +2,12 @@
 name: ab-test
 description: >-
   Measure whether a change to a skill, rule, AGENTS.md section or routing policy really changes
-  agent behavior. Defines falsifiable cases, runs paired baseline and candidate trials in
-  throwaway config directories (never hiding or renaming the user's real skills or settings),
-  captures tool-use evidence such as whether the agent loaded the skill or called context7, then
-  scores pass rates and reports per-case deltas. Use when the user asks to benchmark, evaluate,
-  A/B test or compare a skill or rule change, or to check that agents really use an MCP server or
-  skill.
+  agent behavior: paired baseline and candidate trials in throwaway config directories, scored
+  from tool-use evidence.
 when_to_use: >-
-  After editing a skill's description or body, a rule or the routing policy, before keeping the
-  change; when a skill seems never to trigger ("benchmark this", "compare before and after",
-  "does the skill trigger", "is context7 really called").
+  Benchmark, evaluate, A/B test or compare a skill or rule change before keeping it; a skill that
+  seems never to trigger ("benchmark this", "compare before and after", "does the skill trigger",
+  "is context7 really called").
 invocation: implicit
 argument-hint: "<skill:<id> | rule:<path> | routing> [harness]"
 mcp: [buracle-memory]

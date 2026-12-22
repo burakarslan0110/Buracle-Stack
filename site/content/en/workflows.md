@@ -35,7 +35,7 @@ Each workflow moves through its phases in order and loops back when a check fail
 
 Use it when you want a reviewed plan approved before any code. Case: [a feature with a fuzzy scope](flows.md#a-feature-with-a-fuzzy-scope).
 
-1. Plan. The agent explores the code, asks up to three questions per round (two rounds at most), picks the [run size](#run-size-and-budget) and writes the plan to `docs/plan-build/`. Each task names its `New test:`, the behavior it tests and the entry point, or `none` with the reason.
+1. Plan. The agent explores the code, asks up to three questions per round (two rounds at most), picks the [run size](#run-size-and-budget) (`small` or `standard`, only you choose `large`) and writes the plan to `docs/plan-build/`. Each task names its `New test:`, the behavior it tests and the entry point, or `none` with the reason.
 2. Plan review. `buracle plan validate` checks the format and the size's limits, and one plan-build-review run checks coverage, risks, task order and tests.
 3. Your approval. You approve the plan, or pin notes to it on the review page and ask for changes.
 4. Build. A task whose `New test:` names a behavior starts with that failing test (RED), then the smallest code that passes it (GREEN). A task runs its own `Verify:` and the tests it affects. The full checks (suite, types, lint and build) run once at the end of each wave.
@@ -68,10 +68,10 @@ Use it when one behavior is broken and you want proof that it is fixed. Case: [a
 3. RED. A test at the entry point you use fails for the reported reason.
 4. Fix at the source. The change goes into the code that creates the bad state.
 5. Prove. The original case runs again on the real program.
-6. Quality gate. The full suite, types, lint, build and changes-review.
+6. Quality gate. The full suite, types, lint and build, then one changes-review and at most one round of fixes.
 7. Finish. You choose to commit, ask for changes or get an explanation. A worktree run is squash-merged here.
 
-A test that passes before the fix means the root cause is wrong, so the agent goes back to the investigation. It does the same when the test still fails after the fix (it reverts its edit first) and when you ask for changes. Bugfix has no plan file, so the stop guard does not hold it open.
+A test that passes before the fix means the root cause is wrong, so the agent goes back to the investigation. It does the same when the test still fails after the fix (it reverts its edit first) and when you ask for changes. Bugfix has no plan file, so the stop guard does not hold it open. It has [its own budget](#the-budget-of-a-bugfix).
 
 ### requirements
 
@@ -90,18 +90,27 @@ When you ask for changes, the agent edits the PRD in place and asks again. After
 
 ## Run size and budget
 
-Every plan-build and goal-build run has a run size: `small`, `standard` or `large`. The agent picks it while it plans, and `buracle plan set size <size>` changes it. A plan that names no size takes `plan.size`, which is `standard` by default. The size sets the run's budget:
+Every plan-build and goal-build run has a run size: `small`, `standard` or `large`. The agent picks `small` or `standard` while it plans. Only you choose `large`: the agent's `buracle plan set size large` waits for your yes. A plan that says `large` without that yes counts as `standard`. A plan that names no size takes `plan.size`, which is `standard` by default. The size sets the run's budget:
 
 | Size | Active hours | Tasks | Waves | Full-check runs | Review launches | Fix rounds | Judge rounds |
 |---|---|---|---|---|---|---|---|
 | `small` | 2 | 6 | 1 | 3 | 2 | 1 | 2 |
-| `standard` | 6 | 16 | 3 | 5 | 3 | 1 | 3 |
-| `large` | 12 | 30 | 5 | 7 | 4 | 2 | 4 |
+| `standard` | 3 | 16 | 3 | 5 | 3 | 1 | 3 |
+| `large` | 6 | 30 | 5 | 7 | 4 | 2 | 4 |
 
+- Active time leaves out only the time the run waits for you: a question, an approval or your next message. The time it waits for workers, reviewers and long commands counts.
 - `buracle plan budget` shows what the run used against these limits. `buracle plan status` shows the same as three lines: `Budget:` (the size and the use), `Phases:` (the time spent in each phase) and `Tree:` (whether a file changed since the last full-check run).
 - The agent runs `buracle plan budget --full-check` after each run of the full checks, so the run counts it and records the tree it proved. When that tree has not changed, the final run is skipped. Long checks that the plan deferred to the end still run.
 - `buracle plan validate` warns when a plan has more tasks or waves than its size allows. The other commands warn when a limit is passed.
+- Every reviewer counts as a review launch, also one that runs in a worker, in another terminal or on another model.
+- When a limit is passed in the middle of a turn, the agent gets a note at its next tool call, and again every 30 minutes.
 - At a cap, the agent pauses and hands back instead of starting another round. One more round is your decision: the agent records it with `buracle plan budget --grant`.
+
+### The budget of a bugfix
+
+A `/bugfix` run has no size. Its budget is always the same: 2 active hours, 1 review, 1 fix round and 2 long runs. A long run is a measurement or a test run of more than about ten minutes. The agent runs it in full once before the fix and once on the final code, and compares attempts on a small sample in between.
+
+At a limit, the agent finishes the step in progress and hands back with every open point. You grant one more round, accept the open points or stop. `buracle flow budget` shows what the run has used.
 
 ## Where the work happens
 
@@ -123,17 +132,28 @@ To pause the run yourself, send a message that is only "stop", "wait" or "hold o
 
 ## Orchestrators and several terminals
 
-A plan's independent lanes can run outside the harness: in an orchestrator's worker panes, or in other terminals you open yourself. Buracle Stack sees the panes of Orca and herdr by their own variables. For any other orchestrator, or for your own terminals, set `BURACLE_ORCHESTRATED` in the session's environment:
+A plan's independent lanes can run outside the harness: in an orchestrator's worker panes, or in other terminals you open yourself. Buracle Stack recognizes three orchestrators by the variables they set:
+
+| Orchestrator | What Buracle Stack sees by itself | What you set |
+|---|---|---|
+| Orca | Every agent pane, and the messages that wake a session | Nothing |
+| herdr | Every pane | Nothing. A prompt that another agent sends through herdr looks like one you typed |
+| t3code | Claude Code, Pi, ACP agents and its terminals, and the messages that wake a session | For Codex and OpenCode: `BURACLE_ORCHESTRATED=1` in the provider's environment variables (Settings, Providers), because one server process carries all threads |
+
+A message that wakes a session is not a message from you. It approves nothing, and the time the run waited for it counts as active time.
+
+For any other orchestrator, for your own terminals, or to give a session a fixed role, set `BURACLE_ORCHESTRATED` in the session's environment:
 
 | Value | The session |
 |---|---|
 | `worker` | Runs one lane brief. Its turn is never held at the end, and it cannot change the plan state of the lead (register, pause, set, verify or approve). Its questions and its requests for hard-to-undo commands go to its coordinator, not to you |
 | `lead` | Hands the briefs out and keeps every hold and approval |
+| Any other value, such as `1` | Is orchestrated in an unknown role. It keeps its plan, holds and approvals, and its turn may end while it waits for workers |
 | `0`, `false`, `no` or `off` | Is not orchestrated, even inside an orchestrator's pane |
 
 `buracle lanes brief <plan>` writes one self-contained brief per independent lane of the plan's open tasks. Tasks that write a common file, or depend on each other, share a lane. The briefs go to `<git common dir>/buracle/lanes/<slug>/`, which every worktree of the repository can read and git does not track.
 
-While its workers run, the lead says in one line that it waits for their reports and ends its turn. The stop guard lets that turn end when the last message names the workers, lanes or agents it waits for, in English or Turkish. A wait for your approval is still held. AGY CLI does not pass the last message to its hooks, so a lead there pauses with `buracle plan pause --kind manual`.
+While its workers run, the lead says in one line that it waits for their reports and ends its turn. The stop guard lets that turn end when the last message names the workers, lanes or agents it waits for, in English or Turkish. A wait for your approval is still held. A lead can also pause with `buracle plan pause --for workers`. The run's clock goes on during that pause.
 
 In a worktree that an orchestrator or `git worktree add` made, `buracle worktree detect`, `buracle worktree branch` and `buracle review-scope` work too. They read the base from the branch's history and create no worktree of their own.
 

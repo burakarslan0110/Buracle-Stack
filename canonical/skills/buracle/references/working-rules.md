@@ -33,7 +33,7 @@ A task is done when evidence shows the changed behavior works where it will be u
 | Data or migrations | Run against a disposable copy; check rows, constraints and the way back |
 | Docs only | Every command, path and example in the changed text is correct |
 
-- Prove each thing once. A recorded result stands until a file it covers changes; re-run a check only after such a change, and let one final run cover several fixes together. A check that takes long runs once, on the final tree.
+- Prove each thing once. A recorded result stands until a file it covers changes; re-run a check only after such a change, and let one final run cover several fixes together. A check that takes long runs once, on the final tree. A long measurement that also needs a baseline runs once before the change and once on the final tree, with a small sample in between.
 - Read the output, not just the exit code. A green run that skipped tests, matched nothing or printed errors is not a pass. When you narrow long output, keep the pass, fail and skip counts and every failure or error with its message, never just a tail.
 - Never present an unrun check as passed. The final report keeps three things apart: what you verified (command → result), what you only infer from it, and what is not verified, with the reason.
 - A unit test with mocks proves the logic around the mock, not the connection, the packaging or the remote service the mock stands for. Prove those on the real thing, or list them as not verified.

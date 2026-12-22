@@ -89,7 +89,7 @@ describe('plan run size and budget', () => {
     const v = budgetOf(st)
     expect({ wall: v.used.wallMs, paused: v.used.pausedMs, active: v.used.activeMs }).toEqual({ wall: 4 * HOUR, paused: 2 * HOUR, active: 2 * HOUR })
     expect(v.phases.map(p => [p.id, p.ms])).toEqual([['implement', 3 * HOUR + 30 * MIN], ['verify', 30 * MIN]])
-    expect((await b.planText(T0 + 4 * HOUR, 'status')).text).toContain('active 2h of 6h (wall 4h, paused 2h)')
+    expect((await b.planText(T0 + 4 * HOUR, 'status')).text).toContain('active 2h of 3h (wall 4h, waiting for the user 2h)')
   })))
 
   test('full-check runs and review launches are counted; passing a limit warns with the hand-back, the stop guard says the same', () => withSandbox(({ root }) => withEnv({ BURACLE_NO_MEMORY: '1' }, async () => {

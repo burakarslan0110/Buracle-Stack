@@ -39,7 +39,7 @@ Run them yourself, in a terminal or as `! <command>` in the harness.
 
 ## Asked first
 
-Hard-to-undo commands wait for your answer (H20):
+Hard-to-undo commands, and the choice of the largest run budget, wait for your answer (H20):
 
 | Kind | Examples |
 |---|---|
@@ -52,6 +52,7 @@ Hard-to-undo commands wait for your answer (H20):
 | Publish outside this machine | `npm publish`, `cargo publish`, `gh release create`, `gh pr merge`, `docker push` |
 | Delete database data | `dropdb`, `prisma migrate reset`, `rails db:drop`, `DROP TABLE` in a SQL client |
 | Delete a folder tree | `rm -r` of a folder that is not a build or cache folder such as `node_modules` or `dist` |
+| Choose the largest run size | `buracle plan set size large`, `buracle config set plan.size large` |
 
 Where the harness has a dialog, the command waits in it. In Claude Code you choose Allow once, Allow for this session or Refuse. Codex shows its own approval prompt, OpenCode shows a dialog in its TUI, and Oh My Pi and Pi show a select dialog.
 

@@ -1630,6 +1630,37 @@ export interface BashGuardOptions {
   vault?: string; protect?: string[]; buracleRepo?: string; realpath?: (p: string) => string | undefined
 }
 
+const TEXT_SEARCH: ReadonlySet<string> = new Set(['rg', 'grep', 'egrep', 'fgrep'])
+// Programs that can open an address they are given or read from a pipe.
+const SENDS_REQUESTS = /^(?:curl|wget|https?|xh|nc|ncat|netcat|socat|telnet|openssl|xargs|parallel|(?:ba|z|da|k|fi)?sh|eval|source|\.|python[0-9.]*|node|bun|bunx|npx|deno|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|osascript|awk|gawk)$/
+
+function textSearch(name: string | undefined, argv: readonly ShellWord[]): boolean {
+  const args = argv.slice(1).map(w => w.text)
+  if (argv.some(w => w.dynamic)) return false
+  // `rg --pre` and `--hostname-bin`, and git's pager options, run a program of the caller's choice.
+  if (name === 'git') return args[0] === 'grep' && !args.some(a => /^(?:-O|--open-files)/.test(a))
+  return name !== undefined && TEXT_SEARCH.has(name) && !args.some(a => /^--(?:pre|hostname-bin)(?:=|$)/.test(a))
+}
+
+/**
+ * The settings address stands only in the pattern of a text search, and no command of the line can send a request.
+ * Call it only for a command `analyze` read to the end; whatever this cannot see keeps the refusal.
+ */
+function onlySearchedFor(command: string): boolean {
+  if (/<<|\/dev\/(?:tcp|udp)\//.test(command)) return false
+  let searched = false
+  let open = false
+  let rest = ''
+  visitShellCommands(command, argv => {
+    const name = commandName(argv[0])
+    if (textSearch(name, argv)) { searched = true; return false }
+    if (name === undefined || SENDS_REQUESTS.test(name) || argv.some(w => w.dynamic)) open = true
+    rest += ` ${argv.map(w => `${w.raw} ${w.text}`).join(' ')}`
+    return open
+  })
+  return searched && !open && !uiSettingsCall([rest], true)
+}
+
 export function checkBash(command: string, cfg: { extraDeny: string[] }): { deny?: string } {
   if (typeof command !== 'string' || command.trim() === '') return {}
   const opts = cfg !== null && typeof cfg === 'object' ? cfg as BashGuardOptions : undefined
@@ -1641,7 +1672,7 @@ export function checkBash(command: string, cfg: { extraDeny: string[] }): { deny
     reason = fallbackScreen(command)
   }
   if (reason) return { deny: reason }
-  if (uiSettingsCall([command, ...walk.lines], true)) return { deny: UI_SETTINGS_REASON }
+  if (uiSettingsCall([command, ...walk.lines], true) && !onlySearchedFor(command)) return { deny: UI_SETTINGS_REASON }
   const extra = extraDenyReason(cfg?.extraDeny, [command, ...walk.lines])
   return extra !== undefined ? { deny: extra } : {}
 }

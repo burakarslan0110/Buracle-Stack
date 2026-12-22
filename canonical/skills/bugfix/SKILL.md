@@ -20,7 +20,7 @@ short-description: Reproduce, root-cause, RED test, fix at the source, prove it 
 
 Own one defect from report to proven fix without a plan file. Use the `plan-build` skill instead when the user wants a reviewed plan and an approval gate before code, and the `goal-build` skill for new behavior.
 
-No plan is registered, so no stop guard holds this run open: you keep it going yourself until *Done means* is satisfied or a real blocker stops you.
+No plan is registered, so no stop guard holds this run open: you keep it going yourself until *Done means* is satisfied, the budget is used or a real blocker stops you.
 
 ## Ground rules
 
@@ -31,7 +31,8 @@ No plan is registered, so no stop guard holds this run open: you keep it going y
 5. **Proven means run.** Done requires the original symptom re-run on the real program, not only the new test passing.
 6. **The bug stays yours.** Size or difficulty never hands it to another workflow. Stop only for a real blocker, and name the step that clears it. If the investigation shows the "bug" is missing behavior or a quality gap, say so and keep going toward the end state the user asked for when it is safely inferable; ask only when the new reading needs a product decision.
 7. **Competing hypotheses run in parallel.** When the investigation leaves two or more plausible root causes, give each to a read-only lane whose job is to refute it (*Lanes*), and keep the one that survives with `file:line` evidence. The fix itself stays in your session.
-8. **Report per the *Plain language* rule,** in the user's language: the outcome first, then the failure path as a numbered list from the symptom to the root cause when the cause sits more than one call away from the symptom. No diagram in the reply.
+8. **The run has a budget** (*Budget*): two active hours, one review, one fix round and two long runs. At a limit you hand back with the open points instead of starting another round.
+9. **Report per the *Plain language* rule,** in the user's language: the outcome first, then the failure path as a numbered list from the symptom to the root cause when the cause sits more than one call away from the symptom. No diagram in the reply.
 
 ## Lanes
 
@@ -58,6 +59,22 @@ Buracle Stack shows the run live, in the workflow band above the prompt and in t
 - Start: `buracle flow start bugfix --title "<symptom>"` in Setup (harmless when a hook already started it).
 - Each phase: `buracle flow phase <id>` as its section begins, with `investigate`, `red`, `fix`, `prove`, `gate`, `finish`.
 - End: `buracle flow end --outcome done` after the report; `--outcome failed` when a blocker stops the run; `--outcome cancelled` when the user drops it.
+
+## Budget
+
+`buracle flow budget` shows what the run has used. The time you wait for the user is left out. The time you wait for a worker, a reviewer or a long command counts.
+
+Count each of these before you start it:
+
+| Command | Counts | Limit |
+|---|---|---|
+| `buracle flow budget --review` | one reviewer launch, wherever the reviewer runs: a subagent, a worker, another terminal or another model | 1 |
+| `buracle flow budget --fix-round` | one round of fixes after the review or a failed gate, with all its fixes together | 1 |
+| `buracle flow budget --long-run` | one measurement or test run of more than about ten minutes | 2 |
+
+- **At a limit** (the count is refused with exit 1, or a note says that the budget is used): finish the step in progress and start nothing new. Then hand back: what is proven (command → result), every open point, and one question with three options: one more round, accept the open points, stop. When the user wants one more round, record it with `buracle flow budget --grant` and continue.
+- **Long measurements.** Before the first one, write down the result that counts as fixed and tell the user how long the run takes. Run it in full twice: once before the fix as the baseline, once on the final code. Between them, compare attempts on a small sample that takes a few minutes. A result that misses the bar is an open point, not a reason to move the bar.
+- **More reviewers than one** run only when the user asks for them. Record one `--grant` for each extra reviewer, launch them all at once on the same diff, and fix what they find in one fix round.
 
 ## 1. Investigate
 
@@ -92,7 +109,7 @@ src/billing/total.ts:27 — sumItems loops while i < items.length - 1, so the la
 
 ## 5. Quality gate
 
-`buracle flow phase gate`, then the full suite, type check, lint and build once, the diff checks (the root-cause file is in the diff, symptom patterns are justified, `rg -n "BURACLE-DEBUG"` finds nothing), and a changes review of every proven fix: [references/prove-and-finish.md](references/prove-and-finish.md), *Quality gate*.
+`buracle flow phase gate`, then the full suite, type check, lint and build once, the diff checks (the root-cause file is in the diff, symptom patterns are justified, `rg -n "BURACLE-DEBUG"` finds nothing), and one changes review of every proven fix: [references/prove-and-finish.md](references/prove-and-finish.md), *Quality gate*.
 
 ## 6. Finish
 
@@ -100,7 +117,7 @@ src/billing/total.ts:27 — sumItems loops while i < items.length - 1, so the la
 
 ## Talking to the user
 
-Reply in the language the user writes in. Ask only where to work (Setup), for missing reproduction details, an environment blocker, a fix that needs a product decision, and the end question in Finish. `plan.questions: false` drops only the where-to-work question; the others stop the run on a real blocker or a decision that is the user's, so they stay. Use your structured-question tool with 2 to 4 concrete options, your recommendation first; if it is unavailable, ask in plain text with numbered options and end the turn.
+Reply in the language the user writes in. Ask only where to work (Setup), for missing reproduction details, an environment blocker, a fix that needs a product decision, a used budget, and the end question in Finish. `plan.questions: false` drops only the where-to-work question; the others stop the run on a real blocker or a decision that is the user's, so they stay. Use your structured-question tool with 2 to 4 concrete options, your recommendation first; if it is unavailable, ask in plain text with numbered options and end the turn.
 
 Go by the meaning of the reply, in whatever language it comes:
 

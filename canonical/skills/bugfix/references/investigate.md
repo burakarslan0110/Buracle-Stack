@@ -14,7 +14,7 @@ Load the `testing-quality` skill before you write the reproduction.
    - a CI failure: the failing job's log first (`gh run view <run-id> --log-failed` when gh is set up), then the same command locally. A local pass against a CI failure is itself a finding (environment or mocking drift), and the local output is your baseline either way.
 2. Read the complete output. The first error is usually the cause; later ones are often fallout.
 3. Save the command line; Prove re-runs it. For long output, capture it with `set -o pipefail` and `<command> 2>&1 | tee "${TMPDIR:-/tmp}/fix-<slug>.log"`, then read the file in ranges. Sweep the capture once for what sits above the failure: `rg -n -i "warn|error|exception|traceback|ignored|swallowed" "${TMPDIR:-/tmp}/fix-<slug>.log"`. One warning line often names the cause.
-4. Minimize: the smallest input and the fastest command that still fail, ideally under 30 seconds.
+4. Minimize: the smallest input and the fastest command that still fail, ideally under 30 seconds. When only a run of more than about ten minutes shows the failure, it is a long run: SKILL.md, *Budget*, says how often it may run.
 5. Flaky or timing-dependent: make it deterministic before going further (fixed seed, fake clock, forced ordering, a barrier inside a test). When it stays rare, raise its rate until it is debuggable: loop the trigger 50 to 100 times, or run copies in parallel. A 1% failure is not a reproduction.
 
 ### Cannot reproduce
@@ -50,7 +50,7 @@ Work backwards from the symptom to the place where the bad value or state is fir
 
 ### Performance regressions
 
-Value logging is the wrong tool here. Measure first: a timing harness, a profiler, or the query plan (`EXPLAIN`), giving the current time against the expected one on the same workload. Then bisect on that measurement (step 4), and fix second.
+Value logging is the wrong tool here. Measure first: a timing harness, a profiler, or the query plan (`EXPLAIN`), giving the current time against the expected one on the same workload. Then bisect on that measurement (step 4), and fix second. A measurement of more than about ten minutes runs twice in the whole bugfix (SKILL.md, *Budget*), so bisect and compare attempts on a small sample.
 
 ## Hypotheses
 

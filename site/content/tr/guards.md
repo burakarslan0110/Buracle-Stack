@@ -39,7 +39,7 @@ Bunları kendin çalıştır: bir terminalde ya da harness içinde `! <command>`
 
 ## Önce sorulanlar
 
-Geri alması zor komutlar senin yanıtını bekler (H20):
+Geri alması zor komutlar ve en büyük çalışma bütçesinin seçimi senin yanıtını bekler (H20):
 
 | Tür | Örnekler |
 |---|---|
@@ -52,6 +52,7 @@ Geri alması zor komutlar senin yanıtını bekler (H20):
 | Bu bilgisayarın dışına yayımlamak | `npm publish`, `cargo publish`, `gh release create`, `gh pr merge`, `docker push` |
 | Veri tabanı verisini silmek | `dropdb`, `prisma migrate reset`, `rails db:drop`, bir SQL istemcisinde `DROP TABLE` |
 | Bir klasör ağacını silmek | `node_modules` ya da `dist` gibi bir derleme veya önbellek klasörü olmayan bir klasör üzerinde `rm -r` |
+| En büyük çalışma boyutunu seçmek | `buracle plan set size large`, `buracle config set plan.size large` |
 
 Harness'ın bir penceresi varsa komut orada bekler. Claude Code'da Allow once, Allow for this session ya da Refuse seçeneklerinden birini seçersin. Codex yerleşik onay istemini gösterir. OpenCode TUI içinde bir pencere açar, Oh My Pi ve Pi ise bir seçim penceresi gösterir.
 

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, rmSync, statSync, unlinkSync } from
 import { join, posix } from 'node:path'
 import type { Harness } from '../core/events'
 import { HARNESSES, isHarness } from '../core/events'
-import { configDirOf, harnessProfile, processMatches } from '../core/harness/index'
+import { configDirOf, harnessesWhere, harnessProfile, processMatches } from '../core/harness/index'
 import type { SessionState } from '../core/plan/state'
 import { isPlanFinished } from '../core/plan/state'
 import type { RateWindow } from '../core/status/model'
@@ -286,8 +286,12 @@ export interface ResolvedSession { harness: Harness, sessionId: string, source: 
 
 export type AncestorProbe = () => Harness | undefined
 
+/** A running harness program: the start time tells a reused pid apart. */
+export interface HostProcess { harness: Harness, pid: number, started: string }
+
 export interface ResolveOptions {
   ancestor?: AncestorProbe
+  process?: () => HostProcess | undefined
 }
 
 const NATIVE_CLAIMS: ReadonlyArray<[string, Harness]> = HARNESSES.flatMap(h => harnessProfile(h).sessionEnv.map((name): [string, Harness] => [name, h]))
@@ -351,7 +355,9 @@ function psRow(pid: number): { ppid: number, comm: string } | undefined {
   }
 }
 
-export function nearestHarnessAncestor(env: Record<string, string | undefined> = process.env, opts: { startPid?: number, maxDepth?: number, budgetMs?: number } = {}): Harness | undefined {
+interface WalkOptions { startPid?: number, maxDepth?: number, budgetMs?: number }
+
+function nearestHarnessPid(env: Record<string, string | undefined>, opts: WalkOptions): { harness: Harness, pid: number } | undefined {
   let pid = opts.startPid ?? process.ppid
   const deadline = Date.now() + (opts.budgetMs ?? 250)
   const maxDepth = opts.maxDepth ?? 24
@@ -359,11 +365,45 @@ export function nearestHarnessAncestor(env: Record<string, string | undefined> =
     const row = psRow(pid)
     if (row === undefined) return undefined
     const h = harnessOfProcess(row.comm, pid, env)
-    if (h !== undefined) return h
+    if (h !== undefined) return { harness: h, pid }
     if (row.ppid === pid) return undefined
     pid = row.ppid
   }
   return undefined
+}
+
+export function nearestHarnessAncestor(env: Record<string, string | undefined> = process.env, opts: WalkOptions = {}): Harness | undefined {
+  return nearestHarnessPid(env, opts)?.harness
+}
+
+/** The nearest harness program this process runs under, with its start time. */
+export function nearestHarnessProcess(env: Record<string, string | undefined> = process.env, opts: WalkOptions = {}): HostProcess | undefined {
+  const at = nearestHarnessPid(env, opts)
+  if (at === undefined) return undefined
+  try {
+    const r = Bun.spawnSync(['ps', '-o', 'lstart=', '-p', String(at.pid)], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 1000, env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', LC_ALL: 'C' } })
+    const started = new TextDecoder().decode(r.stdout).trim().replace(/[^A-Za-z0-9]+/g, '-')
+    return r.exitCode === 0 && started !== '' ? { ...at, started } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const hostKey = (p: HostProcess): string => `pid-${p.pid}-${p.started}`
+
+/** A session started under this harness program (`sessionByProcess`); a later one of the same program takes its place. */
+export function recordHostSession(h: Harness, sid: string, probe: () => HostProcess | undefined = nearestHarnessProcess): boolean {
+  const p = probe()
+  return p !== undefined && p.harness === h && recordSessionAlias(h, hostKey(p), sid)
+}
+
+/** The session of the harness program this process runs under, on a host whose shell names none. */
+function hostSession(opts: ResolveOptions, env: Record<string, string | undefined>): ResolvedSession | undefined {
+  const recorded = harnessesWhere(p => p.sessionByProcess === true).filter(h => Object.keys(readSessionAliases(h)).length > 0)
+  if (recorded.length === 0) return undefined
+  const p = (opts.process ?? (() => nearestHarnessProcess(env)))()
+  const sid = p !== undefined && recorded.includes(p.harness) ? readSessionAliases(p.harness)[hostKey(p)] : undefined
+  return p !== undefined && sid !== undefined ? { harness: p.harness, sessionId: sid, source: `the ${harnessProfile(p.harness).label} process` } : undefined
 }
 
 export function sessionHarness(flags: { harness?: string }, env: Record<string, string | undefined>, opts: ResolveOptions = {}): Harness | undefined {
@@ -382,7 +422,11 @@ export function resolveSession(flags: { session?: string, harness?: string } = {
     return h === undefined ? undefined : { harness: h, sessionId: flags.session, source: '--session' }
   }
   const h = sessionHarness(flags, env, opts)
-  if (h === undefined) return undefined
-  const best = harnessSessionIds(h, env)[0]
-  return best === undefined ? undefined : { harness: h, sessionId: best.id, source: best.source }
+  const best = h !== undefined ? harnessSessionIds(h, env)[0] : undefined
+  // Ids of an outer harness are inherited, so the program this command runs under decides over them.
+  if (harnessName(flags.harness) === undefined && (h === undefined || best === undefined || harnessProfile(h).sessionByProcess !== true)) {
+    const host = hostSession(opts, env)
+    if (host !== undefined) return host
+  }
+  return h === undefined || best === undefined ? undefined : { harness: h, sessionId: best.id, source: best.source }
 }

@@ -5,7 +5,7 @@ import { CONTEXT_BUDGET_BYTES } from '../../../src/adapters/shared/pipeline/inde
 import { capabilityCard } from '../../../src/core/policy/routing'
 import { CONTINUE_MARK, BuracleRuntime, contextNote, createBuraclePlugin, REGISTRY_KEY, type PluginDeps } from '../../../src/adapters/opencode/runtime/plugin'
 import { clearRepoCache } from '../../../src/adapters/opencode/runtime/adapter-rules'
-import type { PermissionEvaluation, SessionContextEvent, ShellCreateBefore, ToolExecuteAfter } from '../../../src/adapters/opencode/runtime/types'
+import type { OpenCodeEvent, PermissionEvaluation, SessionContextEvent, ShellCreateBefore, ToolExecuteAfter } from '../../../src/adapters/opencode/runtime/types'
 import { clearPreparedWorkspaces } from '../../../src/adapters/opencode/runtime/workspace'
 import type { BuracleConfig } from '../../../src/core/config'
 import { RUNAWAY_PER_CHAIN, RUNAWAY_PER_PLAN, type SessionState } from '../../../src/core/plan/state'
@@ -175,8 +175,8 @@ describe('opencode server plugin: setup and lifecycle', () => {
   }))
 
   test('H14: a session of the memory\'s own model runner (a buracle-runner-* folder) captures nothing and is never finalized', () => withSandbox(async ({ root }) => {
-    const { rt, mem } = await runtime(root, { idleFinalizeMs: 20 })
     const runnerDir = join(root, 'buracle-runner-AbC123')
+    const { rt, mem } = await runtime(runnerDir, { idleFinalizeMs: 20 })
     await rt.handleEvent({ type: 'session.created', data: { sessionID: SID, location: { directory: runnerDir } } })
     await rt.handleEvent({ type: 'session.execution.started', data: { sessionID: SID } })
     await rt.handleEvent({ type: 'session.text.ended', data: { sessionID: SID, text: '{"summary":"s"}' } })
@@ -190,8 +190,8 @@ describe('opencode server plugin: setup and lifecycle', () => {
   }))
 
   test('a session of the memory\'s own model runner (a buracle-runner-* folder) gets no system context: no capability card, memory or workspace text', () => withSandbox(async ({ root }) => {
-    const { f, rt, mem } = await runtime(root, { memoryText: '# Buracle Stack memory' })
     const runnerDir = join(root, 'buracle-runner-QwE456')
+    const { f, rt, mem } = await runtime(runnerDir, { memoryText: '# Buracle Stack memory' })
     await rt.handleEvent({ type: 'session.created', data: { sessionID: SID, location: { directory: runnerDir } } })
     const ev: SessionContextEvent = { sessionID: SID, model: { id: 'm1', providerID: 'p' }, agent: 'buracle-memory-runner', system: [{ type: 'text', text: 'host prompt' }], messages: [], options: {}, tools: {} }
     await f.trigger('session.context', ev)
@@ -240,6 +240,31 @@ describe('opencode server plugin: setup and lifecycle', () => {
     await rt.dispose()
     expect(mem.uiCalls.filter(c => c.startsWith('started'))).toEqual([`started ${SID}`])
     expect(mem.uiCalls).toContain(`ended ${SID}`)
+  }))
+
+  // One OpenCode server loads the plugin once per open folder and hands each copy the events of all of them. With 264
+  // sessions of many folders in one process every copy answered for every session, until no process could start any more.
+  test('a plugin copy answers only for the sessions of its own folder: one start and one finalizer per session', () => withSandbox(async ({ root }) => {
+    const [a, b] = [join(root, 'a'), join(root, 'b')]
+    mkdirSync(a)
+    mkdirSync(b)
+    const copies = [await runtime(a), await runtime(b)]
+    const all = async (e: OpenCodeEvent): Promise<void> => { for (const c of copies) await c.rt.handleEvent(e) }
+    const at = { location: { directory: a } }
+    await all({ type: 'session.created', ...at, data: { sessionID: SID, ...at } })
+    // OpenCode names no folder in these.
+    await all({ type: 'session.execution.started', data: { sessionID: SID } })
+    await all({ type: 'session.text.ended', ...at, data: { sessionID: SID, text: 'done' } })
+    await all({ type: 'session.execution.succeeded', id: 'evt_1', data: { sessionID: SID } })
+    await until(() => copies[0]?.mem.uiCalls.includes(`started ${SID}`) === true)
+    expect(copies.map(c => c.mem.uiCalls.filter(x => x.startsWith('started')))).toEqual([[`started ${SID}`], []])
+    await all({ type: 'session.deleted', data: { sessionID: SID } })
+    expect(copies.map(c => c.mem.finalized)).toEqual([[SID], []])
+    // A session no copy has seen (the server restarted): the first copy that hears of its end takes it.
+    await all({ type: 'session.deleted', data: { sessionID: 'ses_earlier' } })
+    expect(copies.flatMap(c => c.mem.finalized)).toEqual([SID, 'ses_earlier'])
+    for (const c of copies) await c.rt.dispose()
+    expect(copies.flatMap(c => c.mem.finalized)).toEqual([SID, 'ses_earlier'])
   }))
 
   test('session.deleted finalizes a root session; invalid ids are ignored', () => withSandbox(async ({ root }) => {

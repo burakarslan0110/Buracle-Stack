@@ -12,7 +12,8 @@ import { GUARD_MARKERS, RUNAWAY_REASON, VERIFICATION_OFF_REASON, isResultReview,
 export interface SessionState {
   v: 1
   plan?: { path: string; slug: string; status: PlanStatus; type: PlanType; phase: 'plan'|'implement'|'verify'|'done'; registeredAt: number }
-  interaction?: { state: 'running'|'paused'; kind?: 'discussion'|'decision'|'manual'; since: number; reason?: string; answeredAt?: number }
+  /** `on: 'workers'` marks a pause that waits for lanes or workers, not for the user: the run's clock goes on. */
+  interaction?: { state: 'running'|'paused'; kind?: 'discussion'|'decision'|'manual'; since: number; reason?: string; answeredAt?: number; on?: 'workers' }
   guard: { blocksForPlan: number; blocksInChain: number; lastBlockAt?: number; ticked?: number[]; escalated?: 'plan' | 'chain'; readOnlyNoticed?: true; earlyEditNoted?: true }
   approvals?: { planApprovedAt?: number; resultApprovedAt?: number; switches?: LockedSwitches }
   reviews?: ReviewRecord[]
@@ -291,6 +292,11 @@ export function resumePlan(state: SessionState, now: number): SessionState {
   return { ...state, interaction: { state: 'running', since: now }, guard: { ...withoutNotice(withoutEscalation(cleanGuard(state))), blocksForPlan: 0, blocksInChain: 0 } }
 }
 
+/** The plan is paused until its workers report; the user is asked nothing. */
+export function waitsForWorkers(i: SessionState['interaction']): boolean {
+  return i?.state === 'paused' && i.on === 'workers'
+}
+
 export function applyIntent(state: SessionState, intent: Intent, now: number): SessionState {
   if (intent !== 'pause' && intent !== 'stop' && intent !== 'resume') return state
   const plan = state.plan
@@ -298,12 +304,13 @@ export function applyIntent(state: SessionState, intent: Intent, now: number): S
   const paused = state.interaction?.state === 'paused'
   if (intent === 'resume') {
     if (!paused) return state
+    if (waitsForWorkers(state.interaction)) return resumePlan(state, now)
     const kind = state.interaction?.kind
     if (kind === 'decision' && resumableDecision(state.interaction)) return resumePlan(state, now)
     if (kind === 'decision' || kind === 'manual') return state
     return resumePlan(state, now)
   }
-  if (paused) return state
+  if (paused && !waitsForWorkers(state.interaction)) return state
   const reason = intent === 'stop' ? 'the user asked to cancel the task (confirm before discarding anything)' : 'the user asked to stop'
   return { ...state, interaction: { state: 'paused', kind: 'discussion', since: now, reason } }
 }

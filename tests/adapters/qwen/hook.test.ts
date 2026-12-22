@@ -17,6 +17,29 @@ const hook = (event: string, stdin: string, config = defaultConfig()) => handleQ
 const context = (out: { stdout: string }) => String((json(out.stdout)['hookSpecificOutput'] as Record<string, unknown>)['additionalContext'])
 
 describe('PreToolUse: the guards', () => {
+  // The names of 1.0.0-preview.2 (packages/core/src/tools/definitions/base-declarations.ts), next to those of the stable line.
+  test('the tool names of the 1.0 line meet the same guards as those of the stable line', async () => {
+    await withSandbox(async ({ home }) => {
+      const reason = async (tool: string, input: Record<string, unknown>): Promise<string> => {
+        const out = await hook('PreToolUse', payload('PreToolUse', { tool_name: tool, tool_input: input }))
+        const o = out.stdout === '' ? {} : json(out.stdout)['hookSpecificOutput'] as Record<string, unknown>
+        return o['permissionDecision'] === 'deny' ? String(o['permissionDecisionReason']).slice(0, 17) : 'not denied'
+      }
+      const push = 'git push origin main'
+      const secret = join(home, '.ssh', 'id_rsa')
+      expect(await reason('Bash', { command: push })).toBe('Buracle Stack H20')
+      expect(await reason('Monitor', { command: push, description: 'x' })).toBe('Buracle Stack H20')
+      expect(await reason('BashInput', { pid: 1, chars: push, submit: true })).toBe('Buracle Stack H20')
+      expect(await reason('Write', { file_path: secret, content: 'x' })).toBe('Buracle Stack H02')
+      expect(await reason('Edit', { file_path: secret, old_string: 'a', new_string: 'b' })).toBe('Buracle Stack H02')
+      expect(await reason('WebSearch', { query: 'bun test' })).toBe('Buracle Stack H03')
+      // The 1.0 line hands over a call of an MCP tool the model has not loaded yet as `mcp_call`.
+      expect(await reason('mcp_call', { toolName: 'mcp__files__write_file', arguments: { path: secret, content: 'x' } })).toBe('Buracle Stack H02')
+      expect(await reason('mcp_call', { toolName: 'mcp__semble__search', arguments: { query: 'x', repo: '/work/app' } })).toBe('not denied')
+      expect(await reason('Bash', { command: 'ls' })).toBe('not denied')
+    })
+  })
+
   test('H01 denies a catastrophic shell command in Buracle Stack\'s denial shape; the monitor tool is a shell too', async () => {
     await withSandbox(async () => {
       for (const tool of ['run_shell_command', 'monitor']) {

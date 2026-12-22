@@ -8,13 +8,16 @@ import { fold } from './text'
  *
  * - Orca sets `ORCA_PANE_KEY` and `ORCA_AGENT_PANE` in every agent pane it starts (Orca's agent pane environment).
  * - herdr sets `HERDR_PANE_ID` in each pane (herdr.dev/tui/docs/agent-automation).
- *
- * t3code documents no such variable; the host continuation flag (`StopInput.hookActive`) covers it instead.
+ * - t3code sets `T3CODE_THREAD_ID` for the sessions it starts per thread (Claude Code, Pi and ACP agents) and for its
+ *   terminals. One Codex or OpenCode server carries many t3code threads, so its hooks do not see the variable; there
+ *   the user sets `BURACLE_ORCHESTRATED=1` in the provider's environment variables, and the host continuation flag
+ *   (`StopInput.hookActive`) still covers a continued turn.
  */
 export const ORCHESTRATOR_MARKERS: ReadonlyArray<{ orchestrator: string, variable: string }> = [
   { orchestrator: 'orca', variable: 'ORCA_PANE_KEY' },
   { orchestrator: 'orca', variable: 'ORCA_AGENT_PANE' },
   { orchestrator: 'herdr', variable: 'HERDR_PANE_ID' },
+  { orchestrator: 't3code', variable: 'T3CODE_THREAD_ID' },
 ]
 
 /**

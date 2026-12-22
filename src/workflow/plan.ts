@@ -4,9 +4,10 @@ import { docDirFor } from '../core/plan/doc-dirs'
 import type { PlanStatus, PlanType } from '../core/plan/format'
 import { criteriaTable, planSkeleton, validatePlan, type Finding } from '../core/plan/format'
 import type { SessionState } from '../core/plan/state'
-import { approveResult, dropResultApproval, goalVerificationOf, isPlanFinished, lockedSwitchesText, needsResultApproval, resumePlan, type LockedSwitches } from '../core/plan/state'
+import { approveResult, dropResultApproval, goalVerificationOf, isPlanFinished, lockedSwitchesText, needsResultApproval, resumePlan, waitsForWorkers, type LockedSwitches } from '../core/plan/state'
 import { nativeBinding, withoutNativeBinding } from '../core/plan/native'
 import { RESULT_REVIEW_REASON, VERIFICATION_OFF_REASON, isResultReview } from '../core/policy/intents'
+import { waitsOnWorkers } from '../core/policy/orchestrator'
 import { loadConfigSync } from '../engine/config'
 import { toplevel } from '../engine/git'
 import type { ResolvedSession } from './session-store'
@@ -19,7 +20,8 @@ import {
 } from './plan-file'
 import { syncFlowFromPlan } from './flow'
 import {
-  BUDGET_HANDBACK, TREE_CHANGED, budgetJson, budgetLines, budgetView, budgetWarnings, grantBase, loopCapReached, notePauseChange, sizeOf, BUDGETS, treeFingerprint, treeLine, treeState, updateTally,
+  BUDGET_HANDBACK, LARGE_UNCHOSEN, TREE_CHANGED, budgetJson, budgetLines, budgetView, budgetWarnings, closeRunWait, grantBase, loopCapReached, notePauseChange, readTally, sizeOf, BUDGETS,
+  treeFingerprint, treeLine, treeState, updateTally,
 } from './plan-budget'
 import { shownPath } from './plan-capture'
 import { reviewWarnings, reviewsView } from './plan-review'
@@ -78,6 +80,7 @@ function interactionView(i: Interaction | undefined): Record<string, unknown> {
   if (i.kind !== undefined) out['kind'] = i.kind
   out['since'] = i.since
   if (i.reason !== undefined) out['reason'] = i.reason
+  if (i.on !== undefined) out['on'] = i.on
   return out
 }
 
@@ -153,21 +156,27 @@ export async function planInit(o: { type?: string, title?: string, slug?: string
   return fail('exists', `50 plan files named ${created}-${baseSlug}*.md already exist in ${dir}; pass --slug`)
 }
 
-function budgetFindings(info: PlanInfo, text: string): Finding[] {
+function pausedLine(i: Interaction): string {
+  return `paused (${waitsForWorkers(i) ? 'waiting for workers' : i.kind ?? 'discussion'})${i.reason !== undefined ? `: ${i.reason}` : ''}`
+}
+
+function budgetFindings(info: PlanInfo, text: string, path: string): Finding[] {
   if (info.type === 'Plan' || info.type === undefined) return []
   const out: Finding[] = []
   if (info.frontmatter['size'] !== undefined && info.size === undefined) {
     out.push({ level: 'warning', code: 'budget-size', message: `size must be small, standard or large (got ${JSON.stringify(info.frontmatter['size'])}); set it with 'buracle plan set size <s>'` })
   }
-  const { size } = sizeOf(info)
+  const { size, unchosenLarge } = sizeOf(info, readTally(path))
+  if (unchosenLarge === true) out.push({ level: 'warning', code: 'budget-size', message: LARGE_UNCHOSEN })
   const max = BUDGETS[size].tasks
   if (info.tasks.total > max) {
-    const larger = size === 'small' ? 'standard' : size === 'standard' ? 'large' : undefined
-    out.push({ level: 'warning', code: 'budget-tasks', message: `${info.tasks.total} tasks are more than the ${max} of a ${size} run: ${larger !== undefined ? `set 'size: ${larger}' when the change is that big, or ` : ''}split the work into sequential plans` })
+    const larger = size === 'small' ? "set the size standard when the change is that big ('buracle plan set size standard'), or " : ''
+    const byUser = size === 'standard' ? " (only the user chooses the size large, so ask them when the work cannot be split: 'buracle plan set size large')" : ''
+    out.push({ level: 'warning', code: 'budget-tasks', message: `${info.tasks.total} tasks are more than the ${max} of a ${size} run: ${larger}split the work into sequential plans${byUser}` })
   }
   const waves = wavesOf(text)
   if (waves !== undefined && waves > BUDGETS[size].waves) {
-    out.push({ level: 'warning', code: 'budget-waves', message: `the Waves: line names ${waves} waves, more than the ${BUDGETS[size].waves} of a ${size} run: merge waves, set a larger size, or split the work into sequential plans` })
+    out.push({ level: 'warning', code: 'budget-waves', message: `the Waves: line names ${waves} waves, more than the ${BUDGETS[size].waves} of a ${size} run: merge waves, or split the work into sequential plans` })
   }
   return out
 }
@@ -191,7 +200,7 @@ export function planValidate(pathArg: string | undefined, strict: boolean, ctx: 
   } catch (e) {
     return fail('validator_unavailable', `the plan validator failed: ${e instanceof Error ? e.message : String(e)}`, { path })
   }
-  findings.push(...budgetFindings(r.info, r.text))
+  findings.push(...budgetFindings(r.info, r.text, path))
   const errors = findings.filter(f => f.level === 'error').length
   const warnings = findings.filter(f => f.level === 'warning').length
   const code = errors > 0 ? 1 : strict && warnings > 0 ? 2 : 0
@@ -261,6 +270,7 @@ export async function planRegister(pathArg: string | undefined, phaseArg: string
   }
   if (replaced !== undefined && replaced.status !== 'VERIFIED') warnings.push(`replaced the earlier binding ${replaced.path} (status ${replaced.status}); run 'buracle plan register ${replaced.path}' to go back to it`)
   const b = next.plan as Binding
+  closeRunWait(path, 'user', ctx.now)
   updateTally(path, ctx.now, next)
   syncFlowFromPlan(s, flowPlan(b, info), ctx.now)
   const view = planView(b, next, info)
@@ -275,7 +285,7 @@ export async function planStatus(ctx: WorkflowCtx, s: ResolvedSession): Promise<
   const interaction = interactionView(state.interaction)
   if (state.plan === undefined) {
     const lines = [`No plan is registered in the ${s.harness} session ${s.sessionId}.`]
-    if (state.interaction?.state === 'paused') lines.push(`Interaction: paused (${state.interaction.kind ?? 'discussion'})${state.interaction.reason !== undefined ? `: ${state.interaction.reason}` : ''}`)
+    if (state.interaction?.state === 'paused') lines.push(`Interaction: ${pausedLine(state.interaction)}`)
     return ok({ plan: null, status: null, phase: null, tasks: { done: 0, total: 0 }, interaction, session: sessionJson(s) }, lines)
   }
   const b = state.plan
@@ -302,7 +312,7 @@ export async function planStatus(ctx: WorkflowCtx, s: ResolvedSession): Promise<
   const lines = [
     `Plan: ${display(b.path, ctx.cwd)}${view.title !== undefined ? ` — ${view.title}` : ''}`,
     `Status: ${b.status} · phase ${b.phase} · ${b.type} · approved ${view.approved ? 'yes' : 'no'} · tasks ${tasks.done}/${tasks.total}${view.worktree ? ' · worktree' : ''}`,
-    `Interaction: ${state.interaction?.state === 'paused' ? `paused (${state.interaction.kind ?? 'discussion'})${state.interaction.reason !== undefined ? `: ${state.interaction.reason}` : ''}` : 'running'}`,
+    `Interaction: ${state.interaction?.state === 'paused' ? pausedLine(state.interaction) : 'running'}`,
   ]
   if (info !== undefined && info.tasks.open.length > 0 && info.tasks.open.length <= 12) {
     lines.push(`Open tasks: ${info.tasks.open.map(t => `${t.n}${t.title !== '' ? ` (${t.title})` : ''}`).join(', ')}`)
@@ -666,6 +676,8 @@ export async function planSet(field: string | undefined, value: string | undefin
   if (locked !== undefined) extra.push(`Locked for this run: ${lockedSwitchesText(locked)} (a later config change does not alter them).`)
   const stale = f === 'approved' && flag === true ? await reviewWarnings('approve', res.state, ctx) : []
   const budgetNotes: string[] = []
+  // The consent gate held `set size large` for the user's yes, or the user typed it: the size is their choice.
+  if (f === 'size') updateTally(b.path, ctx.now, res.state, ({ largeAt: _old, ...t }) => (size === 'large' ? { ...t, largeAt: ctx.now } : t))
   if (f === 'iterations' || f === 'rounds' || f === 'size') {
     const v = budgetView(b.path, b.type, res.info, res.state, ctx.now)
     if (f === 'size') extra.push(budgetLines(v)[0] as string)
@@ -692,7 +704,7 @@ export async function planBudget(o: { fullCheck?: boolean, grant?: boolean }, ct
   }
   if (o.grant === true) {
     const at = grantBase(budgetView(b.path, b.type, info, bp.state, ctx.now))
-    updateTally(b.path, ctx.now, bp.state, t => ({ ...t, grants: t.grants + 1, grantedAt: at }))
+    updateTally(b.path, ctx.now, bp.state, ({ noticedAt: _told, ...t }) => ({ ...t, grants: t.grants + 1, grantedAt: at }))
     done.push("Recorded the user's grant of one more round (a fix or judge round, its final full-check run, one scoped review and half the size's hours).")
   }
   const v = budgetView(b.path, b.type, info, bp.state, ctx.now)
@@ -703,14 +715,25 @@ export async function planBudget(o: { fullCheck?: boolean, grant?: boolean }, ct
 }
 
 function pauseText(i: Interaction): string {
-  return `${i.kind ?? 'discussion'}${i.reason !== undefined ? `: ${i.reason}` : ''}`
+  return `${waitsForWorkers(i) ? 'waiting for workers' : i.kind ?? 'discussion'}${i.reason !== undefined ? `: ${i.reason}` : ''}`
 }
 
-export function planPause(kindArg: string | undefined, reason: string | undefined, ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
-  const kind = (kindArg ?? 'discussion').toLowerCase() as PauseKind
-  if (!PAUSE_KINDS.includes(kind)) return fail('usage', `--kind must be one of ${PAUSE_KINDS.join(', ')} (got '${kindArg}')`)
+/** What a pause outranks: a wait for workers gives way to every pause that waits for the user. */
+function pauseRank(kind: PauseKind, workers: boolean): number {
+  return workers ? 0 : PAUSE_RANK[kind]
+}
+
+export function planPause(kindArg: string | undefined, reason: string | undefined, ctx: WorkflowCtx, s: ResolvedSession, forArg?: string): CmdResult {
+  const target = forArg?.toLowerCase()
+  if (target !== undefined && target !== 'workers' && target !== 'user') return fail('usage', `--for must be workers or user (got '${forArg}')`)
+  const asked = (kindArg ?? (target === 'workers' ? 'manual' : 'discussion')).toLowerCase() as PauseKind
+  if (!PAUSE_KINDS.includes(asked)) return fail('usage', `--kind must be one of ${PAUSE_KINDS.join(', ')} (got '${kindArg}')`)
+  if (target === 'workers' && asked === 'decision') return fail('usage', '--for workers does not go with --kind decision: a decision waits for the user')
   const given = reason?.trim()
   const trimmed = given !== undefined && given !== '' ? given : undefined
+  // A reason that names the workers says the same as the flag, so a forgotten flag does not stop the run's clock.
+  const workers = target === 'workers' || (target === undefined && asked !== 'decision' && waitsOnWorkers(trimmed))
+  const kind: PauseKind = workers ? 'manual' : asked
   const state = loadState(s.harness, s.sessionId)
   if (state.plan === undefined) {
     return ok({ ok: true, changed: false, plan: null, interaction: interactionView(state.interaction), note: 'no plan is registered; nothing to pause' },
@@ -725,26 +748,31 @@ export function planPause(kindArg: string | undefined, reason: string | undefine
   const next = updateState(s.harness, s.sessionId, st => {
     if (st.plan === undefined || isPlanFinished(st)) return st
     const cur = st.interaction
+    const i: Interaction = { state: 'paused', kind, since: ctx.now }
+    if (workers) i.on = 'workers'
+    if (trimmed !== undefined) i.reason = trimmed
     if (cur?.state === 'paused') {
       const curKind: PauseKind = cur.kind !== undefined && PAUSE_KINDS.includes(cur.kind) ? cur.kind : 'discussion'
-      if (PAUSE_RANK[curKind] > PAUSE_RANK[kind]) { kept = { i: cur, why: 'weaker' }; return st }
-      const nextReason = trimmed ?? cur.reason
-      if (curKind === kind && nextReason === cur.reason) { kept = { i: cur, why: 'same' }; return st }
-      changed = true
-      const i: Interaction = { state: 'paused', kind, since: typeof cur.since === 'number' && Number.isFinite(cur.since) ? cur.since : ctx.now }
-      if (nextReason !== undefined) i.reason = nextReason
-      return { ...st, interaction: i }
+      const curWorkers = waitsForWorkers(cur)
+      if (pauseRank(curKind, curWorkers) > pauseRank(kind, workers)) { kept = { i: cur, why: 'weaker' }; return st }
+      // A pause that replaces a wait for workers starts now: the time before it was no wait for the user.
+      if (curWorkers === workers) {
+        if (typeof cur.since === 'number' && Number.isFinite(cur.since)) i.since = cur.since
+        if (trimmed === undefined && cur.reason !== undefined) i.reason = cur.reason
+        if (curKind === kind && i.reason === cur.reason) { kept = { i: cur, why: 'same' }; return st }
+      }
     }
     changed = true
-    const i: Interaction = { state: 'paused', kind, since: ctx.now }
-    if (trimmed !== undefined) i.reason = trimmed
     return { ...st, interaction: i }
   })
   if (next.plan !== undefined) updateTally(next.plan.path, ctx.now, next)
   const i: Interaction = next.interaction ?? { state: 'running', since: ctx.now }
+  const weaker = workers ? "a wait for workers does not replace it. When that pause is settled, run 'buracle plan resume' first" : `a ${kind} pause does not replace it`
   const lines = kept !== undefined
-    ? [kept.why === 'weaker' ? `Already paused (${pauseText(kept.i)}); a ${kind} pause does not replace it.` : `Already paused (${pauseText(kept.i)}); nothing changed.`]
-    : [`Paused (${pauseText(i)})`, "The stop guard lets the turn end; run 'buracle plan resume' after the user answers."]
+    ? [kept.why === 'weaker' ? `Already paused (${pauseText(kept.i)}); ${weaker}.` : `Already paused (${pauseText(kept.i)}); nothing changed.`]
+    : [`Paused (${pauseText(i)})`, workers
+      ? "The stop guard lets the turn end while the workers run, and the run's clock goes on. Run 'buracle plan resume' when their reports are in."
+      : "The stop guard lets the turn end; run 'buracle plan resume' after the user answers."]
   return ok({ ok: true, changed, interaction: interactionView(next.interaction) }, lines)
 }
 

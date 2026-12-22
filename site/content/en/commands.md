@@ -94,7 +94,7 @@ On Linux, use `wl-paste` or `xclip -o` in place of `pbpaste`. [Tools](tools.md#m
 | `buracle skills remove <id>` | Removes a skill that `add` installed, or takes back what `share` wrote |
 | `buracle skills scan` | The skills you put into one harness's skill folder by hand: which harnesses have each one, which lack it and your earlier answer |
 | `buracle skills share <id> --dry-run` | Shows where a share would write, and writes nothing |
-| `buracle skills share <id>` | Lints and audits the skill, copies it into `~/.agents/skills` and links it from Claude Code's and AGY CLI's skill folders. Your original stays where it is |
+| `buracle skills share <id>` | Lints and audits the skill, copies it into `~/.agents/skills` and links it from Claude Code's skill folder. Your original stays where it is |
 | `buracle skills share <id> --no` | Records a no, so the skill is not offered again until it changes |
 
 In a harness, `/find-skill <need>` runs the same search, audit and install for you.
@@ -109,9 +109,42 @@ Your agents and hooks use more commands: `plan`, `flow`, `worktree`, `lanes`, `r
 |---|---|
 | `buracle plan status` | The bound plan, its phase and tasks, and the `Budget:`, `Phases:` and `Tree:` lines of its [run budget](workflows.md#run-size-and-budget) |
 | `buracle plan budget` | What the run used against the limits of its run size, and whether the tree changed since the last full-check run |
-| `buracle plan set size large` | Gives the bound plan the `large` run size and its budget |
+| `buracle plan set size large` | Gives the bound plan the `large` run size and its budget. When the agent runs it, the command waits for your yes |
+| `buracle flow budget` | What a `/bugfix` run used against [its budget](workflows.md#the-budget-of-a-bugfix) |
 | `buracle plan audit` | Compares the files the plan lists with the diff. It exits with code 2 when planned work is missing or a change was not planned |
 | `buracle lanes brief docs/plan-build/2026-11-18-saved-searches.md` | One brief per independent lane, for workers in an orchestrator or in other terminals ([orchestrators](workflows.md#orchestrators-and-several-terminals)) |
 | `buracle worktree status` | Every plan worktree of the repository |
 | `buracle worktree diff saved-searches` | The commits, files and stats of that worktree's branch against its base |
 | `buracle lsp check` | Starts each language server and runs its handshake |
+
+## Environment variables
+
+Settings live in `~/.buracle/config.yaml` (`buracle config set <key> <value>`). An environment variable changes one session, one command or one machine. A value of `1` turns a `NO_` variable on.
+
+| Variable | What it does |
+|---|---|
+| `BURACLE_HOME` | Keeps Buracle Stack's state, memory and toolchain in another folder than `~/.buracle` |
+| `BURACLE_NO_MEMORY=1` | The session gets no memory at its start and saves none |
+| `BURACLE_NO_CAPTURE=1` | The session reads the memory but nothing of it is saved |
+| `BURACLE_NO_DISTILL=1` | The memory asks no model for lasting findings when a session ends |
+| `BURACLE_NO_AUTOSTART=1` | Nothing starts in the background: no Console, no code indexing, no waiting capture |
+| `BURACLE_NO_NOTICES=1` | Hides the one-time notices of a new release |
+| `BURACLE_NO_TOOLCHAIN=1` | Installs, updates and indexes nothing with the toolchain |
+| `BURACLE_ORCHESTRATED` | Says how a session is orchestrated ([orchestrators](workflows.md#orchestrators-and-several-terminals)) |
+| `BURACLE_SESSION_ID` | The session a `buracle` command belongs to, for a script outside a harness. Set `BURACLE_HARNESS` with it |
+| `BURACLE_HARNESS` | The harness of that session: `claude`, `codex`, `opencode`, `omp`, `qwen`, `pi` or `agy` |
+| `BURACLE_LOG_LEVEL` | How much goes to `~/.buracle/logs`: `debug`, `info` (default), `warn` or `error` |
+| `BURACLE_UI_IDLE_MS` | How long an unused Console waits before it stops (30 minutes) |
+| `BURACLE_QUIET_FINALIZE_MS` | How long a session must be quiet before it is captured (10 minutes). `0` turns this capture off |
+| `BURACLE_MCP_IDLE_MS` | How long a session keeps a shared MCP server without a call (10 minutes) |
+| `BURACLE_MCP_LINGER_MS` | How long a shared MCP server runs after its last session (60 seconds) |
+| `BURACLE_LOCK_TIMEOUT_MS` | How long a worktree command waits for another one in the same repository (60 seconds) |
+| `BURACLE_HOOK_TIMEOUT_MS` | Ends every hook after this time. A guard that runs out of time denies the call |
+| `BURACLE_CORTEXDB_BIN` | Uses your own CortexDB program |
+| `BURACLE_FORCE=1` | Installs into Codex although it is running. Codex can overwrite the change |
+| `BURACLE_RUNTIME=checkout` | For work on Buracle Stack itself: `buracle install` makes the hooks run the checkout, not a frozen copy |
+| `BURACLE_CHECKOUT` | The install script puts the checkout here (`~/buracle`) |
+| `BURACLE_REPO` | The install script clones this repository |
+| `BURACLE_BRANCH` | The install script clones this branch (`main`) |
+
+The `_MS` values are in milliseconds.

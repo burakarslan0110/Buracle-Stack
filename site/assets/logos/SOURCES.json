@@ -74,7 +74,7 @@
     "monoFile": "qwen-code-mono.svg",
     "onDark": "visible but dim (#082DFF blue on near-black); use mono on very dark backgrounds",
     "oneLine": "Open-source AI coding agent for the terminal from the Qwen team.",
-    "usedFor": "Target harness: QWEN.md rules block, path rules, skills, review agents, commands, MCP servers and command hooks."
+    "usedFor": "Target harness: rules, skills, review agents, commands, MCP servers and command hooks."
   },
   {
     "id": "pi",

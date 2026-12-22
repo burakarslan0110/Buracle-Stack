@@ -1,16 +1,13 @@
 ---
 name: project-rules
 description: >-
-  Create, refresh or audit a repository's agent guidance so Claude Code, Codex, OpenCode and omp
-  follow the same verified instructions: the root AGENTS.md, optional nested AGENTS.md files for
-  subprojects, and path-scoped rules for specific file types. Discovers commands and conventions
-  from the code (package scripts, CI jobs, linter and test configs, test layout), runs commands
-  before documenting them, keeps every file short, then runs `buracle project sync` and `buracle project check`. Use when the
-  user asks to set up, write, update, slim down or check AGENTS.md, CLAUDE.md or project rules.
+  Create, refresh or audit a repository's agent guidance, so every harness follows the same
+  verified instructions: a short root AGENTS.md, nested AGENTS.md files for subprojects and
+  path-scoped rules. Commands are run before they are documented.
 when_to_use: >-
-  The repo has no agent guidance, or it is stale, bloated or contradicts the code; after tooling
-  changes such as a new package manager, test runner or linter ("write an AGENTS.md", "set up the
-  project rules", "update the instructions", "slim down the rules").
+  The user asks to set up, write, update, slim down or check AGENTS.md, CLAUDE.md or project
+  rules; the guidance is missing, stale, bloated or contradicts the code; the package manager,
+  test runner or linter changed.
 invocation: implicit
 argument-hint: "[audit | <subdirectory>]"
 mcp: [semble, codegraph, context7, web-fetch, buracle-memory]
@@ -26,14 +23,13 @@ this codebase. Every command and path in them is verified here and now.
 
 | File | Purpose | Budget |
 |---|---|---|
-| `AGENTS.md` (repo root) | Shared instructions. All four harnesses read it natively. | ≤150 lines, ≤12 KB |
+| `AGENTS.md` (repo root) | Shared instructions. Every harness reads it natively. | ≤150 lines, ≤12 KB |
 | `<subdir>/AGENTS.md` | Only for a subproject with its own commands or rules (a monorepo package). | ≤60 lines |
 | `.claude/rules/<slug>.md` | Rules for one kind of file, scoped with `paths:` globs. Claude Code loads one when it reads a matching file; the other harnesses reach it through the index in `AGENTS.md`. | ≤80 lines each |
-| `CLAUDE.md` | Only when one already exists: `@AGENTS.md` plus notes for Claude Code. Codex, OpenCode and omp read the `AGENTS.md` next to it instead, so these notes reach Claude Code alone; personal notes go into the gitignored `CLAUDE.local.md`. | ≤20 lines |
+| `CLAUDE.md` | Only when one already exists: `@AGENTS.md` plus notes for Claude Code. The other harnesses read the `AGENTS.md` next to it instead, so these notes reach Claude Code alone; personal notes go into the gitignored `CLAUDE.local.md`. | ≤20 lines |
 
-- **The index is mandatory.** Codex and OpenCode read only `AGENTS.md` files, and omp does not
-  read `.claude/rules/`. The `## Scoped rules` list in the root `AGENTS.md` is how they find path
-  rules. At each session start Buracle Stack also lists the rules the index lacks (hook H28), which is
+- **The index is mandatory.** Only Claude Code reads `.claude/rules/`. The `## Scoped rules` list in
+  the root `AGENTS.md` is how every other harness finds path rules. At each session start Buracle Stack also lists the rules the index lacks (hook H28), which is
   how gitignored private rules reach them; a tracked rule still belongs in the index.
 - **Buracle Stack keeps the links.** Hook H28 links `.agents/skills/<id>` into `.claude/skills` when a
   session starts in any harness and after an edit, so Claude Code sees project skills another
@@ -107,7 +103,7 @@ Track the phases with your todo tool.
 - Run `ls -l AGENTS.md CLAUDE.md CLAUDE.local.md .claude .claude/CLAUDE.md .claude/skills` to see which of them are
   symlinks, and `buracle project check --json` for the drift Buracle Stack already sees.
 - `buracle skills list --json` lists skills of kind `claude-only`: they live only in
-  `.claude/skills`, so Codex cannot see them. Offer `buracle project sync --adopt`, which adds a
+  `.claude/skills`, which not every harness reads (`buracle project check` names those that do not). Offer `buracle project sync --adopt`, which adds a
   local link and changes no tracked file. Ask with your structured-question tool before `--adopt --move`: it turns
   each tracked folder into a symlink that teammates without Buracle Stack and Windows checkouts without
   symlinks do not follow.

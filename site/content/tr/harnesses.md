@@ -14,13 +14,13 @@ Yedi harness'ın hepsi aynı 26 hook'u, aynı skill'leri, aynı hafızayı ve ay
 | Codex CLI | `hooks.json`, `config.toml`, bir `AGENTS.md` bloğu, exec-policy kuralları | `~/.agents/skills` | Yerel öğeler, tek satırlık bildirimler | Yok | Codex'in onay istemi |
 | OpenCode | Sunucu ve TUI eklentileri | `~/.agents/skills` | Bant, altlık | Ana ekran | TUI penceresi, soru aracı |
 | Oh My Pi | Extension'lı bir omp eklentisi | `~/.agents/skills` | Widget, panel, yerel ön ayar | Yok | omp'nin seçim penceresi |
-| Qwen Code | `~/.qwen/settings.json` içinde hook'lar ve MCP, ayrıca `~/.qwen` içinde bir `QWEN.md` bloğu, yol kuralları, inceleme ajanları ve komutlar | `~/.agents/skills` | Durum çubuğu komutu | Yükleme cümleleri | Ret, ajana ne soracağını söyler |
+| Qwen Code | `~/.qwen/settings.json` içinde hook'lar ve MCP, ayrıca `~/.qwen` içinde kurallar, inceleme ajanları ve komutlar | `~/.agents/skills` | Durum çubuğu komutu | Yükleme cümleleri | Ret, ajana ne soracağını söyler |
 | Pi | Bir extension, bir `AGENTS.md` bloğu ve `mcp.json` içinde MCP | `~/.agents/skills` | Widget bandı, altlık | Çalışma mesajı | Pi'nin seçim penceresi |
-| AGY CLI | `~/.gemini/config` içinde `hooks.json`, `mcp_config.json` ve kuralları, inceleme ajanlarıyla bir `buracle` eklentisi | AGY'nin skills klasöründe bağlantılar | Durum çubuğu komutu | Yok | Ret, ajana ne soracağını söyler |
+| AGY CLI | `~/.gemini/config` içinde `hooks.json`, `mcp_config.json` ve kuralları, inceleme ajanlarıyla bir `buracle` eklentisi | `~/.agents/skills` | Durum çubuğu komutu | Yok | Ret, ajana ne soracağını söyler |
 
 Dört kalıcı kural ve yol kuralları her harness'a gelir. Üç inceleme ajanı (plan-build-review, changes-review ve goal-build-review) ise Pi dışındaki bütün harness'lara kurulur, çünkü Pi'de alt ajan yoktur ve incelemeler ana oturumda yapılır.
 
-Buracle Stack kurulumda Claude Code, Codex ve Oh My Pi'nin yerleşik hafızasını kapatır. Böylece tek hafıza ortak beyin olur.
+Buracle Stack kurulumda Claude Code, Codex, Oh My Pi ve Qwen Code'un yerleşik hafızasını kapatır. Böylece tek hafıza ortak beyin olur.
 
 ## Komutlar
 
@@ -78,23 +78,21 @@ Bir konakta Buracle Stack'in ihtiyaç duyduğu bir şey eksikse [`src/adapters/s
 | `codex.live-exec-mask` | Codex | Çalışan bir komutun `write_stdin` yoklamaları hiçbir hook'a ulaşmaz | Tamamlanan her shell ve MCP sonucu maskelenir |
 | `codex.failed-mcp-mask` | Codex | PostToolUse yalnızca başarılı çağrıda çalışır | Başarılı her sonuç maskelenir |
 | `codex.live-panes` | Codex | Hook'lar panel, widget ya da pencere alamaz | `buracle mem status`, `buracle plan status` ve tek satırlık bildirimler (`workflow.codexNotices`) |
-| `codex.custom-status-line` | Codex | Altlık yalnızca Codex'in kendi öğelerini gösterir | Buracle Stack yerel öğeleri seçer |
+| `codex.custom-status-line` | Codex | Altlık bir komut çalıştırmıyor. 0.171'den beri bir MCP aracından satır alabiliyor, Buracle Stack bunu henüz sunmuyor | Buracle Stack yerel öğeleri seçer |
 | `codex.summary-keep-list` | Codex | Uzaktan sıkıştırma `compact_prompt` ayarını yok sayar | Devir hafızası durumu taşır |
 | `opencode.consent-dialog` | OpenCode | Pencere TUI eklentisini ister, web, masaüstü, API ve `opencode run` bu eklentiyi yüklemez | Ret, ajana `question` aracıyla sormasını söyler |
 | `opencode.approved-plan-capture` | OpenCode | Plan ajanının onay aracı ya da olayı yok | Oturum plan ajanından çıkınca taslak plan |
 | `opencode.native-plan-approval` | OpenCode | Plan ajanından çıkmak onay sayılmaz | Plan taslak olarak doldurulur, plan-build onayını sana sorar |
-| `opencode.goal-command` | OpenCode | Yerel goal komutu yok | goal-build özeti koşulu ilk cümlede söyler |
-| `opencode.quiet-stop-feedback` | OpenCode | Oturum durmadan önce çalışan bir eklenti hook'u yok | Oturum durduktan sonra sayısı sınırlı yeniden istem |
-| `opencode.stop-veto` | OpenCode | Durmak üzere olan bir oturumu tutabilen hook yok | Oturum durduktan sonra sayısı sınırlı yeniden istem |
+| `opencode.quiet-stop-feedback` | OpenCode | Oturum durmadan önce çalışan hook hâlâ deneysel, bu yüzden Buracle Stack onu kullanmıyor | Oturum durduktan sonra sayısı sınırlı yeniden istem |
+| `opencode.stop-veto` | OpenCode | Durmak üzere olan bir oturumu yalnızca o deneysel hook tutabiliyor | Oturum durduktan sonra sayısı sınırlı yeniden istem |
 | `opencode.subagent-stop-hold` | OpenCode | Alt ajan durma hook'u yok | Bir not, ajandan inceleyiciyi bir kez daha sürdürmesini ister |
 | `opencode.rate-windows` | OpenCode | Kota API'si yok, kullanım pencereleri yanıt başlıklarından gelir | Bir yanıt bu bilgiyi taşıyana kadar 5 saatlik ve 7 günlük bölümler boş kalır |
-| `omp.companion-shell` | Oh My Pi | Print modu bash'i salt okunur komutlarla sınırlayamaz | İkinci görüş yalnızca read, grep ve glob araçlarını alır |
+| `omp.companion-shell` | Oh My Pi | Buracle Stack, print modunun bash'i salt okunur komutlarla sınırlama yolunu henüz kullanmıyor | İkinci görüş yalnızca read, grep ve glob araçlarını alır |
 | `qwen.readonly-shell` | Qwen Code | Araç listeleri komut kalıbı değil araç adı alır, bu yüzden shell salt okunur komutlarla sınırlanamaz | İkinci görüş yalnızca read, grep, glob ve list araçlarını alır, inceleme ajanları da koruma hook'ları altında çalışır |
 | `agy.no-compaction-event` | AGY CLI | Sıkıştırmadan önce ya da sonra çalışan bir olay yok | Hafıza bağlamı oturum başında gelir, bağlam boyutu her model çağrısından önce izlenir |
 | `agy.commands-without-turn` | AGY CLI | Model turu açmadan çalışan özel komut yok | İş akışları `/<id>` skill'leridir, kurallar `/remember`, `/brain`, `/aside` ve `/buracle-status` için CLI karşılıklarını söyler |
-| `agy.no-subagent-result` | AGY CLI | Hook alt ajanın sonucunu görmez, bu yüzden inceleme raporu denetimi (H19) yok | İnceleme adımları raporu kendileri denetler |
+| `agy.no-subagent-result` | AGY CLI | Alt ajan sonradan ve kendi başına rapor veriyor, bu yüzden hiçbir hook inceleme raporunu görmüyor (H19) | İnceleme adımları raporu kendileri denetler |
 | `agy.no-session-end` | AGY CLI | Konuşma sonu olayı yok, yalnızca her turda bir Stop var | Her Stop bekleyen yakalamayı kurar, yakalama son turdan 10 dakika sonra çalışır |
-| `agy.no-stop-message` | AGY CLI | Stop verisinde son mesaj yok, bu yüzden koordinatörün işçilerini beklediğini söylemesi görülmez | Koordinatör, işçileri çalışırken `buracle plan pause --kind manual` ile duraklar |
 | `pi.no-subagents` | Pi | Alt ajan aracı yok, bu yüzden inceleme ajanı da yok | Ajan kurulmaz, H19 bağlanmaz, incelemeler ana oturumda yapılır |
 | `pi.no-path-rules` | Pi | Dosya yoluna bağlı kural yok | `AGENTS.md` bloğu kuralları sayar, H03 eşleşen bir dosyanın ilk düzenlemesinde ilgili kuralı verir |
 
@@ -104,6 +102,6 @@ Bu sürümlerin altında `buracle doctor` hata raporlar, kurulum da daha yeni s�
 
 | Claude Code | Codex CLI | OpenCode | Oh My Pi | Qwen Code | Pi | AGY CLI |
 |---|---|---|---|---|---|---|
-| 2.1.290 | 0.154.0 | 2.0.20 | 18.8.0 | 0.26.1 | 1.5.2 | 1.5.9 |
+| 2.1.290 | 0.173.0 | 2.0.20 | 18.8.0 | 0.26.1 | 1.5.2 | 1.5.22 |
 
 Liste [`src/engine/update/min-versions.ts`](https://github.com/burakarslan0110/Buracle-Stack/blob/main/src/engine/update/min-versions.ts) dosyasında tutulur.

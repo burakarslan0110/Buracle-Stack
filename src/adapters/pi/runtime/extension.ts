@@ -190,6 +190,13 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
     pi.on('tool_result', async (event: PiToolResultEvent, ctx: PiContext): Promise<PiToolResultPatch | undefined> => {
       try {
         const lines = await withDeadline(toolResult(event, ctx), deps.timings.toolResultMs, notes.get(event.toolCallId) ?? [])
+        // A call of a codemode script returns to the script, which reads its structured value; Pi drops that value when the
+        // content is replaced. The notes go to the script's own result, which is what the model sees.
+        const parent = event.parentToolCallId
+        if (typeof parent === 'string' && parent !== '') {
+          if (lines.length > 0) capped(notes, parent, [...(notes.get(parent) ?? []), ...lines])
+          return undefined
+        }
         // Pi has no way to add context to a call's start, so the notes of both steps ride on the result.
         return lines.length > 0 ? { content: [...(Array.isArray(event.content) ? event.content : []), { type: 'text', text: lines.join('\n\n') }] } : undefined
       } catch (e) {
@@ -394,7 +401,9 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
         if (typeof summary === 'string' && summary.trim() !== '') await spoolTo(sid, [{ ts: now, ev: 'compact', excerpt: clip(summary, 8000) }])
         const d = pipe(sid)
         const note = await d.step('H07 restore', '', () => compactRestore({ sessionId: sid, cwd: ctx.cwd, now }, d))
-        if (note.trim() !== '') pi.sendMessage({ customType: COMPACT_RESTORE_TYPE, content: note, display: false }, { deliverAs: 'nextTurn' })
+        // Pi compacts between two model calls of a run too, and the run goes on: the note has to reach the next of them.
+        const runGoesOn = event.reason !== 'manual' && ctx.isIdle?.() === false
+        if (note.trim() !== '') pi.sendMessage({ customType: COMPACT_RESTORE_TYPE, content: note, display: false }, { deliverAs: runGoesOn ? 'steer' : 'nextTurn' })
       } catch (e) {
         report('session_compact', e)
       }

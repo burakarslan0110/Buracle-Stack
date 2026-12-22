@@ -21,7 +21,7 @@ const install = async (config = defaultConfig()) => applyPlans([await adapter.in
 const uninstall = async () => applyPlans([await (adapter.uninstallPlan as NonNullable<typeof adapter.uninstallPlan>)(ctx())])
 
 describe('install into ~/.qwen/settings.json', () => {
-  test('writes the hooks and the MCP servers of canonical/ and, besides settings.json, only QWEN.md, agents, commands and rules', async () => {
+  test('writes the hooks and the MCP servers of canonical/ and, besides settings.json, only agents, commands and rules', async () => {
     await withSandbox(async ({ home }) => {
       const r = await install()
       expect(r.conflicts).toEqual([])
@@ -29,8 +29,27 @@ describe('install into ~/.qwen/settings.json', () => {
       expect(Object.keys(s.hooks ?? {})).toEqual(Object.keys(qwenHooks(canonical)))
       expect(Object.keys(s.mcpServers ?? {}).sort()).toEqual(Object.keys(qwenMcpServers(canonical, '/x/bin/buracle')).sort())
       expect(s.mcp).toBeUndefined()
-      expect(readdirSync(join(home, '.qwen')).sort()).toEqual(['QWEN.md', 'agents', 'commands', 'rules', 'settings.json'])
+      expect(readdirSync(join(home, '.qwen')).sort()).toEqual(['agents', 'commands', 'rules', 'settings.json'])
       expect(existsSync(join(home, '.agents'))).toBe(false)
+    })
+  })
+
+  // The stable line reads the `memory.*` keys, the 1.0 line the other two; both write notes of their own unless told not to.
+  test('Qwen Code\'s own memory is switched off, so the shared brain is the only one; a value the user set stays', async () => {
+    await withSandbox(async ({ home }) => {
+      await install()
+      const s = read(home)
+      expect(s['memory']).toEqual({ enableManagedAutoMemory: false, enableManagedAutoDream: false })
+      expect({ project: s['autoMemoryEnabled'], user: s['autoMemoryUserScopeEnabled'] }).toEqual({ project: false, user: false })
+      await uninstall()
+      // Nothing of the user's was in the file, so the uninstall takes all of it back.
+      expect(existsSync(settingsFile(home))).toBe(false)
+    })
+    await withSandbox(async ({ home }) => {
+      mkdirSync(join(home, '.qwen'), { recursive: true })
+      writeFileSync(settingsFile(home), '{ "memory": { "enableManagedAutoMemory": true } }')
+      expect((await install()).conflicts).toEqual([])
+      expect(read(home)['memory']).toEqual({ enableManagedAutoMemory: true, enableManagedAutoDream: false })
     })
   })
 
@@ -108,9 +127,9 @@ describe('install into ~/.qwen/settings.json', () => {
     })
   })
 
-  test('QWEN_HOME relocates the folder the install writes to', async () => {
+  test.each(['QWEN_HOME', 'QWEN_CONFIG_DIR'])('%s relocates the folder the install writes to (0.x reads the first, 1.0 the second)', async variable => {
     await withSandbox(async ({ home }) => {
-      await withEnv({ QWEN_HOME: join(home, 'elsewhere') }, async () => {
+      await withEnv({ [variable]: join(home, 'elsewhere') }, async () => {
         await install()
         expect(existsSync(join(home, 'elsewhere', 'settings.json'))).toBe(true)
         expect(existsSync(join(home, '.qwen'))).toBe(false)
@@ -127,6 +146,8 @@ describe('the extras: status line and tips', () => {
       expect(ui.statusLine.type).toBe('command')
       expect(ui.statusLine.command).toBe(STATUS_LINE_COMMAND)
       expect(isBuracleStatusLine(ui.statusLine.command)).toBe(true)
+      // The key the 1.0 line reads.
+      expect(read(home)['statusLine']).toEqual(ui.statusLine)
       expect(isBuracleStatusLine('echo hi')).toBe(false)
       expect(ui.customWittyPhrases).toEqual(qwenTipPhrases(canonical))
       expect(ui.customWittyPhrases.length).toBe((canonical.tips ?? []).length)

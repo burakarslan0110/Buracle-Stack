@@ -78,6 +78,21 @@ describe("G2: Buracle Stack's CLI and the harness CLIs cannot switch the guards 
     expect(checkEval('await fetch(`http://localhost:3000/api/${name}`)', 'js', ctx).deny).toBeUndefined()
   })
 
+  test('a text search for the address reaches nothing; a command in the same line that can send a request keeps the refusal', () => {
+    for (const cmd of [
+      "rg -n 'listen|port: 0|http://127.0.0.1:\\$|fixtures' tests -g '*.ts' | rg -v 'port: 0' | cut -c1-160 | head -20", "rg -v 'http://localhost:$X/settings' src",
+      "cd app && grep -rn '127.0.0.1:41777/api/settings' src", "git grep -n 'localhost:41777/api/settings'", "rg -n 'localhost:41777/api/settings' src && ls tests",
+    ]) expect({ cmd, reason: denied(cmd) }).toEqual({ cmd, reason: undefined })
+    for (const cmd of [
+      'rg -n x src; curl -X POST http://127.0.0.1:41777/api/settings', "grep -q x f && curl -X POST 'http://127.0.0.1:41777/api/{settings}'",
+      "rg --pre 'curl -X POST http://127.0.0.1:41777/api/settings' x", 'grep $(curl -X POST http://127.0.0.1:41777/api/settings) f',
+      'rg "$(curl -X POST http://127.0.0.1:41777/api/settings)" src', "rg -o 'http://127.0.0.1:41777/api/settings' f | xargs curl -X POST",
+      "rg -o 'http://127.0.0.1:41777/api/settings' f | while read u; do curl -X POST $u; done", "rg -o 'http://127.0.0.1:41777/api/settings' f | python3 post.py",
+      "rg x 'http://127.0.0.1:41777/api/settings'; mytool http://127.0.0.1:41777/api/settings", "rg -o 'POST /api/settings.*' f > /dev/tcp/127.0.0.1/41777",
+      "git -c core.pager='curl http://127.0.0.1:41777/api/settings' grep x", "git grep -O'curl http://127.0.0.1:41777/api/settings' x",
+    ]) expect({ cmd, reason: denied(cmd) }).toEqual({ cmd, reason: expect.stringContaining("brain web UI's settings API") })
+  })
+
   test('the denial tells the agent to have the user run it with `!`', () => {
     expect(denied('buracle uninstall --yes')).toBe("`buracle uninstall --yes` would switch off Buracle Stack's guards (it removes Buracle Stack and its guard hooks from every harness); only the user may do that, so ask them to run it themselves by typing `! buracle uninstall --yes` in the prompt.")
   })

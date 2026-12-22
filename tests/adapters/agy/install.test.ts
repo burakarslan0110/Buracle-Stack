@@ -7,6 +7,7 @@ import { defaultConfig } from '../../../src/core/config'
 import { harnessProfile } from '../../../src/core/harness/index'
 import { jsoncParse } from '../../../src/engine/merge'
 import { applyPlans } from '../../../src/engine/txn'
+import { harnessSkillLinksDir } from '../../../src/engine/update/install-core'
 import { withSandbox } from '../../helpers/sandbox'
 import { canonical, ctx } from './helpers'
 
@@ -128,8 +129,9 @@ describe('install into ~/.gemini/config', () => {
     })
   })
 
-  test('the skills are not the adapter\'s: the profile asks the shared install for a link per skill in <config>/skills', () => {
-    expect(harnessProfile('agy').skills).toMatchObject({ readsAgentsDir: false, linkDir: 'skills' })
+  test('the skills are not the adapter\'s: AGY reads the shared folder, so the install links nothing into <config>/skills', () => {
+    expect(harnessProfile('agy').skills).toMatchObject({ readsAgentsDir: true, linkDir: 'skills' })
+    expect(harnessSkillLinksDir('agy')).toBeUndefined()
     expect(harnessProfile('agy').adapterPending).toBeUndefined()
     expect(harnessProfile('agy').companionPending).toBeUndefined()
   })

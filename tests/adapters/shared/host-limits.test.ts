@@ -39,7 +39,6 @@ const FALLBACK_TESTS: Readonly<Record<string, { file: string, title: string }>> 
   'opencode.consent-dialog': { file: 'tests/adapters/parity.test.ts', title: 'the immediate consent question on all four: the Claude mod, Codex\'s own approval prompt (an execpolicy prompt rule), the OpenCode TUI and the omp TUI' },
   'opencode.approved-plan-capture': { file: 'tests/adapters/parity.test.ts', title: 'H12 saves an approved native plan on Claude Code, Codex and omp; OpenCode has no approval step, so it saves a draft (approved: false)' },
   'opencode.native-plan-approval': { file: 'tests/adapters/parity.test.ts', title: 'native plan mode (w4): every H12 path fills a prepared plan-build plan, each harness has its way into plan mode, and leaving plan mode approves the plan everywhere but OpenCode' },
-  'opencode.goal-command': { file: 'tests/adapters/parity.test.ts', title: 'goal-build\'s portable brief opens with the native /goal command on Claude Code, Codex and omp; OpenCode has none' },
   'opencode.quiet-stop-feedback': { file: 'tests/adapters/opencode/plugin.test.ts', title: 'an unfinished plan is continued with the core reason, once per stop, until the chain cap and its one escalation' },
   'opencode.stop-veto': { file: 'tests/adapters/opencode/plugin.test.ts', title: 'an unfinished plan is continued with the core reason, once per stop, until the chain cap and its one escalation' },
   'opencode.subagent-stop-hold': { file: 'tests/adapters/opencode/routing.test.ts', title: 'an invalid report asks the orchestrator to continue that reviewer once; a second one only warns; a valid one adds nothing' },
@@ -49,7 +48,6 @@ const FALLBACK_TESTS: Readonly<Record<string, { file: string, title: string }>> 
   'agy.commands-without-turn': { file: 'tests/adapters/agy/plugin.test.ts', title: 'AGY: custom commands are skills, so the always-on rules name the CLI twins of the utility commands' },
   'agy.no-subagent-result': { file: 'tests/adapters/agy/plugin.test.ts', title: 'AGY: H19 is an unsupported cell, because PostToolUse carries no subagent result' },
   'agy.no-session-end': { file: 'tests/adapters/shared/new-harness-groundwork.test.ts', title: 'AGY: PreCompact and SessionEnd are null in the event map, and the compaction hooks are unsupported cells' },
-  'agy.no-stop-message': { file: 'tests/adapters/agy/hook.test.ts', title: 'AGY: a coordinator waiting for external workers is held until it pauses with --kind manual; the paused stop goes through' },
   'pi.no-subagents': { file: 'tests/adapters/pi/rules-commands.test.ts', title: 'Pi has no review agent file: only the extension, mcp.json and AGENTS.md are written' },
   'pi.no-path-rules': { file: 'tests/adapters/pi/rules-commands.test.ts', title: 'it holds every always rule, the command line and the path rule pointer' },
   'omp.companion-shell': { file: 'tests/adapters/parity.test.ts', title: 'second opinion (plan.reviews.companion): every host can run it read-only; omp runs it without a shell, with the diff in its prompt' },
@@ -68,11 +66,12 @@ describe('host limits (PARITY-10)', () => {
   })
 
   test('the list probes read the TUI\'s tool set and slash commands', () => {
+    const slashCommands: HostProbe = { kind: 'binary-names', pattern: String.raw`slash:\{name:"([a-z][a-z0-9-]*)"`, closedBy: '^goal$', expect: ['btw'] }
     const toolSet: HostProbe = { kind: 'binary-list', pattern: String.raw`new Set\(\["shell","glob","read",([^\]]*)\]\)`, closedBy: 'todo', expect: ['edit', 'grep', 'write'] }
     expect(probeClosers('PPt=new Set(["shell","glob","read","grep","edit","write"]);', toolSet)).toEqual([])
     expect(probeMisses('PPt=new Set(["shell","glob","read","grep","edit","write"]);', toolSet)).toEqual([])
     expect(probeClosers('PPt=new Set(["shell","glob","read","grep","todo","edit"]);', toolSet)).toEqual(['todo'])
-    expect(probeClosers('slash:{name:"btw",arguments:!0} slash:{name:"goal"}', probe('opencode.goal-command'))).toEqual(['goal'])
+    expect(probeClosers('slash:{name:"btw",arguments:!0} slash:{name:"goal"}', slashCommands)).toEqual(['goal'])
   })
 
   test('the Codex plugin probe splits the field run of the plugin detail Codex reports, so it must find skills, hooks and MCP servers and flags any commands part', () => {
@@ -90,6 +89,10 @@ describe('host limits (PARITY-10)', () => {
     expect(probeClosers(CODEX_177_PLUGIN_RUN, p)).toEqual([])
     expect(probeMisses(CODEX_177_PLUGIN_RUN.replace('hooksinterface', 'interface'), p)).toEqual(['hooks'])
     expect(probeClosers(CODEX_177_PLUGIN_RUN.replace('hooksinterface', 'hookscommandsinterface'), p)).toEqual(['commands'])
+    // 0.179.0: `version` stands where `name` was; a run that starts at a bare `description` is another struct's.
+    const run179 = 'versiondescriptionskillsmcpServershooksinterfaceextensions'
+    expect(probeNames(run179, p)).toEqual(['hooks', 'mcpServers', 'skills'])
+    expect(probeNames('xdescriptionskillsmcpServershooksinterfaceextensions', p)).toEqual([])
     expect(probeMisses('ignoring hooks: x ignoring mcpServers: y', p)).toEqual(['skills', 'hooks', 'mcpServers'])
     // Names the probe does not expect stay joined with their neighbours, and a commands part still shows in that piece.
     expect(probeClosers(CODEX_PLUGIN_DETAIL.replace('hooksapps', 'hookscommandsapps'), p)).toEqual(['commandsappsappTemplates'])
@@ -152,7 +155,7 @@ describe('host limits (PARITY-10)', () => {
       const r = l.recheck ?? ''
       expect({ id: l.id, dated: /\b20\d\d-\d\d-\d\d\b/.test(r), sourced: /https?:\/\/\S+|\b[\w/-]+\.(?:rs|ts|md|mdx)\b/.test(r) }).toEqual({ id: l.id, dated: true, sourced: true })
     }
-    expect(HOST_LIMITS.filter(l => l.kind !== 'native')).toHaveLength(26)
+    expect(HOST_LIMITS.filter(l => l.kind !== 'native')).toHaveLength(24)
   })
 
   test('every limit and partial record names the test that proves its fallback, and that file holds the test', () => {

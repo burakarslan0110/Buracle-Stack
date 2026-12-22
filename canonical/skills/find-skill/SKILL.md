@@ -1,17 +1,13 @@
 ---
 name: find-skill
 description: >-
-  Find an agent skill for a need and install it for every harness in a few calls. `buracle skills
-  find <need>` is one command that shows the installed and shipped skills that already match, then
-  the skills.sh registry's candidates with description, license, freshness, tool grants and risk
-  ratings; `buracle skills add --dry-run` audits the pick (scripts, allowed-tools, suspicious
-  lines) and `buracle skills add` installs it into ~/.agents/skills (Codex, OpenCode, Oh My Pi)
-  and links it into ~/.claude/skills (Claude Code). Also updates and removes installed skills.
+  Find an agent skill for a need, audit it and install it for every harness; also update and
+  remove installed skills. `buracle skills find <need>` searches the installed skills and the
+  skills.sh registry, and nothing is installed before its SKILL.md and scripts were read.
 when_to_use: >-
-  "is there a skill for X", "find a skill that does X", "install the X skill", "add a skill for
-  X", a recurring task that no skill in `buracle skills list` covers, "update my skills", "remove
-  the X skill"; for "share the X skill with my other agents" point the user to the share-skill
-  command.
+  "is there a skill for X", "find a skill that does X", "install the X skill", "update my
+  skills", "remove the X skill", or a recurring task that no installed skill covers. To share a
+  skill with other harnesses, point the user to the share-skill command.
 invocation: implicit
 argument-hint: "<what the skill should do | owner/repo[/path] | skill id>"
 mcp: [buracle-memory, web-search, grep]
@@ -22,7 +18,7 @@ short-description: Find a skill for a need and install it for every harness
 
 A skill is a folder with a `SKILL.md` (the Agent Skills format every harness reads). Thousands
 are public. This skill finds the right one with one search command, checks it with one dry run,
-and installs it once for all four harnesses. The common case is five tool calls: find, dry-run,
+and installs it once for every harness. The common case is five tool calls: find, dry-run,
 read, add, remember. Nothing from a skill runs during the search or the install; you read it first.
 
 ## Rules
@@ -92,12 +88,11 @@ the user cares about (license, a paid API, a heavy toolchain). Otherwise choose.
 1. The same line without `--dry-run`: `buracle skills add <owner/repo> --skill <id>`. `--id`
    renames a skill whose id clashes with one of Buracle Stack's own (the command refuses to replace
    those).
-2. The folder is `~/.agents/skills/<id>` for Codex, OpenCode and Oh My Pi, and
-   `~/.claude/skills/<id>` links to it for Claude Code. OpenCode and Oh My Pi see the same skill
-   through both folders and keep one copy; that is harmless.
-3. Tell the user: the skill id, the source and commit, how each harness starts it (Claude Code and
-   OpenCode `/<id>`, Codex `$<id>`, Oh My Pi `/skill:<id>`), that a running session sees it after
-   a restart, and the audit warnings that stand (scripts to trust, tools it may use).
+2. The folder is `~/.agents/skills/<id>`. Claude Code does not read that folder, so it gets a
+   link in `~/.claude/skills`; the command prints it. A harness that sees the skill through two
+   folders keeps one copy; that is harmless.
+3. Tell the user: the skill id, the source and commit, how the harnesses start it (`/<id>`, in Codex
+   `$<id>`, in Oh My Pi and Pi `/skill:<id>`), that a running session sees it after a restart, and the audit warnings that stand (scripts to trust, tools it may use).
 4. Write one `reference` memory with `memory_write` (`layer: person`, or `project` when the skill
    only serves this repository): the id, the source, what it is for, the audit result, the commit.
 
@@ -105,7 +100,7 @@ the user cares about (license, a paid API, a heavy toolchain). Otherwise choose.
 
 - `buracle skills update` re-fetches every git source and reinstalls what changed upstream; a copy
   with local edits is kept unless `--force`. Run it when the user asks, or when a skill misbehaves.
-- `buracle skills remove <id>` removes a skill Buracle Stack installed, with its Claude Code link.
+- `buracle skills remove <id>` removes a skill Buracle Stack installed, with its links.
 - A skill that belongs in the Buracle Stack repository itself (the user wants to edit and version it) is
   a job for the `new-skill` skill after it is installed: copy, then adapt.
 

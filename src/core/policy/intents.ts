@@ -13,12 +13,34 @@ export function isGuardContinuation(text: string): boolean {
 // Text a harness injects as a user turn: Claude Code's notifications and skill loads, and another session's or a lane's
 // message (SendMessage, agent teams), which it frames as "Another Claude session sent a message:" / "A peer session sent a
 // message while you were working:" around a <cross-session-message>, <agent-message> or <teammate-message> block.
-const HARNESS_TEXT = /^(?:<(?:task-notification|system-reminder|local-command|bash-|command-|cross-session-message|agent-message|teammate-message)|Base directory for this skill:|(?:Another Claude|A peer) session sent a message(?: while you were working)?:)/i
+const HARNESS_TEXT = /^(?:<(?:system-reminder|local-command|bash-|command-)|Base directory for this skill:)/i
+
+// Text that wakes a session because something happened outside it: a background task ended, or another session, a lane
+// or an orchestrator wrote. None of it is the user's, so it carries no intent, no approval and no consent.
+// - Orca types a line that names its `orchestration check` command, tells a finished worker about new mail, or hands a
+//   chat session the whole message under a ruled `From:` header.
+// - t3code reports finished delegated tasks and marks what another thread, a schedule or its tools sent.
+const WORK_WAKE = new RegExp(`^(?:${[
+  String.raw`<(?:task-notification|cross-session-message|agent-message|teammate-message)`,
+  String.raw`(?:Another Claude|A peer) session sent a message(?: while you were working)?:`,
+  String.raw`You have \d+ orchestration messages?(?: \([^\n]{1,400}?\))?\. Run \x60[^\x60\n]{1,200} orchestration check\b`,
+  String.raw`You have \d+ new orchestration messages?(?: \([^\n]{1,400}?\))? after delivery \S+, which you have not acknowledged\.`,
+  String.raw`You have new orchestration messages\. (?:Read them with the \x60check\x60 command above|They arrive next, one at a time)`,
+  String.raw`\u2500{4} From: [^\n]{1,400} \([a-z_]+\) \u2500{4}(?:\n|$)`,
+  String.raw`Delegated task finished\. Read the result with task_status \{`,
+  String.raw`Delegated tasks finished\. Call task_status once per taskId in \[`,
+  String.raw`\[T3 Code: [^\n]{1,600}?\bnot (?:from )?the user\b[^\]\n]{0,80}\]`,
+].join('|')})`, 'i')
+
+/** Finished work, another agent or an orchestrator wrote this prompt, not the user. */
+export function isWorkWake(text: string): boolean {
+  return typeof text === 'string' && WORK_WAKE.test(text.trim())
+}
 
 export function isUserText(text: string): boolean {
   if (typeof text !== 'string') return false
   const trimmed = text.trim()
-  return trimmed !== '' && !isGuardContinuation(trimmed) && !HARNESS_TEXT.test(trimmed)
+  return trimmed !== '' && !isGuardContinuation(trimmed) && !HARNESS_TEXT.test(trimmed) && !WORK_WAKE.test(trimmed)
 }
 
 type Control = 'pause' | 'resume' | 'stop'
@@ -84,7 +106,7 @@ export const CONTROL_GUIDANCE = {
   resultApproved: 'Buracle Stack: the user approved the verified result, so Buracle Stack recorded the approval (`buracle plan approve-result`) and resumed the plan. Do the worktree merge if the run has one, then finish with `buracle plan verify`.',
 } as const
 
-export interface HeldInteraction { state: 'running' | 'paused'; kind?: 'discussion' | 'decision' | 'manual'; reason?: string }
+export interface HeldInteraction { state: 'running' | 'paused'; kind?: 'discussion' | 'decision' | 'manual'; reason?: string; on?: 'workers' }
 
 function decisionAbout(i: HeldInteraction | undefined, prefix: string): boolean {
   return i?.state === 'paused' && i.kind === 'decision' && typeof i.reason === 'string' && i.reason.trim().toLowerCase().startsWith(prefix)
@@ -137,6 +159,7 @@ const REVIEW_RULE = 'Only an explicit approval of this result counts: then run `
 
 function heldResume(i: HeldInteraction): string | undefined {
   if (i.state !== 'paused') return undefined
+  if (i.on === 'workers') return `Buracle Stack: the user said to continue while the plan waited for its workers${quoted(i.reason)}, so the plan is resumed. Check which reports are in and go on with what they allow; when nothing can go on without them, pause for them again (\`buracle plan pause --for workers\`).`
   if (i.kind === 'manual') return `Buracle Stack: the user said to continue, but the plan stays paused on a manual step${quoted(i.reason)}. Check that the step is done (ask if you cannot tell), verify its result, then run \`buracle plan resume\` and continue.`
   if (i.kind !== 'decision') return undefined
   if (isRunawayDecision(i)) return RUNAWAY_RESUME
@@ -173,6 +196,7 @@ export function isManualDone(text: string): boolean {
 
 export function pausedReply(i: HeldInteraction | undefined, text: string): string | undefined {
   if (i === undefined || i.state !== 'paused') return undefined
+  if (i.on === 'workers') return `Buracle Stack: the plan waits for its workers${quoted(i.reason)}. Answer the user; the wait goes on, and \`buracle plan resume\` ends it once the reports are in.`
   if (i.kind === 'manual') {
     return isManualDone(text)
       ? `Buracle Stack: the user reports the manual step${quoted(i.reason)} done. Check its result, then run \`buracle plan resume\` and continue.`

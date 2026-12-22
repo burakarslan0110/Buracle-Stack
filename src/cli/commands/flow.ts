@@ -1,14 +1,16 @@
+import { FLOW_BUDGETS } from '../../core/flow/budget'
 import { FLOW_CATALOG, FLOW_WORKFLOWS } from '../../core/flow/catalog'
-import { parseCommandArgs, strFlag, type FlagKind } from '../../workflow/args'
-import { flowEndCmd, flowPhaseCmd, flowStartCmd, flowStepCmd } from '../../workflow/flow'
+import { boolFlag, parseCommandArgs, strFlag, type FlagKind } from '../../workflow/args'
+import { FLOW_COUNT_FLAGS, flowBudgetCmd, flowEndCmd, flowPhaseCmd, flowStartCmd, flowStepCmd } from '../../workflow/flow'
 import { emit, isResult, needSession, processCtx, usageError, warnCwdGone, type CmdResult, type WorkflowCtx } from '../../workflow/result'
 import type { CommandIO } from '../router'
 
 export const name = 'flow'
-export const summary = 'Record the progress of a running workflow (start, phase, step, end)'
+export const summary = 'Record the progress of a running workflow (start, phase, step, budget, end)'
 export const usage = `Usage: buracle flow start <workflow> [--title "<t>"] [--json]
        buracle flow phase <phase> [--note "<text>"] [--json]
        buracle flow step "<text>" [--done <n>] [--total <m>] [--json]
+       buracle flow budget [--review | --fix-round | --long-run | --grant] [--json]
        buracle flow end [--outcome done|failed|cancelled] [--json]
 
   start   the workflow begins (idempotent while it is the one running; a workflow the
@@ -17,6 +19,14 @@ export const usage = `Usage: buracle flow start <workflow> [--title "<t>"] [--js
   phase   the running workflow enters a phase (a catalogued workflow takes only its
           own phase ids, below; any other workflow takes any kebab-case id)
   step    what it is doing now, with an optional count (--done 2 --total 5)
+  budget  what a workflow without a plan file has used of its budget. --review counts a
+          reviewer launch, wherever the reviewer runs; --fix-round a round of fixes after
+          the review or a failed final check; --long-run a measurement or test run of
+          more than about ten minutes: run it before the work starts, and only when it
+          is counted. A count past the limit is refused (exit 1): hand back to the user.
+          --grant records one more round the user agreed to. Active time leaves out the
+          time the run waited for the user; a wait for workers counts.
+${Object.entries(FLOW_BUDGETS).map(([id, b]) => `          ${id}: ${b.hours} hours, ${b.reviews} review, ${b.fixRounds} fix round, ${b.longRuns} long runs`).join('\n')}
   end     the running workflow ended (default outcome: done)
 
 Phases of the catalogued workflows:
@@ -26,13 +36,15 @@ Session (every subcommand): --session <id> wins (harness from --harness or the e
 otherwise the ids each harness sets, as for 'buracle plan'. The writers exit 2 without a
 session. The record: ~/.buracle/sessions/<harness>/<session>/flow.json.
 
-Exit codes: 0 ok · 1 error (usage, nothing running for phase/step) · 2 no session.`
+Exit codes: 0 ok · 1 error (usage, nothing running for phase, step or budget,
+a spent budget) · 2 no session.`
 
 const SESSION: Record<string, FlagKind> = { session: 'string', harness: 'string' }
 const SPECS: Record<string, Record<string, FlagKind>> = {
   start: { title: 'string', ...SESSION },
   phase: { note: 'string', ...SESSION },
   step: { done: 'string', total: 'string', ...SESSION },
+  budget: { review: 'bool', 'fix-round': 'bool', 'long-run': 'bool', grant: 'bool', ...SESSION },
   end: { outcome: 'string', ...SESSION },
 }
 const ALL: Record<string, FlagKind> = Object.assign({}, ...Object.values(SPECS)) as Record<string, FlagKind>
@@ -80,6 +92,12 @@ export async function runFlow(argv: string[], io: CommandIO, ctx: WorkflowCtx): 
       if (done !== undefined) o.done = done
       if (total !== undefined) o.total = total
       return out(flowStepCmd(o, ctx, s))
+    }
+    case 'budget': {
+      const asked = [...Object.keys(FLOW_COUNT_FLAGS), 'grant'].filter(f => boolFlag(flags, f) === true)
+      if (asked.length > 1) return out(usageError(usage, [`give one of ${asked.map(f => `--${f}`).join(', ')} at a time`]))
+      const count = asked[0] !== undefined ? FLOW_COUNT_FLAGS[asked[0]] : undefined
+      return out(flowBudgetCmd({ ...(count !== undefined ? { count } : {}), grant: asked[0] === 'grant' }, ctx, s))
     }
     default: {
       const outcome = strFlag(flags, 'outcome')

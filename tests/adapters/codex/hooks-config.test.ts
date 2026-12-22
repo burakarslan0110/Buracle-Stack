@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  buracleHooksFile, CODEX_HOOK_EVENTS, duplicateBuracleHandlers, findBuracleHandlers, HOOK_COMMAND_PREFIX, HOOK_GROUP_IDENTITY, hookCommand, hookTrustHash, hookTrustKey, isBuracleCommand,
+  buracleHookGroups, buracleHooksFile, CODEX_HOOK_EVENTS, duplicateBuracleHandlers, findBuracleHandlers, HOOK_COMMAND_PREFIX, HOOK_GROUP_IDENTITY, hookCommand, hookTrustHash, hookTrustKey, isBuracleCommand,
   LEGACY_HOOK_COMMAND_PREFIXES, POST_ANSWER_MATCHER, POST_CAPTURE_MATCHER, POST_MASK_HANDLER, POST_MASK_MATCHER, PRE_TOOL_MATCHER,
 } from '../../../src/adapters/codex/hooks-config'
 
@@ -49,6 +49,14 @@ describe('trust identity (matches Codex 0.161.0)', () => {
       .toBe('sha256:10d5f0c710adb08a62a307365e25552668e13e147dfcf1f841b97392ec190ae2')
     expect(hookTrustHash('PostToolUse', { matcher: 'Bash' }, { type: 'command', command: 'echo post', timeout: 10, async: true, statusMessage: 'Buracle: x' }))
       .toBe('sha256:6fbc1c79a0447b08233c0380f9cd109ea977768cf56da5efffb30c1e397500a7')
+  })
+
+  test('the guard refuses the call when it cannot run (`onFailure`), and the key is part of the identity Codex hashes', () => {
+    const guard = buracleHookGroups().PreToolUse[0]?.hooks[0]
+    expect(guard?.onFailure).toBe('block')
+    const { onFailure: _, ...plain } = guard as NonNullable<typeof guard>
+    expect(hookTrustHash('PreToolUse', {}, { ...guard })).not.toBe(hookTrustHash('PreToolUse', {}, plain))
+    for (const [event, groups] of Object.entries(buracleHookGroups())) if (event !== 'PreToolUse') expect(JSON.stringify(groups)).not.toContain('onFailure')
   })
 
   test('normalisation: default and clamped timeouts, default context limit dropped', () => {

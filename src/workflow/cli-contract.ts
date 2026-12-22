@@ -18,7 +18,7 @@ export const SKILL_COMMANDS: Readonly<Record<string, CommandSpec>> = {
   rules: { subs: ['lint'] },
   mem: { subs: ['search', 'get', 'write', 'update', 'remember', 'status', 'context', 'capture', 'finalize', 'doctor', 'ui', 'backup', 'restore'] },
   usage: { subs: null },
-  flow: { subs: ['start', 'phase', 'step', 'end'] },
+  flow: { subs: ['start', 'phase', 'step', 'budget', 'end'] },
   index: { subs: ['ensure', 'status'] },
   config: { subs: ['get'] },
   doctor: { subs: 'any', ops: true },

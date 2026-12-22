@@ -587,7 +587,7 @@ const FEATURES: Readonly<Record<'consentDialog' | 'readOnlyStartNotice' | 'early
   pathRules: { claude: true, codex: true, opencode: true, omp: true },
   rateWindows: { claude: true, codex: true, opencode: true, omp: true },
   todoHandoff: { claude: true, codex: true, opencode: true, omp: true },
-  goalCommand: { claude: true, codex: true, opencode: false, omp: true },
+  goalCommand: { claude: true, codex: true, opencode: true, omp: true },
   projectRuleList: { claude: false, codex: true, opencode: true, omp: true },
   claudeOnlySkillList: { claude: false, codex: true, opencode: false, omp: false },
   laneGuard: { claude: true, codex: true, opencode: true, omp: true },
@@ -907,7 +907,7 @@ describe('parity: the harness feature matrix (README, DESIGN §4.5)', () => {
     expectCaveatsInRepo('summaryKeepList')
   })
 
-  test('goal-build\'s portable brief opens with the native /goal command on Claude Code, Codex and omp; OpenCode has none', async () => {
+  test('goal-build\'s portable brief opens with the native /goal command on every harness of the matrix', async () => {
     const { agentsSkills } = await built()
     // One text for every harness: the line names the harnesses that have a goal command.
     const line = file(agentsSkills, 'goal-build/references/verify-and-handback.md').split('\n').find(l => l.includes('has a goal command (')) ?? ''

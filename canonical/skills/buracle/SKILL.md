@@ -1,16 +1,13 @@
 ---
 name: buracle
 description: >-
-  How to use the `buracle` helper CLI that Buracle Stack workflows call instead of ad-hoc shell: plan
-  state and the stop guard (`buracle plan …`, with `plan pause` as the only escape hatch),
-  isolated worktrees, review diff scope, usage limits, memory CLI twins, workflow
-  progress, code indexes, project sync, skill and rule lint, and `buracle doctor` for health checks.
-  Covers JSON output, exit codes (0 ok, 1 error, 2 needs user action) and session resolution. Use
-  whenever a step needs one of these commands, when a buracle command fails, or when the stop guard
-  keeps your turn going.
+  How to use the `buracle` helper CLI that the workflows call instead of ad-hoc shell: plan state
+  and the stop guard, worktrees, review scope, lanes, usage limits, code indexes, project sync and
+  `buracle doctor`, with JSON output and exit codes.
 when_to_use: >-
-  Creating, registering or moving a plan; pausing to ask the user; creating or merging a worktree;
-  computing a review diff; checking rate-limit headroom; diagnosing Buracle Stack.
+  A step needs a buracle command or one failed; the stop guard keeps your turn going; registering,
+  moving or pausing a plan; creating or merging a worktree; launching parallel lanes; diagnosing
+  Buracle Stack.
 invocation: implicit
 user-invocable: false
 mcp: []
@@ -40,7 +37,8 @@ never edit its state files by hand.
 The session comes from `--session <id>` (with `--harness <h>`), else from the ids your harness puts
 into your shell: `BURACLE_SESSION_ID` with `BURACLE_HARNESS`, `CLAUDE_CODE_SESSION_ID`,
 `CODEX_SESSION_ID` or `CODEX_THREAD_ID` (a Codex subagent resolves to its parent run's session),
-`OPENCODE_SESSION_ID`, `OMP_SESSION_ID`. When one harness was started from another's shell, both
+`OPENCODE_SESSION_ID`, `OMP_SESSION_ID`, `QWEN_CODE_SESSION_ID`, `PI_SESSION_ID`,
+`ANTIGRAVITY_CONVERSATION_ID`. When one harness was started from another's shell, both
 sets of ids are present and the harness process you run under decides. Normally pass neither flag.
 
 The `plan` subcommands that read or change this session's binding (`register`, `prepare-native`, `status`, `set`,
@@ -61,14 +59,16 @@ protecting this run, and suggest `buracle doctor`.
 | Where am I? (also after a compaction) | `buracle plan status --json` → `{plan, phase, status, tasks: {done, total}, interaction}` |
 | Move the plan along | `buracle plan set status <S>`, `buracle plan set phase <p>`, `buracle plan set approved true` |
 | Raise the iteration or round counter | `buracle plan set iterations <n>` (Feature, Bugfix) or `buracle plan set rounds <n>` (Build) |
+| You wait for lanes or workers, not for the user | `buracle plan pause --for workers --reason "<which lanes>"`, and `buracle plan resume` when their reports are in |
 | You need a real decision from the user | `buracle plan pause --kind decision --reason "<question>"`, then ask |
 | The user answered, or said "continue" after a stop | `buracle plan resume` (a bare "continue" answers no open decision or manual step: ask again; it does answer the runaway question, a goal-build hand-back and the model-switch pause) |
-| A reviewer runs in the background, or its report was triaged | `buracle plan review start --role plan\|changes\|goal --handle <id>`, then `buracle plan review done --role <r> --verdict <v>` |
+| You launched a reviewer (anywhere: a subagent, a worker, another model), or its report was triaged | `buracle plan review start --role plan\|changes\|goal --handle <id>` (`--also` beside another one of the role), then `buracle plan review done --role <r> --verdict <v>` |
 | Planned work against the actual diff (end of implement, start of verify) | `buracle plan audit [<path>] --json` (exit 2 on warnings: planned work missing, unplanned changes, open Inventory rows) |
 | The user pinned notes in the review page (before an approval, before finishing a change) | `buracle plan notes [<path>] [--kind plan\|code] --json`, then `buracle plan notes [<path>] --done <id>[,<id>]` for the ones you applied (no notes is never an approval) |
 | All tasks implemented | `buracle plan complete` |
 | The user approved the verified result | `buracle plan approve-result` |
 | Verification passed, with evidence | `buracle plan verify` |
+| What a run has used of its budget | `buracle plan budget` (plan-build, goal-build), `buracle flow budget` (bugfix) |
 | Abandon the plan in this session | `buracle plan unregister` (the file stays) |
 | Isolated branch for a plan | `buracle worktree detect --json`, else `buracle worktree create <slug> [--prefix plan-build\|goal-build\|bugfix] --json` |
 | A new branch in this checkout instead of a worktree | `buracle worktree branch <slug> [--prefix plan-build\|goal-build\|bugfix] --json` (records its base for the review) |

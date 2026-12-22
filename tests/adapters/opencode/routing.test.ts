@@ -348,7 +348,7 @@ describe('H24 usage ledger: reminders and the deny-once gates (reported as H03)'
     const dev = join(root, 'dev')
     const alpha = join(dev, 'alpha')
     mkdirSync(join(alpha, 'vendor'), { recursive: true })
-    const { f, rt } = await runtime(root, { workspace: async cwd => info(cwd, { children: [alpha, join(dev, 'beta')] }) })
+    const { f, rt } = await runtime(dev, { workspace: async cwd => info(cwd, { children: [alpha, join(dev, 'beta')] }) })
     await rt.handleEvent({ type: 'session.created', data: { sessionID: SID, location: { directory: dev } } })
     await rt.idle()
     let n = 0
@@ -567,7 +567,7 @@ describe('H21 workspace.prepare: per session, throttled per directory', () => {
   test('a new root session prepares its directory once (a second session there reuses it); the lines are in every request', () => withSandbox(async ({ root }) => {
     const project = join(root, 'proj')
     const calls: string[] = []
-    const { f, rt } = await runtime(root, { workspace: async cwd => { calls.push(cwd); return info(cwd, { root: project, index: { codegraph: { state: 'ready' }, semble: { state: 'ready' } } }) } })
+    const { f, rt } = await runtime(project, { workspace: async cwd => { calls.push(cwd); return info(cwd, { root: project, index: { codegraph: { state: 'ready' }, semble: { state: 'ready' } } }) } })
     await rt.handleEvent({ type: 'session.created', data: { sessionID: SID, location: { directory: project } } })
     await rt.handleEvent({ type: 'session.created', data: { sessionID: 'ses_route03', location: { directory: project } } })
     await rt.idle()
@@ -580,7 +580,7 @@ describe('H21 workspace.prepare: per session, throttled per directory', () => {
   test('a codegraph index that became ready since the session started is mentioned on the next prompt', () => withSandbox(async ({ root }) => {
     const project = join(root, 'proj')
     mkdirSync(join(project, '.codegraph'), { recursive: true })
-    const { f, rt } = await runtime(root, { workspace: async cwd => info(cwd, { root: canonicalDir(project), index: { codegraph: { state: 'building', since: Date.now() }, semble: { state: 'off' } } }) })
+    const { f, rt } = await runtime(project, { workspace: async cwd => info(cwd, { root: canonicalDir(project), index: { codegraph: { state: 'building', since: Date.now() }, semble: { state: 'off' } } }) })
     await rt.handleEvent({ type: 'session.created', data: { sessionID: SID, location: { directory: project } } })
     await rt.idle()
     writeFileSync(join(project, '.codegraph', 'codegraph.db'), '')

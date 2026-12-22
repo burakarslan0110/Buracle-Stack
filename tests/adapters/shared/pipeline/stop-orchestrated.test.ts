@@ -18,7 +18,7 @@ async function stopOn(h: Harness, env: Record<string, string | undefined>, over:
   return stop({ harness: h, sessionId: SID, cwd: '/work/app', now: NOW, ...over }, d)
 }
 
-const MARKERS = ['ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'HERDR_PANE_ID'] as const
+const MARKERS = ['ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'HERDR_PANE_ID', 'T3CODE_THREAD_ID'] as const
 
 describe('stop: no forced round under an orchestrator or a host continuation (H23)', () => {
   for (const h of HARNESSES) {
@@ -45,5 +45,6 @@ describe('stop: no forced round under an orchestrator or a host continuation (H2
     expect(orchestratedSession({ ORCA_PANE_KEY: 'k' })).toBe('orca')
     expect(orchestratedSession({ ORCA_AGENT_PANE: '1' })).toBe('orca')
     expect(orchestratedSession({ HERDR_PANE_ID: 'p' })).toBe('herdr')
+    expect(orchestratedSession({ T3CODE_THREAD_ID: 't' })).toBe('t3code')
   })
 })

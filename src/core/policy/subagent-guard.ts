@@ -6,7 +6,8 @@ export const SUBAGENT_PLAN_COMMANDS: readonly string[] = ['pause', 'resume', 'se
 export const SUBAGENT_FLOW_COMMANDS: readonly string[] = ['start', 'phase', 'end']
 export const SUBAGENT_WORKTREE_COMMANDS: readonly string[] = ['cleanup']
 
-const SUBAGENT_VALUE_FLAGS: readonly string[] = ['session', 'harness', 'kind', 'reason', 'phase', 'base', 'prefix', 'slug', 'type', 'title', 'dir', 'outcome', 'note', 'done', 'total', 'role', 'handle', 'provider', 'verdict', 'on', 'input', 'goal', 'timeout-min', 'wait', 'job']
+const BUDGET_FLAGS: readonly string[] = ['--full-check', '--review', '--fix-round', '--long-run', '--grant']
+const SUBAGENT_VALUE_FLAGS: readonly string[] = ['session', 'harness', 'kind', 'reason', 'phase', 'base', 'prefix', 'slug', 'type', 'title', 'dir', 'outcome', 'note', 'done', 'total', 'role', 'handle', 'provider', 'verdict', 'on', 'input', 'goal', 'timeout-min', 'wait', 'job', 'for']
 const MENTIONS_BURACLE = /buracle|src\/cli\/main\.ts|bin\/buracle/
 
 function positionals(args: readonly string[]): string[] {
@@ -27,8 +28,11 @@ function userApproval(sub: string, rest: readonly string[]): boolean {
 function stateCommand(args: readonly string[]): string | undefined {
   const [group, sub, ...rest] = positionals(args)
   if (sub === undefined) return undefined
-  // `plan budget` reads the run budget; with --full-check it records a full-suite run in the lead's tally.
-  if (group === 'plan' && sub === 'budget') return args.some(a => a === '--full-check' || a.startsWith('--full-check=')) ? 'buracle plan budget --full-check' : undefined
+  // `plan budget` and `flow budget` read a budget; with one of these flags they change what the lead's run has used.
+  if ((group === 'plan' || group === 'flow') && sub === 'budget') {
+    const flag = BUDGET_FLAGS.find(f => args.some(a => a === f || a.startsWith(`${f}=`)))
+    return flag !== undefined ? `buracle ${group} budget ${flag}` : undefined
+  }
   if (group === 'plan' && SUBAGENT_PLAN_COMMANDS.includes(sub)) {
     if (sub === 'review' && rest[0] === 'status') return undefined
     const approval = userApproval(sub, rest)

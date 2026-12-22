@@ -50,6 +50,11 @@ export function planReviews(state: SessionState): ReviewRecord[] {
   return p === undefined ? [] : reviewRecords(state).filter(r => r.plan === p.path)
 }
 
+function joined(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined || b === undefined) return a ?? b
+  return a.split(' + ').includes(b) ? a : clean(`${a} + ${b}`)
+}
+
 export function reviewOf(state: SessionState, role: ReviewRole): ReviewRecord | undefined {
   return planReviews(state).find(r => r.role === role && r.companion !== true)
 }
@@ -67,12 +72,16 @@ function withRecord(state: SessionState, rec: ReviewRecord): SessionState {
   return { ...state, reviews: [...kept, rec].slice(-REVIEWS_MAX) }
 }
 
-export function reviewStarted(state: SessionState, o: { role: ReviewRole, handle?: string, provider?: string, companion?: boolean }, now: number): SessionState {
+/** `also` adds a reviewer beside the one that runs for the role: both handles stay in the record, so neither report gets lost. */
+export function reviewStarted(state: SessionState, o: { role: ReviewRole, handle?: string, provider?: string, companion?: boolean, also?: boolean }, now: number): SessionState {
   const p = state?.plan
   if (p === undefined || !REVIEW_ROLES.includes(o.role)) return state
   const rec: ReviewRecord = { role: o.role, plan: p.path, state: 'running', startedAt: now }
-  const handle = clean(o.handle)
-  const provider = clean(o.provider)
+  const beside = o.also === true && o.companion !== true ? reviewOf(state, o.role) : undefined
+  const running = beside?.state === 'running' ? beside : undefined
+  if (running !== undefined) rec.startedAt = running.startedAt
+  const handle = joined(running?.handle, clean(o.handle))
+  const provider = joined(running?.provider, clean(o.provider))
   if (handle !== undefined) rec.handle = handle
   if (provider !== undefined) rec.provider = provider
   if (o.companion === true) rec.companion = true

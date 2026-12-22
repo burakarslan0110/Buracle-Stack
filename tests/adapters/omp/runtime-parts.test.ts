@@ -80,6 +80,24 @@ describe('omp edit targets (line-anchored edit formats)', () => {
     })
   })
 
+  // The default format since omp 19.5.0 (docs/tools/edit.md, "Sloppy mode").
+  test('sloppy: `@@:open` sections with find, replace and insert bodies, a quoted path and an escaped header row', () => {
+    const input = ['@@:open src/a.ts', '@@:find', 'return 1', '@@:rep', 'return 2', '@@:find', '\\@@:open x', '@@:repn', '\\@@:open y', '@@:open "notes/b .md"', '@@:find', 'head', '@@:after', 'tail'].join('\n')
+    expect(editTargets({ input }, W, read)).toEqual({
+      paths: [w('src', 'a.ts'), w('notes', 'b .md')],
+      changes: [
+        { file: w('src', 'a.ts'), removed: 'return 1\n@@:open x', added: 'return 2\n@@:open y' },
+        { file: w('notes', 'b .md'), removed: 'head', added: 'tail' },
+      ],
+    })
+    expect(editTargets({ input: '\n@@:open ~/c.md\r\n@@:find\r\nx\r\n@@:rep\r\ny' }, W, read, H)?.paths).toEqual([h('c.md')])
+  })
+
+  test('magic: `# path` sections name the files; a heading inside a code fence is text', () => {
+    const input = ['# src/a.ts', '- In `drain()`, declare `limit` first:', '```md', '# not a file', '```', '# .env', '- Set A to 2.'].join('\n')
+    expect(editTargets({ input }, W, read)?.paths).toEqual([w('src', 'a.ts'), w('.env')])
+  })
+
   test('`~/` is the home folder, as omp resolves it (other formats: core classifyTool homeTilde)', () => {
     expect(editTargets({ input: '[~/notes/a.md#ABCD]\nPUT >$:\n+x\nMV ~/b.md' }, W, read, H)?.paths).toEqual([h('notes', 'a.md'), h('b.md')])
     expect(editTargets({ input: '*** Edit File: ~/c.md\n*** Find\nx\n*** Replace\ny' }, W, read, H)?.paths).toEqual([h('c.md')])

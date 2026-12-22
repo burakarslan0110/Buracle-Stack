@@ -86,7 +86,8 @@ describe('skill sharing: detection', () => {
     const solo = s.skills.find(x => x.id === 'solo') as ScanSkill
     expect(solo.has).toEqual(['claude', 'opencode'])
     expect(solo.lacks).toEqual(['codex', 'omp', 'qwen', 'pi', 'agy'])
-    expect(solo.targets.map(t => [t.path, t.kind])).toEqual([[join(agents(), 'solo'), 'copy'], [join(agy(), 'solo'), 'link']])
+    // Every harness that lacks it reads the shared folder, AGY CLI too since 1.5.16.
+    expect(solo.targets.map(t => [t.path, t.kind])).toEqual([[join(agents(), 'solo'), 'copy']])
     expect(Object.fromEntries(s.skipped.map(k => [k.id, k.reason]))).toEqual({ added: 'installed', everywhere: 'everywhere', 'find-skill': 'shipped', plugged: 'foreign' })
     expect(s.skills.map(x => x.id)).not.toContain('synced')
   }))
@@ -123,7 +124,7 @@ describe('skill sharing: detection', () => {
 })
 
 describe('skill sharing: the answers', () => {
-  test('a yes copies into the shared folder and links AGY CLI\'s folder to the copy, in the ownership ledger; the original stays', () => withSandbox(async ({ root }) => {
+  test('a yes copies into the shared folder, in the ownership ledger; the original stays', () => withSandbox(async ({ root }) => {
     harnessHomes()
     put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo'))
     put(join(claude(), 'solo', 'scripts', 'run.sh'), '#!/bin/sh\necho hi\n')
@@ -134,11 +135,10 @@ describe('skill sharing: the answers', () => {
     expect(lstatSync(copy).isSymbolicLink()).toBe(false)
     expect(readFileSync(join(copy, 'SKILL.md'), 'utf8')).toBe(skillMd('solo'))
     expect(readFileSync(join(copy, 'scripts', 'run.sh'), 'utf8')).toBe('#!/bin/sh\necho hi\n')
-    expect(readlinkSync(join(agy(), 'solo'))).toBe(copy)
+    expect(existsSync(join(agy(), 'solo'))).toBe(false)
     expect(lstatSync(join(claude(), 'solo')).isSymbolicLink()).toBe(false)
     const ledger = readLedgerSync()
     expect(ledger[join(copy, 'SKILL.md')]?.owner).toBe(SHARE_OWNER)
-    expect(ledger[join(agy(), 'solo')]?.owner).toBe(SHARE_OWNER)
     expect(Object.keys(ledger).some(k => k.startsWith(join(claude(), 'solo')))).toBe(false)
     const s = await scan(root)
     expect({ offered: offered(s), solo: status(s, 'solo') }).toEqual({ offered: [], solo: 'shared' })
@@ -146,10 +146,10 @@ describe('skill sharing: the answers', () => {
 
   test('--to limits the share to the folders those harnesses read', () => withSandbox(async ({ root }) => {
     harnessHomes()
-    put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo'))
-    expect((await cli(['share', 'solo', '--to', 'agy'], root)).code).toBe(0)
+    put(join(agy(), 'solo', 'SKILL.md'), skillMd('solo'))
+    expect((await cli(['share', 'solo', '--to', 'claude'], root)).code).toBe(0)
     expect(existsSync(join(agents(), 'solo'))).toBe(false)
-    expect(readlinkSync(join(agy(), 'solo'))).toBe(join(claude(), 'solo'))
+    expect(readlinkSync(join(claude(), 'solo'))).toBe(join(agy(), 'solo'))
     expect((await cli(['share', 'solo', '--to', 'nosuch'], root)).code).toBe(1)
   }))
 
@@ -158,7 +158,7 @@ describe('skill sharing: the answers', () => {
     put(join(claude(), 'solo', 'SKILL.md'), skillMd('solo'))
     const first = note()
     expect(first).toContain('Buracle Stack skill sharing: these skills wait for the user\'s answer')
-    expect(first).toContain('- solo: at ~/.claude/skills/solo, read by Claude Code, OpenCode. Would go to ~/.agents/skills/solo (copy; Codex, Oh My Pi, Qwen Code, Pi), ~/.gemini/config/skills/solo (link; AGY CLI).')
+    expect(first).toContain('- solo: at ~/.claude/skills/solo, read by Claude Code, OpenCode. Would go to ~/.agents/skills/solo (copy; Codex, Oh My Pi, Qwen Code, Pi, AGY CLI).')
     expect(first).toContain('Yes: `buracle skills share solo`; no: `buracle skills share solo --no`.')
 
     const no = await cli(['share', 'solo', '--no'], root)
@@ -192,12 +192,13 @@ describe('skill sharing: the answers', () => {
     harnessHomes()
     put(join(claude(), 'twin', 'SKILL.md'), skillMd('twin', 'Claude version.'))
     put(join(agents(), 'twin', 'SKILL.md'), skillMd('twin', 'Another tool\'s version.'))
+    // Every harness reads one of the two folders, so each has a skill of that name and none is offered the other one.
     const s = await scan(root)
-    expect(status(s, 'twin')).toBe('clash')
+    expect(s.skipped.find(k => k.id === 'twin')?.reason).toBe('everywhere')
     expect(offered(s)).toEqual([])
     const r = await cli(['share', 'twin'], root)
     expect(r.code).toBe(1)
-    expect(r.err).toContain('not shared, so nothing is written over another skill')
+    expect(r.err).toContain('every harness already has it')
     expect(readFileSync(join(agents(), 'twin', 'SKILL.md'), 'utf8')).toContain('Another tool\'s version.')
 
     put(join(claude(), 'part', 'SKILL.md'), skillMd('part'))
@@ -207,7 +208,8 @@ describe('skill sharing: the answers', () => {
     expect((await cli(['share', 'part'], root)).code).toBe(0)
     expect(readFileSync(join(agy(), 'part', 'notes.txt'), 'utf8')).toBe('mine\n')
     expect(lstatSync(join(agy(), 'part')).isSymbolicLink()).toBe(false)
-    expect(status(await scan(root), 'part')).toBe('clash')
+    // AGY CLI reads the shared copy, so its own folder of that name is in nobody's way.
+    expect(status(await scan(root), 'part')).toBe('shared')
   }))
 
   test('a skill with a file that is not text is shared by a link: the transaction engine writes text only', () => withSandbox(async ({ root }) => {
@@ -219,7 +221,6 @@ describe('skill sharing: the answers', () => {
     expect(r.code).toBe(0)
     expect(r.out).toContain('only a link carries')
     expect(readlinkSync(join(agents(), 'pic'))).toBe(join(claude(), 'pic'))
-    expect(readlinkSync(join(agy(), 'pic'))).toBe(join(agents(), 'pic'))
     expect((await cli(['remove', 'pic'], root)).code).toBe(0)
     expect(() => lstatSync(join(agents(), 'pic'))).toThrow()
     expect(readFileSync(join(claude(), 'pic', 'assets', 'logo.png')).length).toBe(11)
@@ -412,7 +413,7 @@ describe('skill sharing: review fixes', () => {
     for (let i = 0; i < 3; i++) note()
     expect(note()).toBe('')
     mkdirSync(paths.harnessConfigDir('agy'), { recursive: true })
-    expect(note()).toContain('~/.gemini/config/skills/solo (link; AGY CLI)')
+    expect(note()).toContain('AGY CLI')
   }))
 
   test('yes, an edit, a no to the refresh, another edit: the outdated copy is offered again and a share refreshes it', () => withSandbox(async ({ root }) => {

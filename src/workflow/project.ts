@@ -77,7 +77,7 @@ function linkLines(links: LinkReport, planned?: PlannedLinks): string[] {
   }
   return [
     `Skill links: ${links.created.length} created, ${links.unchanged.length} unchanged, ${links.removed.length} removed, ${links.conflicts.length} conflict(s)`,
-    ...(links.claudeOwned.length > 0 ? [`Claude-owned skills linked for Codex: ${links.claudeOwned.join(', ')}`] : []),
+    ...(links.claudeOwned.length > 0 ? [`Claude-owned skills linked into .agents/skills: ${links.claudeOwned.join(', ')}`] : []),
   ]
 }
 

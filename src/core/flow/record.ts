@@ -1,4 +1,5 @@
 import type { PlanStatus, PlanType } from '../plan/format'
+import { parseUsage, type FlowUsage } from './budget'
 import { FLOW_ID_RE, flowDef, flowPhaseProblem, isTopLevelFlow } from './catalog'
 
 export type FlowSource = 'command' | 'prompt' | 'skill' | 'cli' | 'plan'
@@ -15,6 +16,8 @@ export interface FlowEntry {
   phase?: { id: string; since: number; note?: string }
   step?: { text: string; done?: number; total?: number; at: number }
   ended?: { outcome: FlowOutcome; at: number }
+  /** What the run has used of its budget (`FLOW_BUDGETS`); only a workflow with one has it. */
+  usage?: FlowUsage
 }
 
 export interface FlowRecord {
@@ -83,6 +86,8 @@ function entryOf(raw: unknown): FlowEntry | undefined {
   if (isObj(x) && FLOW_OUTCOMES.includes(x['outcome'] as FlowOutcome) && num(x['at']) !== undefined) {
     e.ended = { outcome: x['outcome'] as FlowOutcome, at: num(x['at']) as number }
   }
+  const usage = parseUsage(raw['usage'])
+  if (usage !== undefined) e.usage = usage
   return e
 }
 

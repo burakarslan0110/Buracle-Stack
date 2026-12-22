@@ -34,7 +34,7 @@ recorded in the usage ledger as `skill:<id>` (`src/core/policy/skill-router.ts`;
 
 Skill sharing finds skills the user put into one harness's own skill folder. The user starts it with the explicit
 `share-skill` skill, which runs `skills scan` and `skills share`. `src/core/skill-share.ts` classifies the user-level
-folders the profiles name (`readsAgentsDir`, `readsClaudeUserDir`, AGY's link folder); `src/workflow/skill-share.ts`
+folders the profiles name (`readsAgentsDir`, `readsClaudeUserDir`, `linkDir`); `src/workflow/skill-share.ts`
 keeps the answers in `state/skill-share.json` and, only under `skills.share: ask` (the default is `off`), takes the
 session-start snapshot behind a stat-signature cache; `src/workflow/skill-share-apply.ts` runs `skills scan` and `skills share`. A share lints and
 audits the skill, then writes one transaction with owner `skill-share`: a copy into `~/.agents/skills` and links from
@@ -55,7 +55,8 @@ Brain. One CortexDB file serves every harness through the `buracle-memory` MCP s
 Rules and review agents travel with them. `canonical/rules/always/` loads in every session and stays under 8,000 bytes
 (`buracle rules lint`); `canonical/rules/paths/` loads when the agent first touches a matching file. Review agents in
 `canonical/agents/` share text through `{{include:review-shared#<part>}}`, expanded by `resolveAgents`
-(`src/adapters/shared/agents.ts`). Qwen Code, Pi and AGY CLI get no rule files or review agents yet.
+(`src/adapters/shared/agents.ts`). Every harness gets the always-on
+rules. Pi has no path rules (H03 hands one over at the first matching edit) and no review agents (it has no subagents).
 
 ## Events and the shared pipeline
 
@@ -148,12 +149,23 @@ runs only with `memory.runners.withTools`. Nothing else runs in the background.
 
 A plan-build or goal-build run has a run size (frontmatter `size:`, default `plan.size`). `BUDGETS` in
 `src/core/plan/budget.ts` maps it to limits on active hours, tasks, waves, full-check runs, review launches, fix rounds
-and judge rounds. `src/workflow/plan-budget.ts` measures the run against them from the run tally (phases, paused time,
-full checks with the tree fingerprint each proved, review launches, granted rounds), and `buracle plan status`,
-`validate`, `budget` and the stop guard warn when a limit is passed.
+and judge rounds. `src/workflow/plan-budget.ts` measures the run against them from the run tally (phases, the time it
+waited for the user, full checks with the tree fingerprint each proved, review launches, granted rounds), and `buracle
+plan status`, `validate`, `budget` and the stop guard warn when a limit is passed. Only the user picks `large`: H20
+holds `buracle plan set size large` for their yes, and a file that says `size: large` without it counts as `standard`.
 
-`src/core/policy/orchestrator.ts` reads how a session is orchestrated: the markers Orca and herdr set, or
-`BURACLE_ORCHESTRATED` (`worker`, `lead`, another value for an unknown role, `0`/`false`/`no`/`off` for none). A worker
+A bugfix has no plan file. Its budget (`FLOW_BUDGETS` in `src/core/flow/budget.ts`) is measured on its entry in the
+session's flow record: `buracle flow budget --review`, `--fix-round` and `--long-run` count one and refuse past the
+limit.
+
+Both use one clock (`src/core/plan/clock.ts`). Active time is wall time minus the time the run waited for the user: a
+user pause, a question, or a turn that ended until the user's next message. A turn that ended until a worker, a
+subagent or a background command woke the session counts as active. The pipeline tells the clock through
+`src/workflow/run-clock.ts`, which also adds a note to the next tool call when a budget is spent, at most every 30
+minutes.
+
+`src/core/policy/orchestrator.ts` reads how a session is orchestrated: the markers Orca, herdr and t3code
+set, or `BURACLE_ORCHESTRATED` (`worker`, `lead`, another value for an unknown role, `0`/`false`/`no`/`off` for none). A worker
 is never held at Stop, the lane guard (H01) denies it plan, flow and worktree-cleanup state commands, and H20 denies
 its consent requests with a line that sends them to its coordinator. A lead keeps every hold; its turn may end when
 the last message reports a wait for its workers (`waitsOnWorkers`). `buracle lanes brief` (`src/workflow/lane-brief.ts`,

@@ -97,6 +97,15 @@ describe('subagentStateDenial (H01 for subagents)', () => {
     ] as const) expect({ code, denied: subagentCodeDenial(code, language) !== undefined }).toEqual({ code, denied: false })
   })
 
+  test('every count or grant on a budget belongs to the lead: a subagent and a marked worker cannot run it, the plain read stays allowed', () => {
+    for (const command of ['buracle plan budget --grant', 'buracle flow budget --review', 'buracle flow budget --fix-round --session s1', 'buracle flow budget --long-run', 'bun src/cli/main.ts flow budget --grant']) {
+      for (const who of ['subagent', 'worker'] as const) expect({ command, denied: laneStateDenial(command, who) !== undefined }).toEqual({ command, denied: true })
+    }
+    expect(subagentStateDenial('buracle flow budget --long-run')).toContain('`buracle flow budget --long-run`')
+    for (const command of ['buracle flow budget', 'buracle flow budget --json', 'buracle plan budget']) expect(laneStateDenial(command, 'worker')).toBeUndefined()
+    expect(subagentStateDenial('buracle plan pause --for workers')).toContain('`buracle plan pause`')
+  })
+
   test('plan budget --full-check raises the lead\'s tally, so a subagent and a marked worker cannot run it; the plain read stays allowed', () => {
     for (const command of ['buracle plan budget --full-check', 'buracle plan budget --full-check --session s1 --harness codex', 'buracle --json plan budget --session s1 --full-check', 'bun src/cli/main.ts plan budget --full-check=true']) {
       expect({ command, subagent: subagentStateDenial(command) !== undefined, worker: laneStateDenial(command, 'worker') !== undefined }).toEqual({ command, subagent: true, worker: true })

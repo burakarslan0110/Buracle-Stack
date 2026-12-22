@@ -11,8 +11,8 @@ Labels: **verified here** means run on the development machine (macOS, Apple sil
 
 ## Capabilities by harness
 
-Minimum versions (`src/engine/update/min-versions.ts`): Claude Code 2.1.290, Codex CLI 0.154.0, OpenCode 2.0.20, Oh My
-Pi 18.8.0, Qwen Code 0.26.1, Pi 1.5.2, AGY CLI 1.5.9. Below them `buracle doctor` reports an error, the install leaves an
+Minimum versions (`src/engine/update/min-versions.ts`): Claude Code 2.1.290, Codex CLI 0.173.0, OpenCode 2.0.20, Oh My
+Pi 18.8.0, Qwen Code 0.26.1, Pi 1.5.2, AGY CLI 1.5.22. Below them `buracle doctor` reports an error, the install leaves an
 older Codex alone and skips the OpenCode service step. All harnesses map their hooks onto the seven events of
 `src/core/events.ts` and run the shared pipeline.
 
@@ -29,8 +29,8 @@ older Codex alone and skips the OpenCode service step. All harnesses map their h
 | --- | --- | --- | --- |
 | MCP servers | all but `lsp` | all but `lsp` | all but `lsp` |
 | Hooks | command hooks in `~/.qwen/settings.json` | in-process extension | command hooks in `hooks.json`; no compaction or end-of-conversation event |
-| Skills | `~/.agents/skills` | `~/.agents/skills` | links in AGY's skills folder |
-| Rules | a `QWEN.md` block plus native path rules | an `AGENTS.md` block; a path rule is handed over at the first matching edit | rules in a `buracle` plugin, native path rules |
+| Skills | `~/.agents/skills` | `~/.agents/skills` | `~/.agents/skills` |
+| Rules | rule files in `~/.qwen/rules/buracle` | an `AGENTS.md` block; a path rule is handed over at the first matching edit | rules in a `buracle` plugin, native path rules |
 | Review agents | 3 | none (Pi has no subagent tool) | 3, in the `buracle` plugin |
 | Status line | a command | widget and footer entry | a command |
 
@@ -41,13 +41,14 @@ Limits that matter most:
 
 - Codex: a hook cannot ask the user, so guard H20 relies on Codex's approval prompt, which never appears in
   `codex exec`, `--yolo` or `-a never` sessions (the denial explains it). The footer shows only Codex's own items.
-- OpenCode: no hook runs before a session stops, so the stop guard re-prompts afterwards, with caps. Leaving the plan
+- OpenCode: the one hook that runs before a session stops is experimental, so the stop guard re-prompts afterwards, with
+  caps. Leaving the plan
   agent is no approval, so the plan is captured as a draft. Buracle Stack turns on the experimental todo tool
   (`experimental.todo` in `opencode.jsonc`) and carries its open items into the handoff memory.
-- Oh My Pi: a second opinion cannot hold bash to read-only commands, so it gets read, grep and glob only.
+- Oh My Pi: a second opinion gets read, grep and glob only, because Buracle Stack does not hold its bash to read-only
+  commands yet.
 - AGY CLI: the memory context comes in at session start, and a session is captured 10 minutes after its last turn.
-  Its Stop payload has no last message, so an orchestrated coordinator that waits for its workers pauses with
-  `buracle plan pause --kind manual` (`agy.no-stop-message`, checked on AGY 1.5.30). AGY takes the memory's model call
+  Its Stop payload has no last message, so Buracle Stack reads it from the transcript. AGY takes the memory's model call
   only with `memory.runners.withTools`, because its headless mode cannot turn its tools off.
 - Claude Code: hooks are `bun <plugin>/bin/buracle.ts hook claude <Event>` commands with no shell, so `bun` must be on
   the `PATH` of the process that launches Claude Code. Without it, guarded PreToolUse calls fail closed with a message
@@ -57,6 +58,20 @@ A memory-enabled terminal runs the Bun MCP server (`buracle mcp memory`) and one
 Session start, a prompt and a tool call start no detached process. Session end starts one bounded `buracle mem finalize`,
 and a turn end arms one waiting `buracle mem finalize --when-quiet` per session, which runs after 10 quiet minutes.
 The Buracle Stack Console runs while a harness session is open.
+
+## Inside an orchestrator
+
+A harness that an orchestrator starts gets the same hooks, skills and memory. What Buracle Stack adds there is knowing that
+the session is orchestrated (`src/core/policy/orchestrator.ts`) and that a prompt the orchestrator typed is not the user's
+(`isWorkWake` in `src/core/policy/intents.ts`).
+
+| Orchestrator | Marker | Wake messages | Read from |
+| --- | --- | --- | --- |
+| Orca | `ORCA_PANE_KEY`, `ORCA_AGENT_PANE` in every agent pane | recognized | the app bundle, 1.4.287 |
+| herdr | `HERDR_PANE_ID` in every pane | none of its own: `herdr agent prompt` text looks like the user's | the source at `fc0f99a` |
+| t3code | `T3CODE_THREAD_ID` for Claude Code, Pi, ACP agents and terminals; not in Codex or OpenCode, where one server process carries all threads, so set `BURACLE_ORCHESTRATED=1` for that provider | recognized | the source at `9a810ecc` |
+
+**Verified here** by tests that feed these variables and messages to the hooks. No live session of the three was run.
 
 ## Platforms
 

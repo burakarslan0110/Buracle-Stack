@@ -26,7 +26,7 @@ tips:
   - id: project-rules
     text: "Run /project-rules once per repository: it writes an AGENTS.md from commands it ran, for every harness"
   - id: remember
-    text: "/remember <text> saves a note to the memory that Claude Code, Codex, OpenCode and Oh My Pi all share"
+    text: "/remember <text> saves a note to the memory that all your coding agents share"
   - id: why-question
     text: "Ask \"why did we…\" or \"what did we decide…\": the agent searches the memory before it answers"
   - id: brain-ui
@@ -52,7 +52,7 @@ tips:
   - id: companion-review
     text: "Turn on plan.reviews.companion to get the same review from another installed harness as a second opinion"
   - id: one-standard
-    text: "The same skills, rules, guards and memory run in Claude Code, Codex, OpenCode and Oh My Pi"
+    text: "The same skills, rules, guards and memory run in all seven harnesses, from Claude Code to Pi"
   - id: mcp-status
     text: "`buracle mcp status` shows Buracle Stack's shared MCP servers; one backend serves every open session"
   - id: index

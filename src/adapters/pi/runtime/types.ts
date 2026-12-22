@@ -24,6 +24,7 @@ export interface PiContext {
   sessionManager: { getSessionId(): string }
   model?: { id?: string } | undefined
   getContextUsage?(): { tokens?: number, percent?: number } | undefined
+  isIdle?(): boolean
 }
 
 export interface PiTextBlock { type: string, text?: string }
@@ -49,7 +50,7 @@ export interface PiTurnEndEvent { message?: PiMessage }
 export interface PiSettleEvent { entries: unknown[], aborted?: boolean }
 export interface PiSettleResult { entries: unknown[], continue: true }
 
-export interface PiCompactEvent { compactionEntry?: { summary?: string } }
+export interface PiCompactEvent { compactionEntry?: { summary?: string }, reason?: 'manual' | 'threshold' | 'overflow', willRetry?: boolean }
 
 export interface PiExtensionAPI {
   on(event: string, handler: (event: any, ctx: PiContext) => unknown): void

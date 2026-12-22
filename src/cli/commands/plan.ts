@@ -70,12 +70,15 @@ ${budgetTable()}
                           change the plan file's frontmatter and the session state together;
                           'set status COMPLETE' is 'complete', 'set status VERIFIED' and
                           'set phase done' are 'verify' (same checks, same refusals)
-  pause [--kind discussion|decision|manual] [--reason "<r>"]
-                          record a pause: the stop guard lets the turn end (idempotent); the
-                          user's bare "continue" keeps a decision or manual pause, except a
-                          decision pause whose reason starts with "runaway:", "build hand-back:"
-                          or "model switch:" (the stop guard's limit question, a goal-build
-                          hand-back, the plan.modelSwitch pause)
+  pause [--kind discussion|decision|manual] [--reason "<r>"] [--for user|workers]
+                          record a pause: the stop guard lets the turn end (idempotent).
+                          --for workers waits for lanes or workers: the run's clock goes on
+                          and every pause that waits for the user replaces it. The user's
+                          bare "continue" ends a discussion pause and a wait for workers; it
+                          keeps a manual pause, and a decision pause unless its reason starts
+                          with "runaway:", "build hand-back:" or "model switch:" (the stop
+                          guard's limit question, a goal-build hand-back, the plan.modelSwitch
+                          pause)
   resume                  clear any pause (no-op when nothing is paused)
   complete                status COMPLETE (every task ticked); refuses with the reason (exit 2)
   approve-result          record the user's explicit approval of the verified result (Feature
@@ -89,10 +92,13 @@ ${budgetTable()}
                           plan.resultApproval is on); refuses with the reasons (exit 2)
                           'set approved true', 'set status APPROVED|IN_PROGRESS', 'set phase
                           implement|verify' and 'complete' also end a held decision pause
-  review start --role plan|changes|goal [--handle <id>] [--provider <harness>]
+  review start --role plan|changes|goal [--handle <id>] [--provider <harness>] [--also]
                           record a reviewer launched in the background (plan-build-review,
                           changes-review, goal-build-review) and its agent handle; the
-                          compaction and restore texts name it so it is collected, not relaunched
+                          compaction and restore texts name it so it is collected, not relaunched;
+                          every launch counts, wherever the reviewer runs (a subagent, a worker,
+                          another terminal or model); --also records one beside a reviewer of the
+                          same role that still runs, without --also it replaces that one
   review done --role <r> --verdict pass|needs_changes|incomplete
                           record the collected report after triage and anchor it: the plan text
                           (plan, goal) or the reviewed files (changes); 'set approved true',
@@ -129,9 +135,10 @@ ${budgetTable()}
 Session (register, prepare-native, status, budget, set, pause, resume, complete, approve-result, verify, review, unregister; optional for init, capture, audit and notes): --session <id> wins
 (harness from --harness or the environment). Otherwise the ids each harness sets: BURACLE_SESSION_ID
 with BURACLE_HARNESS, CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or CODEX_THREAD_ID (a Codex subagent
-thread maps to its root session), OPENCODE_SESSION_ID, OMP_SESSION_ID. When several harnesses set
-ids (one started from another's shell), the nearest harness process decides. No session: exit 2
-(init only leaves out the harness line).
+thread maps to its root session), OPENCODE_SESSION_ID, OMP_SESSION_ID, QWEN_CODE_SESSION_ID,
+PI_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID. When several harnesses set ids (one started from
+another's shell), the nearest harness process decides. No session: exit 2 (init only leaves out the
+harness line).
 
 Exit codes: 0 ok · 1 error · 2 refused or user action needed.`
 
@@ -145,12 +152,12 @@ const SPECS: Record<string, Record<string, FlagKind>> = {
   status: SESSION,
   budget: { 'full-check': 'bool', grant: 'bool', ...SESSION },
   set: SESSION,
-  pause: { kind: 'string', reason: 'string', ...SESSION },
+  pause: { kind: 'string', reason: 'string', for: 'string', ...SESSION },
   resume: SESSION,
   complete: SESSION,
   'approve-result': SESSION,
   verify: SESSION,
-  review: { role: 'string', handle: 'string', provider: 'string', verdict: 'string', on: 'string', input: 'string', goal: 'string', slug: 'string', 'timeout-min': 'string', wait: 'string', job: 'string', ...SESSION },
+  review: { role: 'string', handle: 'string', provider: 'string', also: 'bool', verdict: 'string', on: 'string', input: 'string', goal: 'string', slug: 'string', 'timeout-min': 'string', wait: 'string', job: 'string', ...SESSION },
   unregister: SESSION,
   audit: { base: 'string', slug: 'string', ...SESSION },
   notes: { kind: 'string', slug: 'string', done: 'string', ...SESSION },
@@ -255,12 +262,13 @@ export async function runPlan(argv: string[], io: CommandIO, ctx: WorkflowCtx): 
     case 'status': return out(await planStatus(ctx, s))
     case 'budget': return out(await planBudget({ fullCheck: boolFlag(flags, 'full-check'), grant: boolFlag(flags, 'grant') }, ctx, s))
     case 'review': {
-      const o: { role?: string, handle?: string, provider?: string, verdict?: string, slug?: string } = {}
+      const o: { role?: string, handle?: string, provider?: string, verdict?: string, slug?: string, also?: boolean } = {}
+      if (boolFlag(flags, 'also') === true) o.also = true
       for (const k of ['role', 'handle', 'provider', 'verdict'] as const) { const v = strFlag(flags, k); if (v !== undefined) o[k] = v }
       return out(await planReview(pos[0], o, ctx, s))
     }
     case 'set': return out(await planSet(pos[0], pos[1], ctx, s))
-    case 'pause': return out(planPause(strFlag(flags, 'kind'), strFlag(flags, 'reason'), ctx, s))
+    case 'pause': return out(planPause(strFlag(flags, 'kind'), strFlag(flags, 'reason'), ctx, s, strFlag(flags, 'for')))
     case 'resume': return out(planResume(ctx, s))
     case 'complete': return out(await planComplete(ctx, s))
     case 'approve-result': return out(await planApproveResult(ctx, s))

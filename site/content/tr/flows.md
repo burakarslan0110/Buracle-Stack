@@ -165,7 +165,7 @@ ajan:   buracle mem ui --open çalıştırır. Konsol bu hafızayı 4. bölgede,
 - Her depoda bir kez `buracle project sync` ve `/project-rules` çalıştır. Böylece her harness aynı `AGENTS.md` dosyasını izler.
 - Bulanık işe `/requirements` ile başla, PRD'yi `/plan-build` ya da `/goal-build` iş akışına ver.
 - Tek bozuk davranış için `/bugfix`, birden çok modüle dokunan iş için `/plan-build` kullan. Geçti/kaldı ölçütü yazabildiğinde `/goal-build` seç.
-- Çalışmaları küçük tut. Tek bir modül `small` bir çalışmadır. `large` boyutunu aşan bir değişiklik art arda birkaç planla daha iyi yürür. Bir çalışmanın ne kadar harcadığını `buracle plan budget` gösterir.
+- Çalışmaları küçük tut. Tek bir modül `small` bir çalışmadır. `large` boyutunu aşan bir değişiklik art arda birkaç planla daha iyi yürür. Bir çalışmanın ne kadar harcadığını `buracle plan budget`, bir bugfix'in harcadığını `buracle flow budget` gösterir.
 - Plan-build ve goal-build'in worktree'de çalışmasına izin ver. Dal yalıtımı açıkken önerilen seçenek budur ve checkout'un birleştirmeye kadar olduğu gibi kalır.
 - Sonucu onaylamadan önce farkı inceleme sayfasında oku, notlarını oradaki satırlara iliştir. Ajan onay istemeden önce açık notların hepsini okur.
 - Onay sorusunu açık bir "onaylıyorum" ile yanıtla. Tek başına "devam" bir planı ya da sonucu hiçbir zaman onaylamaz.

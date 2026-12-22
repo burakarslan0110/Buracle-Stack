@@ -58,7 +58,7 @@ Template variables
 Environment
   The child inherits this process's environment, minus BURACLE_SESSION_ID, BURACLE_HARNESS,
   CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, every CLAUDE_CODE_* variable, CODEX_THREAD_ID, CODEX_SESSION_ID,
-  OPENCODE_SESSION_ID and OMP_SESSION_ID. Then profile env, case env and --env are applied.
+  OPENCODE_SESSION_ID, OMP_SESSION_ID and the other harnesses' session ids. Then profile env, case env and --env are applied.
   Pass credentials with --env (e.g. CLAUDE_CODE_OAUTH_TOKEN), never through files.
 
 Output (under --out)

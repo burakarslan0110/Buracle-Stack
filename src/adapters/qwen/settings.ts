@@ -26,6 +26,14 @@ export function qwenTipPhrases(c: Pick<CanonicalBundle, 'tips' | 'skills'>): str
   return tipsFor(c, 'qwen').map(t => `${TIP_PREFIX}${t.text}`)
 }
 
+/** Qwen Code's own memory, off so the shared brain is the only one: the keys of the 0.x line, then those of the 1.0 line. */
+export const OWN_MEMORY_OFF: Readonly<Record<string, false>> = {
+  'memory.enableManagedAutoMemory': false,
+  'memory.enableManagedAutoDream': false,
+  autoMemoryEnabled: false,
+  autoMemoryUserScopeEnabled: false,
+}
+
 /** The events the Qwen adapter answers; a `hooks.yaml` qwen binding on any other event is left out. */
 export const QWEN_HOOK_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PreCompact', 'PostCompact', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd',
@@ -63,8 +71,8 @@ const alternatives = (m: string): string[] => (m.includes('(') ? [m] : m.split('
 /**
  * The `hooks` object of Qwen's settings.json, from the qwen bindings of `hooks.yaml`: one group per event (and per
  * sync or async), whose matcher is the union of the bindings' matchers, and whose command is the same constant call.
- * Timeouts are milliseconds: Qwen Code before 0.26 reads the number as milliseconds and later releases read a value of
- * 1000 or more as milliseconds, so one spelling works on every supported release.
+ * Timeouts are whole seconds: the 1.0 line knows no other unit, and 0.26 and later read a value under 1000 as seconds, so
+ * one spelling works on every supported release.
  */
 export function qwenHooks(c: Pick<CanonicalBundle, 'hooks'>, prefix: string = HOOK_COMMAND_PREFIX): Record<string, QwenHookGroup[]> {
   const rows: Raw[] = []
@@ -77,7 +85,7 @@ export function qwenHooks(c: Pick<CanonicalBundle, 'hooks'>, prefix: string = HO
     for (const async of [false, true]) {
       const mine = rows.filter(r => r.event === event && r.async === async)
       if (mine.length === 0) continue
-      const timeout = Math.max(...mine.map(r => r.timeoutMs))
+      const timeout = Math.ceil(Math.max(...mine.map(r => r.timeoutMs)) / 1000)
       const alts = mine.some(r => r.matcher === undefined) ? [] : [...new Set(mine.flatMap(r => alternatives(r.matcher as string)))]
       const hook: QwenHookGroup['hooks'][number] = { type: 'command', command: `${prefix}${event}`, name: `buracle-${event}${async ? '-async' : ''}`, timeout, ...(async ? { async: true as const } : {}) }
       ;(out[event] ??= []).push({ ...(MATCHED.has(event) && alts.length > 0 ? { matcher: `^(?:${alts.join('|')})$` } : {}), hooks: [hook] })

@@ -15,7 +15,7 @@ created: <YYYY-MM-DD>
 updated: <YYYY-MM-DD>
 research: <skip|quick|standard|deep>
 handoff: <plan-build|goal-build|bugfix|undecided>
-harness: <claude|codex|opencode|omp: the session's harness from `buracle plan status --json`; leave the line out without a session>
+harness: <the session's harness id from `buracle plan status --json`; leave the line out without a session>
 tags: [prd]
 ---
 # <Title>

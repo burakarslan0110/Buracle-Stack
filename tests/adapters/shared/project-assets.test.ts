@@ -154,12 +154,12 @@ describe('H28 after an edit', () => {
     expect(assetsAfterEdit(repo, [join(repo, '.claude', 'rules', 'old.md')], { nowMs: T0 })).toBeUndefined()
   }))
 
-  test('a SKILL.md written only in .claude/skills gets a note that Codex cannot see it; a linked or adopted skill does not', () => withSandbox(async ({ root }) => {
+  test('a SKILL.md written only in .claude/skills gets a note that names the harnesses that cannot see it; a linked or adopted skill does not', () => withSandbox(async ({ root }) => {
     const repo = await repoWith(root, { 'AGENTS.md': '# Demo\n' })
     const md = join(repo, '.claude', 'skills', 'review', 'SKILL.md')
     write(md, '---\nname: review\ndescription: Review a diff\n---\n')
     const note = assetsAfterEdit(repo, [md], { nowMs: T0 }) ?? ''
-    expect(note).toContain('.claude/skills/review exists only in .claude/skills, so Codex cannot see it')
+    expect(note).toContain('.claude/skills/review exists only in .claude/skills, so Codex, Qwen Code, Pi and AGY CLI cannot see it')
     expect(note).toContain('`buracle project sync --adopt`')
     expect(assetsAfterEdit(repo, [join(repo, '.claude', 'skills', 'review', 'references', 'x.md')], { nowMs: T0 })).toBeUndefined()
     await withEnv({ BURACLE_NO_MEMORY: '1' }, () => projectSync('sync', ctxAt(repo), undefined, { adopt: {} }))

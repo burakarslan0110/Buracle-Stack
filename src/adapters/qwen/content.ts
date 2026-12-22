@@ -1,13 +1,10 @@
 import type { AgentDoc, CanonicalBundle } from '../../core/catalog'
 import { COMPANION_MCP_TOOLS } from '../../core/policy/companion-fence'
 import { harnessMcpPattern, harnessMcpToolName } from '../../core/policy/routing'
-import { mdBlockMarkers } from '../../engine/merge'
 import { resolveAgents } from '../shared/agents'
 import { renderMarkdown } from '../shared/render'
 import { pathRuleFiles } from '../shared/rules'
 import { oneLine } from '../shared/skills'
-
-export const QWEN_BLOCK_ID = 'buracle'
 
 /** The shim every command and hook runs; Qwen Code starts a shell command through `/bin/sh`, which expands this. */
 const SHIM = '"${BURACLE_HOME:-$HOME/.buracle}/bin/buracle"'
@@ -56,22 +53,22 @@ function commandsSection(): string {
 }
 
 /**
- * The block of ~/.qwen/QWEN.md: the always-loaded rules and the commands. The path rules are not in it: Qwen Code
+ * The text every Qwen session loads: the always-loaded rules and the commands. The path rules are not in it: Qwen Code
  * scopes a rule file to paths itself (`paths:` in ~/.qwen/rules/), see `qwenPathRuleFiles`.
  */
 export function qwenMemoryBlock(c: Source, warnings: string[] = []): string {
   const refs = refsOf(c)
   const parts = [
-    '_Managed by Buracle Stack (`buracle install`). The source is `canonical/rules/` in the Buracle Stack repo; edits inside this block stop future updates of it._',
+    '_Managed by Buracle Stack (`buracle install`). The source is `canonical/rules/` in the Buracle Stack repo; edits here stop future updates of this file._',
     ...byId(c.rules.filter(r => r.scope === 'always')).map(r => renderMarkdown(r.body, 'qwen', { ...refs, file: r.file }, warnings).trim()),
     commandsSection(),
   ]
   return parts.join('\n\n') + '\n'
 }
 
-export function qwenMemoryBlockWithMarkers(content: string): string {
-  const m = mdBlockMarkers(QWEN_BLOCK_ID)
-  return `${m.start}\n${content.replace(/\n+$/, '')}\n${m.end}\n`
+/** A rule file without `paths:` is in the prompt of every session. The 1.0 line reads no QWEN.md, and both lines read this. */
+export function qwenAlwaysRuleFile(c: Source, warnings: string[] = []): QwenFile {
+  return { path: 'rules/buracle/always.md', content: qwenMemoryBlock(c, warnings) }
 }
 
 /** `~/.qwen/rules/buracle/<id>.md`: a rule with `paths:` stays out of the prompt until a tool call touches a matching file. */
@@ -79,18 +76,19 @@ export function qwenPathRuleFiles(c: Source, warnings: string[] = []): QwenFile[
   return pathRuleFiles(c, warnings).map(r => ({ path: `rules/buracle/${r.file}`, content: r.content }))
 }
 
+// Both spellings of each tool: the stable line's, then the 1.0 line's. Each line passes over the names it does not know.
 const FILE_TOOLS: Readonly<Record<string, readonly string[]>> = {
-  read: ['read_file'],
-  search: ['grep_search', 'glob', 'list_directory'],
-  bash: ['run_shell_command'],
-  'bash-readonly': ['run_shell_command'],
-  edit: ['edit'],
-  write: ['write_file', 'edit', 'notebook_edit'],
-  web_fetch: ['web_fetch'],
-  web_search: ['web_search'],
-  web: ['web_fetch', 'web_search'],
+  read: ['read_file', 'Read'],
+  search: ['grep_search', 'Grep', 'glob', 'Glob', 'list_directory'],
+  bash: ['run_shell_command', 'Bash'],
+  'bash-readonly': ['run_shell_command', 'Bash'],
+  edit: ['edit', 'Edit'],
+  write: ['write_file', 'Write', 'edit', 'Edit', 'notebook_edit', 'NotebookEdit'],
+  web_fetch: ['web_fetch', 'WebFetch'],
+  web_search: ['web_search', 'WebSearch'],
+  web: ['web_fetch', 'WebFetch', 'web_search', 'WebSearch'],
 }
-const WRITE_TOOLS = new Set(['edit', 'write_file', 'notebook_edit'])
+const WRITE_TOOLS = new Set(FILE_TOOLS['write'])
 
 /** The `tools` allowlist of a Qwen agent: its MCP tools have to be named one by one, and a read-only agent gets no write tool. */
 export function qwenAgentTools(agent: AgentDoc): string[] {
@@ -110,7 +108,7 @@ export function qwenAgentTools(agent: AgentDoc): string[] {
     }
     for (const n of FILE_TOOLS[t] ?? []) if (!(readOnly && WRITE_TOOLS.has(n))) add(n)
   }
-  if (!out.includes('read_file')) out.unshift('read_file')
+  if (!out.includes('read_file')) out.unshift('read_file', 'Read')
   return out
 }
 
@@ -148,5 +146,5 @@ export function reviewAgentIds(agents: readonly AgentDoc[]): string[] {
 
 /** Everything the install writes besides settings.json, with paths relative to the Qwen folder (the build writes the same files). */
 export function qwenContentFiles(c: CanonicalBundle, warnings: string[] = []): QwenFile[] {
-  return [...qwenAgentFiles(c, warnings), ...qwenCommandFiles(), ...qwenPathRuleFiles(c, warnings)].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return [...qwenAgentFiles(c, warnings), ...qwenCommandFiles(), qwenAlwaysRuleFile(c, warnings), ...qwenPathRuleFiles(c, warnings)].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 }

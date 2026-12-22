@@ -4,7 +4,8 @@ import { dirname } from 'node:path'
 import type { Harness } from '../../src/core/events'
 import {
   SESSION_ALIASES_MAX, claimedHarnesses, harnessOfProcess, harnessSessionIds, nearestHarnessAncestor, pruneSessionAliases,
-  readSessionAliases, recordSessionAlias, resolveSession, sessionAliasesPath, sessionMaint, statePath, saveState, freshState,
+  readSessionAliases, recordHostSession, recordSessionAlias, resolveSession, sessionAliasesPath, sessionMaint, statePath, saveState, freshState,
+  type HostProcess,
 } from '../../src/workflow/session-store'
 import { withSandbox } from '../helpers/sandbox'
 
@@ -32,6 +33,10 @@ describe('nested harnesses: the nearest harness process decides', () => {
     expect(resolveSession({ session: 'mine' }, CODEX_IN_CLAUDE, nearest('omp'))).toEqual({ harness: 'omp', sessionId: 'mine', source: '--session' })
   })
 
+  test('the stable line of Qwen Code names the session in its shell', () => {
+    expect(resolveSession({}, { QWEN_CODE_SESSION_ID: 'q1' })).toEqual({ harness: 'qwen', sessionId: 'q1', source: 'QWEN_CODE_SESSION_ID' })
+  })
+
   test('no harness process found (no ps): the old order, BURACLE_HARNESS first', () => {
     expect(resolveSession({}, CODEX_IN_CLAUDE, nearest(undefined))).toEqual({ harness: 'claude', sessionId: 'claude-parent', source: 'BURACLE_SESSION_ID' })
     expect(resolveSession({}, { CLAUDE_CODE_SESSION_ID: 'c1', OMP_SESSION_ID: 'o1' }, nearest(undefined))).toEqual({ harness: 'claude', sessionId: 'c1', source: 'CLAUDE_CODE_SESSION_ID' })
@@ -42,6 +47,41 @@ describe('nested harnesses: the nearest harness process decides', () => {
     expect(resolveSession({}, env, nearest('codex'))).toEqual({ harness: 'codex', sessionId: 'codex-root', source: 'CODEX_SESSION_ID' })
     expect(harnessSessionIds('codex', env).map(x => x.source)).toEqual(['CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'BURACLE_SESSION_ID'])
   })
+})
+
+// Qwen Code 1.0 puts no session id into the shell of its agent.
+describe('a host whose shell names no session: the program the session started under decides', () => {
+  const qwen = (pid: number, started = 'Tue-Dec-22-20-15-47-2026'): HostProcess => ({ harness: 'qwen', pid, started })
+  const under = (p: HostProcess | undefined) => ({ process: () => p, ancestor: () => p?.harness })
+
+  test('a command under the same program finds the session; another program, a reused pid or no program finds none', () => withSandbox(() => {
+    expect(recordHostSession('qwen', 's1', () => qwen(71))).toBe(true)
+    expect(resolveSession({}, {}, under(qwen(71)))).toEqual({ harness: 'qwen', sessionId: 's1', source: 'the Qwen Code process' })
+    expect(resolveSession({}, {}, under(qwen(72)))).toBeUndefined()
+    expect(resolveSession({}, {}, under(qwen(71, 'Wed-Dec-23-08-00-00-2026')))).toBeUndefined()
+    expect(resolveSession({}, {}, under(undefined))).toBeUndefined()
+  }))
+
+  test('a later session of the same program takes its place (/clear, /resume)', () => withSandbox(() => {
+    recordHostSession('qwen', 's1', () => qwen(71))
+    recordHostSession('qwen', 's2', () => qwen(71))
+    expect(resolveSession({}, {}, under(qwen(71)))?.sessionId).toBe('s2')
+  }))
+
+  test('the ids an outer harness left in the environment lose against the program the command runs under', () => withSandbox(() => {
+    recordHostSession('qwen', 's1', () => qwen(71))
+    const outer = { CLAUDE_CODE_SESSION_ID: 'outer' }
+    expect(resolveSession({}, outer, under(qwen(71)))?.sessionId).toBe('s1')
+    expect(resolveSession({}, outer, under({ harness: 'claude', pid: 9, started: 'x' }))?.sessionId).toBe('outer')
+    expect(resolveSession({ harness: 'claude' }, outer, under(qwen(71)))?.sessionId).toBe('outer')
+    expect(resolveSession({}, { QWEN_CODE_SESSION_ID: 'named' }, under(qwen(71)))?.sessionId).toBe('named')
+  }))
+
+  test('a hook that runs under another program records nothing', () => withSandbox(() => {
+    expect(recordHostSession('qwen', 's1', () => ({ harness: 'claude', pid: 9, started: 'x' }))).toBe(false)
+    expect(recordHostSession('qwen', 's1', () => undefined)).toBe(false)
+    expect(readSessionAliases('qwen')).toEqual({})
+  }))
 })
 
 describe('Codex subagents resolve to the root session', () => {

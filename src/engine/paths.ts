@@ -71,7 +71,8 @@ export function ompHome(): string {
 }
 
 export function qwenHome(): string {
-  return absEnv('QWEN_HOME') ?? join(home(), '.qwen')
+  // The 0.x line reads QWEN_HOME, the 1.0 line QWEN_CONFIG_DIR.
+  return absEnv('QWEN_HOME') ?? absEnv('QWEN_CONFIG_DIR') ?? join(home(), '.qwen')
 }
 
 /** Pi's folder. Pi and omp both read PI_CODING_AGENT_DIR, so when it is set `piAgentDir()` and `ompAgentDir()` are one folder (see `agentDirShared`). */

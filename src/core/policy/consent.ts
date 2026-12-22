@@ -1,11 +1,13 @@
+import { BUDGETS } from '../plan/budget'
 import { visitShellCommands } from './bash-guard'
 import { scanCode, type CodeLang } from './code-scan'
 import { readPrompt } from './consent-words'
+import { buracleArgs } from './self-disable'
 import { commandName, parseShell, simpleCommands, unwrap, type ShellWord } from './shell'
 
-export type ConsentKind = 'force-push' | 'history-rewrite' | 'discard-changes' | 'branch-delete' | 'skip-hooks' | 'push' | 'publish' | 'db-destroy' | 'recursive-delete'
+export type ConsentKind = 'force-push' | 'history-rewrite' | 'discard-changes' | 'branch-delete' | 'skip-hooks' | 'push' | 'publish' | 'db-destroy' | 'recursive-delete' | 'large-run'
 
-export const CONSENT_KINDS: readonly ConsentKind[] = ['force-push', 'history-rewrite', 'discard-changes', 'branch-delete', 'skip-hooks', 'push', 'publish', 'db-destroy', 'recursive-delete']
+export const CONSENT_KINDS: readonly ConsentKind[] = ['force-push', 'history-rewrite', 'discard-changes', 'branch-delete', 'skip-hooks', 'push', 'publish', 'db-destroy', 'recursive-delete', 'large-run']
 
 export interface ConsentNeed { kind: ConsentKind; summary: string; command: string }
 
@@ -31,6 +33,7 @@ const SUMMARY: Readonly<Record<ConsentKind, string>> = {
   publish: 'publishes outside this machine (a package, a release, a merge, an image)',
   'db-destroy': 'destroys database data',
   'recursive-delete': 'deletes a directory tree',
+  'large-run': `makes this a large run (up to ${BUDGETS.large.hours} active hours and ${BUDGETS.large.tasks} tasks), a size only the user chooses`,
 }
 
 export const CONSENT_LABEL: Readonly<Record<ConsentKind, string>> = {
@@ -43,6 +46,7 @@ export const CONSENT_LABEL: Readonly<Record<ConsentKind, string>> = {
   publish: 'publish outside this machine (a package, a release, a merge, an image)',
   'db-destroy': 'delete database data',
   'recursive-delete': 'delete a folder tree',
+  'large-run': `allow up to ${BUDGETS.large.hours} active hours and ${BUDGETS.large.tasks} tasks instead of ${BUDGETS.standard.hours} hours and ${BUDGETS.standard.tasks} tasks`,
 }
 
 const DISPOSABLE = /^(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.turbo|\.cache|\.parcel-cache|\.pytest_cache|__pycache__|\.mypy_cache|\.ruff_cache|\.venv|venv|tmp|\.tmp|\.gradle|\.dart_tool|\.svelte-kit|\.vercel|\.output|\.expo|DerivedData|vendor\/bundle)(?:\/.*)?$/u
@@ -390,6 +394,15 @@ function fedCodeDeletesTree(command: string): boolean {
 const SQL_DESTROY = /\b(?:drop\s+(?:table|database|schema)|truncate\s+(?:table\s+)?[a-z_"`])/iu
 const DB_CLIENTS = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'sqlite', 'duckdb', 'mongosh', 'mongo', 'clickhouse-client', 'cockroach', 'sqlcmd'])
 
+/** `buracle plan set size large`, and the default of every run set to it: the largest budget is the user's choice. */
+function setsLargeSize(args: readonly string[] | undefined): boolean {
+  const words = (args ?? []).filter(a => !a.startsWith('-')).map(a => a.toLowerCase())
+  const at = words.indexOf('set')
+  if (at < 1) return false
+  const [scope, key, value] = [words[at - 1], words[at + 1], words[at + 2]]
+  return value === 'large' && ((scope === 'plan' && key === 'size') || (scope === 'config' && key === 'plan.size'))
+}
+
 function commandNeeds(argv: readonly ShellWord[], st: NeedWalk): ConsentKind[] {
   const name = commandName(argv[0])
   if (name === 'git') {
@@ -415,6 +428,7 @@ function commandNeed(argv: readonly ShellWord[], st: NeedWalk): ConsentKind | un
       return all.slice(fed.length).every(disposable) ? undefined : 'recursive-delete'
     }
   }
+  if (setsLargeSize(buracleArgs(argv))) return 'large-run'
   const args = all.slice(1)
   if ((name === 'npm' || name === 'pnpm' || name === 'yarn' || name === 'bun') && args.includes('publish') && !args.includes('--dry-run')) return 'publish'
   if (name === 'cargo' && args[0] === 'publish' && !args.includes('--dry-run')) return 'publish'

@@ -167,10 +167,10 @@ const SESSIONS: Record<Harness, Open> = {
   },
 }
 
-/** The skill file a harness's load instruction names: its own links folder where the profile has one (AGY CLI). */
+/** The skill file a harness's load instruction names: its own folder when it does not read the shared one. */
 function skillFile(h: Harness, id: string): string | undefined {
-  const dir = harnessProfile(h).skills.linkDir
-  return dir !== undefined ? join(paths.harnessConfigDir(h), dir, id, 'SKILL.md') : undefined
+  const { linkDir: dir, readsAgentsDir } = harnessProfile(h).skills
+  return dir !== undefined && !readsAgentsDir ? join(paths.harnessConfigDir(h), dir, id, 'SKILL.md') : undefined
 }
 
 function work(sb: Sandbox): string {

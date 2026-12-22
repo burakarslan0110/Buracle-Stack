@@ -579,7 +579,7 @@ describe('buracle doctor', () => {
   })
 
   test('a long fix wraps at the width, its next lines 6 columns in, and is never cut; 14 sections and 5 such problems fit in 40 rows at 80 columns', () => {
-    const fix = 'codex 0.150.0 is older than 0.154.0, the oldest Codex Buracle Stack supports: run `buracle update codex` (it uses the installer that installed Codex, also while this Codex does not start), then `buracle install codex`'
+    const fix = 'codex 0.150.0 is older than 0.173.0, the oldest Codex Buracle Stack supports: run `buracle update codex` (it uses the installer that installed Codex, also while this Codex does not start), then `buracle install codex`'
     const sections = ['config', 'runtime', 'tools', 'skills', 'claude', 'codex', 'opencode', 'omp', 'mcp', 'lsp', 'memory', 'index', 'updates', 'harness']
     const checks: DoctorCheck[] = sections.flatMap(section => Array.from({ length: 6 }, (_, i) => ({ section, level: 'ok' as const, check: `${section}.ok${i}`, detail: 'fine, and a long ok detail that only --all would show at all' })))
     for (const section of ['codex', 'opencode', 'omp', 'mcp', 'memory']) checks.push({ section, level: 'error', check: 'codex.version', detail: fix })

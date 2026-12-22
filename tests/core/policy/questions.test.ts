@@ -48,6 +48,13 @@ describe('checkQuestion: running approved plan', () => {
     }
   })
 
+  // omp's `ask` takes a form as one HTML text since 18.18.3.
+  test('a question handed over as a form carries the reminder too', () => {
+    const form = '<form><h2>Which database?</h2><label><input type="radio" name="db"> SQLite</label></form>'
+    expect(checkQuestion(running(), { harness: 'omp', sessionId: 's', cwd: '/w', tool: 'ask', kind: 'ask_user', input: { html: form }, paths: [] }, 1).context).toBe(QUESTION_PAUSE_NOTE)
+    expect(checkQuestion(running(), { harness: 'omp', sessionId: 's', cwd: '/w', tool: 'ask', kind: 'ask_user', input: { html: '  ' }, paths: [] }, 1)).toEqual({})
+  })
+
   test('omp string options and a single-question shape are understood', () => {
     const call: ToolCall = { harness: 'omp', sessionId: 's', cwd: '/r', tool: 'ask', kind: 'ask_user', paths: [], input: { question: 'Devam edeyim mi?', options: ['Evet', 'Hayır'] } }
     expect(checkQuestion(running(), call, 1)).toEqual({ context: QUESTION_PAUSE_NOTE })

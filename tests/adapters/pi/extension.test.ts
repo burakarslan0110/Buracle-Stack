@@ -8,6 +8,7 @@ import * as paths from '../../../src/engine/paths'
 import { checkBash } from '../../../src/core/policy/bash-guard'
 import { checkWrite } from '../../../src/core/policy/write-guard'
 import { detectIntent, isGuardContinuation } from '../../../src/core/policy/intents'
+import type { PiContext } from '../../../src/adapters/pi/runtime/types'
 import { validatePlan } from '../../../src/core/plan/format'
 import { stopGuardVerdict } from '../../../src/core/plan/state'
 import { loadState, saveState } from '../../../src/workflow/session-store'
@@ -124,6 +125,17 @@ describe('pi extension: tool_call (H01, H02, H20)', () => {
 })
 
 describe('pi extension: tool_result', () => {
+  // A codemode script reads the structured value of the call it made. Pi drops that value when a handler replaces the content.
+  test('a note on a call a codemode script made leaves the script its result and rides on the script\'s own result', () => withSandbox(async sb => {
+    // The linter is missing, which the check says once per session.
+    const { fp, ctx, cwd } = setup(sb, { run: async () => ({ code: 127, stdout: '', stderr: 'not found', timedOut: false }) })
+    writeFileSync(join(cwd, 'run.sh'), 'echo $1\n')
+    const nested = { toolCallId: 'call_1/1', parentToolCallId: 'call_1', toolName: 'edit', input: { path: 'run.sh', edits: [{ oldText: 'a', newText: 'b' }] }, content: [{ type: 'text', text: 'ok' }], structuredContent: { ok: true }, isError: false }
+    expect(await fp.emit('tool_result', nested, ctx)).toBeUndefined()
+    const outer = await fp.emit('tool_result', { toolCallId: 'call_1', toolName: 'codemode', input: { code: 'x' }, content: [{ type: 'text', text: 'script done' }], isError: false }, ctx) as { content: Array<{ text?: string }> }
+    expect(outer.content.map(c => c.text)).toEqual(['script done', expect.stringContaining('shellcheck')])
+  }))
+
   test('a note the pre-tool step has rides on the call\'s result; a blocked call gets no result handling', () => withSandbox(async sb => {
     const { fp, ctx, memory } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash, checkWrite } })
     const result = { toolCallId: '1', toolName: 'bash', input: { command: 'ls' }, content: [{ type: 'text', text: 'out' }], isError: false }
@@ -283,6 +295,20 @@ describe('pi extension: compaction (H06, H07)', () => {
     await fp.emit('session_compact', { compactionEntry: { summary: 'the summary' } }, ctx)
     expect(memory.spool.flatMap(s => s.entries).some(e => e.ev === 'compact' && e.excerpt === 'the summary')).toBe(true)
     expect(fp.sent.length === 0 || fp.sent[0]?.options !== undefined).toBe(true)
+  }))
+
+  // Pi compacts in the middle of a run too. A `nextTurn` message waits for the user's next prompt, so the rest of the run
+  // would go on without the plan state.
+  test('the restore note joins the run that goes on after a compaction, and waits for the next prompt otherwise', () => withSandbox(async sb => {
+    const delivered = async (event: Record<string, unknown>, idle: boolean): Promise<unknown> => {
+      const { fp, ctx } = setup(sb, { compact: { handoffNote: () => undefined, restoreContext: () => 'RESTORE NOTE' } as never })
+      await fp.emit('session_compact', { compactionEntry: { summary: 's' }, ...event }, { ...ctx, isIdle: () => idle } as PiContext)
+      return fp.sent.map(s => (s.options as { deliverAs?: string }).deliverAs)
+    }
+    expect(await delivered({ reason: 'threshold', willRetry: false }, false)).toEqual(['steer'])
+    expect(await delivered({ reason: 'overflow', willRetry: true }, false)).toEqual(['steer'])
+    expect(await delivered({ reason: 'threshold', willRetry: false }, true)).toEqual(['nextTurn'])
+    expect(await delivered({ reason: 'manual', willRetry: false }, false)).toEqual(['nextTurn'])
   }))
 
   test('session_before_compact never blocks the compaction, even when its step fails', () => withSandbox(async sb => {

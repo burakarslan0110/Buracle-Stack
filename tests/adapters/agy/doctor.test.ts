@@ -41,7 +41,7 @@ describe('doctor', () => {
 
   test('after an install: the hooks, the servers and the guard probe pass; the skills warn until they are linked, then pass', async () => {
     await withSandbox(async ({ root, home }) => {
-      fakeExe(join(root, 'bin', 'agy'), 'console.log("1.5.9")')
+      fakeExe(join(root, 'bin', 'agy'), 'console.log("1.5.22")')
       shim()
       await withEnv({ PATH: narrowPath(join(root, 'bin')) }, async () => {
         await applyPlans([await adapter.installPlan(ctx())])
@@ -59,7 +59,7 @@ describe('doctor', () => {
 
   test('the buracle plugin: ok after an install, a warning when a file is gone or the plugin is switched off', async () => {
     await withSandbox(async ({ root, home }) => {
-      fakeExe(join(root, 'bin', 'agy'), 'console.log("1.5.9")')
+      fakeExe(join(root, 'bin', 'agy'), 'console.log("1.5.22")')
       shim()
       await withEnv({ PATH: narrowPath(join(root, 'bin')) }, async () => {
         await applyPlans([await adapter.installPlan(ctx())])
@@ -76,7 +76,7 @@ describe('doctor', () => {
 
   test('a disabled hook, and a hooks file that is not JSON, are errors', async () => {
     await withSandbox(async ({ root, home }) => {
-      fakeExe(join(root, 'bin', 'agy'), 'console.log("1.5.9")')
+      fakeExe(join(root, 'bin', 'agy'), 'console.log("1.5.22")')
       await withEnv({ PATH: narrowPath(join(root, 'bin')) }, async () => {
         await applyPlans([await adapter.installPlan(ctx())])
         const file = join(home, '.gemini', 'config', 'hooks.json')

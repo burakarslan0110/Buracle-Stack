@@ -137,12 +137,13 @@ buracle plan <subcommand> [args…] [--json]
 
 ## flow
 
-Record the progress of a running workflow (start, phase, step, end)
+Record the progress of a running workflow (start, phase, step, budget, end)
 
 ```text
 buracle flow start <workflow> [--title "<t>"] [--json]
 buracle flow phase <phase> [--note "<text>"] [--json]
 buracle flow step "<text>" [--done <n>] [--total <m>] [--json]
+buracle flow budget [--review | --fix-round | --long-run | --grant] [--json]
 buracle flow end [--outcome done|failed|cancelled] [--json]
 ```
 

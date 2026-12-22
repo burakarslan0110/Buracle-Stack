@@ -151,7 +151,7 @@ export function briefText(f: BriefFacts, lane: LaneGroup, n: number, total: numb
     '',
     `- The ${what} file and its boxes: the lead ticks them.`,
     ...(otherFiles.length > 0 ? [`- Other lanes' files: ${otherFiles.map(p => `\`${p}\``).join(', ')}.`] : []),
-    '- Plan and workflow state: no `buracle plan` or `buracle flow` command that changes state (register, pause, resume, set, complete, verify, approve-result; flow start, phase, end) and no `buracle worktree cleanup`. Read-only ones such as `buracle plan status` are fine.',
+    '- Plan and workflow state: no `buracle plan` or `buracle flow` command that changes state (register, pause, resume, set, complete, verify, approve-result; flow start, phase, end; a budget count or grant) and no `buracle worktree cleanup`. Read-only ones such as `buracle plan status` are fine.',
     '- Memory writes, other branches, and git history: no merge, rebase, reset, push or force.',
     '- The user: never ask the user and never wait for an answer. A question goes into a `blocked` report with its options and your recommendation.',
     '',

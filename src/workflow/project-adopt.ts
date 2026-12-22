@@ -132,7 +132,7 @@ export async function adoptSkills(root: string, opts: AdoptOptions): Promise<Ado
 export function describeAdopt(r: AdoptReport): string[] {
   const head = r.dryRun ? 'Adopt (dry run, nothing written)' : 'Adopt'
   const parts = [
-    r.linked.length > 0 ? `${r.dryRun ? 'would link' : 'linked'} for Codex: ${r.linked.join(', ')}` : '',
+    r.linked.length > 0 ? `${r.dryRun ? 'would link' : 'linked'} into .agents/skills: ${r.linked.join(', ')}` : '',
     r.moved.length > 0 ? `${r.dryRun ? 'would move' : 'moved'} into .agents/skills: ${r.moved.join(', ')}` : '',
     r.replaced.length > 0 ? `${r.dryRun ? 'would replace' : 'replaced'} identical Claude copies: ${r.replaced.join(', ')}` : '',
     r.identical.length > 0 ? `identical copies kept: ${r.identical.join(', ')}` : '',

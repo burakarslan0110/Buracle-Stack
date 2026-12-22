@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import { HARNESSES, harnessProfile } from '../../../core/harness/index'
 import * as core from '../../../core/index'
 import type { BuracleConfig } from '../../../core/config'
 import type { SpoolEntry } from '../../../core/memory/spool'
@@ -57,7 +58,7 @@ import { applyEnv, resolveEnv, runtimeConfigCache } from './env'
 import { answerHeld, type ConsentAskHost, type HeldAnswer } from './consent-ask'
 import { questionGrant } from './consent-question'
 import type { StopSnapshot } from './guard'
-import { CONTINUE_MARK, registry, resetChain, StopGuard } from './guard'
+import { CONTINUE_MARK, registry, resetChain, StopGuard, claimEvent } from './guard'
 import { uiHooks } from '../../shared/pi-family/host'
 import { adapterContext, memoryFns, NO_UI, readPersisted, updatePersisted } from './host'
 import { maskedError, maskedResult, masksOpencodeTool } from './mask'
@@ -160,7 +161,8 @@ const MAX_PENDING_CALLS = 500
 const PENDING_TTL_MS = 30 * 60_000
 const MAX_REVIEWED = 200
 const MAX_SESSION_DEPTH = 8
-const SESSION_ENV_VARS = ['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'OMP_SESSION_ID'] as const
+const MAX_ELSEWHERE = 2_000
+const SESSION_ENV_VARS = HARNESSES.filter(h => h !== HARNESS).flatMap(h => [...harnessProfile(h).sessionEnv])
 
 export function contextNote(pct: number | undefined, cfg: ContextBands = CONTEXT_DEFAULTS): string | undefined {
   if (pct === undefined) return undefined
@@ -196,6 +198,8 @@ export class BuracleRuntime {
   private readonly memoryFns: ReturnType<typeof memoryFns>
   private readonly uiFns: UiSessionHooks
   private readonly sessions = new Map<string, SessionRuntime>()
+  /** Sessions of other folders, seen in the shared event stream. */
+  private readonly elsewhere = new Set<string>()
   private readonly calls = new Map<string, PendingCall>()
   private readonly nudges = new Map<string, string[]>()
   private readonly verdicts = new Map<string, UsageVerdict>()
@@ -1032,11 +1036,32 @@ export class BuracleRuntime {
     if ((e.env['BURACLE_HOME'] === undefined || e.env['BURACLE_HOME'] === '') && this.env.source !== 'default') e.env['BURACLE_HOME'] = this.env.buracleHome
   }
 
+  /**
+   * OpenCode loads the plugin once per open folder and hands every copy the events of all of them. A copy answers for the
+   * sessions of its own folder only: otherwise N open folders mean N captures, N memory reads and N stop guards per session.
+   * Execution and usage events name no folder, so a session seen in another folder is remembered. The end of a session no
+   * copy has seen goes to the first copy that hears of it.
+   */
+  private ownEvent(e: OpenCodeEvent, sid: string): boolean {
+    const dir = str(asRecord(e.location)['directory']) ?? str(asRecord(asRecord(e.data)['location'])['directory'])
+    if (dir !== undefined) {
+      const own = resolve(dir) === resolve(this.ctx.location.directory)
+      if (own) this.elsewhere.delete(sid)
+      else {
+        this.elsewhere.add(sid)
+        if (this.elsewhere.size > MAX_ELSEWHERE) this.elsewhere.delete(this.elsewhere.values().next().value as string)
+      }
+      return own
+    }
+    if (this.sessions.has(sid)) return true
+    return !this.elsewhere.has(sid) && (e.type !== 'session.deleted' || claimEvent(`${sid}:deleted`))
+  }
+
   async handleEvent(e: OpenCodeEvent): Promise<void> {
     const data = asRecord(e.data)
     const sid = str(data['sessionID'])
     if (e.type === 'model.updated') { this.models.invalidate(); return }
-    if (sid === undefined) return
+    if (sid === undefined || !this.ownEvent(e, sid)) return
     switch (e.type) {
       case 'session.created': {
         const s = this.session(sid)

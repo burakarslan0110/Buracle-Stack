@@ -91,6 +91,7 @@ export const TAIL_CHARS = 1_500
 export const SESSION_VARS = new Set([
   'BURACLE_SESSION_ID', 'BURACLE_HARNESS', 'CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT',
   'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'OPENCODE_SESSION_ID', 'OMP_SESSION_ID',
+  'QWEN_CODE_SESSION_ID', 'QWEN_ENV_FILE', 'PI_SESSION_ID', 'ANTIGRAVITY_CONVERSATION_ID',
 ])
 export const SECRET_RE = /(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})/g
 export const SECRET_FLAG_RE = /^(--?(?:api-key|token|password|secret))(=.*)?$/i

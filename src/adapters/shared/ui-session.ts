@@ -1,10 +1,10 @@
 import type { Harness } from '../../core/events'
 import { log } from '../../engine/log'
 
-// The four harnesses tell the memory UI when their sessions start, stay active and end (src/memory/ui-presence.ts),
-// independent of the memory capture. Claude Code and Codex run a process per hook event and call these; OpenCode and
-// omp call the same memory functions from their long-lived plugins. Every call is a few file operations, never waits
-// for the UI, and never throws.
+// Every harness tells the memory UI when its sessions start, stay active and end (src/memory/ui-presence.ts),
+// independent of the memory capture. The command-hook harnesses run a process per hook event and call these; the
+// in-process ones call the same memory functions from their long-lived plugins. Every call is a few file operations,
+// never waits for the UI, and never throws.
 
 export interface UiSessionHooks {
   /** A session started: record it, and start the UI when it does not run (or runs another build). */

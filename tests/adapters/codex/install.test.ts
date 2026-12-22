@@ -409,7 +409,7 @@ describe('codex installPlan', () => {
     expect(hookCommand('Stop')).toStartWith(HOOK_COMMAND_PREFIX)
   }))
 
-  test('I8 upgrade: an install with the legacy command keeps it under the default BURACLE_HOME (no re-trust, no moved user groups); a custom BURACLE_HOME switches', () => withSandbox(async ({ root, home }) => {
+  test('I8 upgrade: an install with the legacy command keeps it under the default BURACLE_HOME (no moved user groups); a custom BURACLE_HOME switches', () => withSandbox(async ({ root, home }) => {
     const hooksPath = join(home, '.codex', 'hooks.json')
     const legacyArtifacts = codexArtifacts({ canonical, buracle: '/b', pathRulesDir: '~/r', hookCommandPrefix: LEGACY_HOOK_COMMAND_PREFIX })
     await applyPlans([{ id: 'codex', harness: 'codex', ops: hooksJsonOps(hooksPath, { ...legacyArtifacts, hooksFile: { hooks: Object.fromEntries(Object.entries(legacyArtifacts.hooksFile.hooks).filter(([e]) => e !== 'SubagentStart')) } }) }])
@@ -421,7 +421,7 @@ describe('codex installPlan', () => {
     const r = await install()
     expect(r.conflicts).toEqual([])
     const after = JSON.parse(read(hooksPath)).hooks
-    expect(after.PreToolUse).toEqual([{ matcher: PRE_TOOL_MATCHER, hooks: [{ type: 'command', command: hookCommand('PreToolUse', LEGACY_HOOK_COMMAND_PREFIX), timeout: 10 }] }, userGroup])
+    expect(after.PreToolUse).toEqual([{ matcher: PRE_TOOL_MATCHER, hooks: [{ type: 'command', command: hookCommand('PreToolUse', LEGACY_HOOK_COMMAND_PREFIX), timeout: 10, onFailure: 'block' }] }, userGroup])
     expect(after.SubagentStart[0].hooks[0].command).toBe(hookCommand('SubagentStart', LEGACY_HOOK_COMMAND_PREFIX))
     await withEnv({ BURACLE_HOME: join(root, 'custom-home') }, async () => {
       expect(hookCommandPrefixFor(context(), await readLedger())).toBe(HOOK_COMMAND_PREFIX)
@@ -658,7 +658,7 @@ describe('config.toml keys for routing and the no-approval mode (phase 2)', () =
     writeFileSync(join(codex, 'config.toml'), `[hooks.state.${JSON.stringify(hookTrustKey(hooksPath, 'PreToolUse', 0, 0))}]\ntrusted_hash = ${JSON.stringify(hookTrustHash('PreToolUse', old, old.hooks[0] as Record<string, unknown>))}\n`)
     expect((await install()).conflicts).toEqual([])
     const after = JSON.parse(read(hooksPath)).hooks.PreToolUse
-    expect(after).toEqual([{ matcher: PRE_TOOL_MATCHER, hooks: [{ type: 'command', command: hookCommand('PreToolUse'), timeout: 10 }] }, user])
+    expect(after).toEqual([{ matcher: PRE_TOOL_MATCHER, hooks: [{ type: 'command', command: hookCommand('PreToolUse'), timeout: 10, onFailure: 'block' }] }, user])
     const r = await applyPlans([codexTrustPlan(context()) as NonNullable<ReturnType<typeof codexTrustPlan>>])
     expect(r.conflicts).toEqual([])
     expect(r.warnings).toEqual([expect.stringContaining('pre_tool_use:0:0')])

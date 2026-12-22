@@ -21,6 +21,16 @@ describe('review records (core reviews.ts)', () => {
     expect(reviewsInFlight(c)).toEqual([])
   })
 
+  test('a reviewer started beside a running one of its role joins the record; without `also`, or after the collection, it replaces it', () => {
+    const one = reviewStarted(bound(), { role: 'changes', handle: 'agent-7', provider: 'claude' }, 10)
+    const two = reviewStarted(one, { role: 'changes', handle: 'term-3', provider: 'codex', also: true }, 20)
+    expect(planReviews(two)).toEqual([{ role: 'changes', plan: PLAN, state: 'running', startedAt: 10, handle: 'agent-7 + term-3', provider: 'claude + codex' }])
+    expect(reviewsInFlight(two).map(reviewLabel)).toEqual(['changes-review (handle agent-7 + term-3, claude + codex)'])
+    expect(reviewOf(reviewStarted(two, { role: 'changes', handle: 'agent-9' }, 30), 'changes')).toMatchObject({ handle: 'agent-9', startedAt: 30 })
+    const done = reviewCollected(two, { role: 'changes', verdict: 'pass', fingerprint: 'f' }, 40)
+    expect(reviewOf(reviewStarted(done, { role: 'changes', handle: 'agent-10', also: true }, 50), 'changes')).toMatchObject({ handle: 'agent-10', startedAt: 50 })
+  })
+
   test('a second opinion has its own slot beside the native reviewer of the same role, its own label and an optional note', () => {
     const native = reviewStarted(bound(), { role: 'plan', handle: 'agent-1' }, 10)
     const both = reviewStarted(native, { role: 'plan', handle: 'cmp-plan-1', provider: 'codex', companion: true }, 11)

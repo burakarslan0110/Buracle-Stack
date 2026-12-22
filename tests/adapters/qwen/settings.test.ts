@@ -32,9 +32,24 @@ describe('Qwen Code settings: hooks from canonical/hooks.yaml', () => {
     expect(hooks['PostToolUse']?.map(g => g.hooks[0]?.async)).toEqual([undefined, true])
   })
 
-  test('timeouts are milliseconds of 1000 or more, which every supported Qwen Code release reads as milliseconds', () => {
-    for (const groups of Object.values(hooks)) for (const g of groups) expect(g.hooks[0]?.timeout).toBeGreaterThanOrEqual(1000)
-    expect(hooks['PreToolUse']?.[0]?.hooks[0]?.timeout).toBe(10_000)
+  // The 1.0 line knows seconds only (10,000 would be almost three hours); 0.26.1 to 0.31.0 read a value under 1000 as seconds.
+  test('timeouts are seconds under 1000, which every supported Qwen Code release reads as seconds', () => {
+    for (const groups of Object.values(hooks)) for (const g of groups) {
+      expect(g.hooks[0]?.timeout).toBeGreaterThanOrEqual(1)
+      expect(g.hooks[0]?.timeout).toBeLessThan(1000)
+    }
+    expect(hooks['PreToolUse']?.[0]?.hooks[0]?.timeout).toBe(10)
+  })
+
+  test('a matcher that names a tool of the stable line names its 1.0 twin too', () => {
+    const twins = { run_shell_command: 'Bash', monitor: 'Monitor', edit: 'Edit', write_file: 'Write', notebook_edit: 'NotebookEdit', read_file: 'Read', grep_search: 'Grep', glob: 'Glob', web_search: 'WebSearch', web_fetch: 'WebFetch', skill: 'Skill' }
+    const matchers = canonical.hooks.hooks.flatMap(h => { const b = h.bindings.qwen; return b !== undefined && !('unsupported' in b) ? [b, ...(b.also ?? [])] : [] })
+      .map(b => b.matcher).filter((m): m is string => typeof m === 'string')
+    expect(matchers.length).toBeGreaterThan(5)
+    for (const m of matchers) for (const [stable, modern] of Object.entries(twins)) {
+      const names = m.split('|')
+      expect({ matcher: m, tool: stable, twin: names.includes(modern) }).toEqual({ matcher: m, tool: stable, twin: names.includes(stable) })
+    }
   })
 
   test('a matcher is the union of the bindings, anchored; events that take none get none', () => {
@@ -81,7 +96,7 @@ describe('Qwen Code settings: MCP servers from canonical/mcp.yaml', () => {
 describe('Qwen Code adapter build', () => {
   test('writes one deterministic fragment of what the install merges into settings.json', async () => {
     const files = await adapter.build(ctx())
-    expect(files.map(f => f.path)).toEqual(['settings.fragment.json', 'QWEN.md', ...qwenContentFiles(canonical).map(f => f.path)])
+    expect(files.map(f => f.path)).toEqual(['settings.fragment.json', ...qwenContentFiles(canonical).map(f => f.path)])
     expect(files[0]?.content).toBe(settingsFragment(canonical, '{buracle}'))
     expect(files[0]?.content).toBe((await adapter.build(ctx()))[0]?.content as string)
     const parsed = JSON.parse(files[0]?.content as string) as { hooks: Record<string, unknown>, mcpServers: Record<string, { command?: string }> }

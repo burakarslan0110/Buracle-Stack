@@ -75,9 +75,9 @@
       "folder": "~/.qwen",
       "files": [
         "settings.json",
-        "QWEN.md"
+        "rules/"
       ],
-      "plugs": "`settings.json` içinde hook'lar ve MCP sunucuları, bir `QWEN.md` bloğu, yol kuralları, inceleme ajanları ve komutlar.",
+      "plugs": "`settings.json` içinde hook'lar ve MCP sunucuları, kurallar, inceleme ajanları ve komutlar.",
       "invoke": "/plan-build"
     },
     {

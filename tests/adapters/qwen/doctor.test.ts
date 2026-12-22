@@ -57,27 +57,30 @@ describe('doctor', () => {
     })
   })
 
-  test('after the install, with the shim in place: hooks, the guard probe and the servers are ok', async () => {
-    await withQwen('0.27.4', async () => {
+  // The probe calls the shell by the name the installed line gives it.
+  test.each([['0.27.4', 'run_shell_command'], ['1.0.0-preview.2', 'Bash']])('after the install of %s, with the shim in place: hooks, the guard probe (%s) and the servers are ok', async (version, tool) => {
+    await withQwen(version, async () => {
       await applyPlans([await adapter.installPlan(ctx())])
       shim()
       const items = await qwenDoctor(ctx())
       expect(byCheck(items, 'qwen.hooks')).toMatchObject({ level: 'ok' })
       expect(byCheck(items, 'qwen.hooks')?.detail).toContain('user-level hooks need no approval')
-      expect(byCheck(items, 'qwen.hooks.probe')).toMatchObject({ level: 'ok' })
+      expect(byCheck(items, 'qwen.hooks.probe')).toMatchObject({ level: 'ok', detail: expect.stringContaining(`in the tool ${tool},`) })
       expect(byCheck(items, 'qwen.mcp')).toMatchObject({ level: 'ok' })
       expect(byCheck(items, 'qwen.content')).toMatchObject({ level: 'ok' })
       expect(items.filter(i => i.level === 'error')).toEqual([])
     })
   }, 60_000)
 
-  test('a removed review agent file or QWEN.md block is a warning that names the file and the command', async () => {
+  test('a removed review agent or rule file is a warning that names the file and the command', async () => {
     await withQwen('0.27.4', async () => {
       await applyPlans([await adapter.installPlan(ctx())])
       rmSync(join(paths.qwenHome(), 'agents', 'changes-review.md'))
+      rmSync(join(paths.qwenHome(), 'rules', 'buracle', 'always.md'))
       const row = byCheck(await qwenDoctor(ctx()), 'qwen.content')
       expect(row).toMatchObject({ level: 'warn' })
       expect(row?.detail).toContain('agents/changes-review.md')
+      expect(row?.detail).toContain('rules/buracle/always.md')
       expect(row?.detail).toContain('buracle install qwen')
     })
   })

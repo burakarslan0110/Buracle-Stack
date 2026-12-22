@@ -271,6 +271,17 @@ export function classifyTool(harness: Harness, tool: string, rawInput: Record<st
   return classifyToolFor(harnessProfile(harness), tool, rawInput, cwd, knownServers, opts)
 }
 
+/**
+ * The kind of a tool the profile does not name, read from its arguments. Hosts rename their tools (Qwen Code 1.0 calls
+ * its shell `Bash`), and a guard that knew names only would let the renamed tool through.
+ */
+function kindByShape(input: Record<string, unknown>): ToolKind | undefined {
+  if (commandOf(input) !== undefined) return 'bash'
+  if (!PATH_FIELDS.some(f => typeof input[f] === 'string')) return undefined
+  if (typeof input['new_string'] === 'string' || typeof input['newString'] === 'string') return 'edit'
+  return typeof input['content'] === 'string' ? 'write' : undefined
+}
+
 /** `classifyTool` for a profile: everything it knows about the host's tools comes from there. */
 export function classifyToolFor(profile: Pick<HarnessProfile, 'tools' | 'mcp'>, tool: string, rawInput: Record<string, unknown>, cwd: string, knownServers?: readonly string[], opts?: ToolPathOptions): Pick<ToolCall, 'kind' | 'command' | 'paths' | 'mcp'> {
   const input: Record<string, unknown> = rawInput !== null && typeof rawInput === 'object' && !Array.isArray(rawInput) ? rawInput : {}
@@ -280,7 +291,8 @@ export function classifyToolFor(profile: Pick<HarnessProfile, 'tools' | 'mcp'>, 
   if (kind === undefined) {
     const mcp = parseMcpToolName(profile.mcp, tool, knownServers)
     if (mcp) return { kind: 'mcp', paths: [], mcp }
-    return { kind: 'other', paths: [] }
+    kind = kindByShape(input)
+    if (kind === undefined) return { kind: 'other', paths: [] }
   }
 
   if ((t.deviceScheme !== undefined || t.readFetchesUrls === true) && (kind === 'read' || kind === 'write')) {

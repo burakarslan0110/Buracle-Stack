@@ -69,7 +69,7 @@ describe('the harness registry', () => {
 
   test('the derived tables hold what the hand-written ones held', () => {
     expect(HARNESS_LABEL).toEqual({ claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', omp: 'Oh My Pi', qwen: 'Qwen Code', pi: 'Pi', agy: 'AGY CLI' })
-    expect([...NEUTRAL_SKILL_HARNESSES]).toEqual(['codex', 'opencode', 'omp', 'qwen', 'pi'])
+    expect([...NEUTRAL_SKILL_HARNESSES]).toEqual(['codex', 'opencode', 'omp', 'qwen', 'pi', 'agy'])
     expect(harnessesWhere(p => p.runtime === 'command')).toEqual(['claude', 'codex', 'qwen', 'agy'])
     expect(harnessesWhere(p => p.skills.readsClaudeProjectDir)).toEqual(['claude', 'opencode', 'omp'])
     expect(harnessesWhere(p => p.skills.readsClaudeUserDir)).toEqual(['claude', 'opencode'])
@@ -81,7 +81,7 @@ describe('the harness registry', () => {
       ['Bash', 'shell', 'shell_command', 'exec_command', 'local_shell', 'unified_exec', 'container.exec'],
       ['bash', 'shell'],
       ['bash', 'eval'],
-      ['run_shell_command', 'monitor'],
+      ['run_shell_command', 'monitor', 'Bash', 'BashInput', 'Monitor'],
       ['bash', 'codemode'],
       ['run_command', 'send_command_input'],
     ])
@@ -121,7 +121,7 @@ describe('a fifth harness is one profile', () => {
     expect(five.of('quill')).toBe(quill)
     expect(five.table(p => p.label)).toEqual({ ...HARNESS_LABEL, quill: 'Quill' })
     expect(five.table(p => p.bin)['quill']).toBe('quill')
-    expect(five.where(p => p.skills.readsAgentsDir)).toEqual(['codex', 'opencode', 'omp', 'qwen', 'pi'])
+    expect(five.where(p => p.skills.readsAgentsDir)).toEqual(['codex', 'opencode', 'omp', 'qwen', 'pi', 'agy'])
     expect(five.where(p => p.skills.linkDir !== undefined)).toEqual(['agy', 'quill'])
     expect(five.where(p => p.runtime === 'command')).toEqual(['claude', 'codex', 'qwen', 'agy', 'quill'])
   })

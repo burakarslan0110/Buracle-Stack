@@ -76,7 +76,7 @@ The checks after an edit also run ESLint, go vet, gofmt and `dotnet format`, whi
 | [Codex CLI](https://github.com/openai/codex) | OpenAI's coding agent that runs in the terminal | `hooks.json`, `config.toml`, an `AGENTS.md` block and skills | Apache-2.0 |
 | [OpenCode](https://opencode.ai) | An open source terminal coding agent for many model providers | Server and TUI plugins that run the shared hook pipeline | MIT |
 | [Oh My Pi](https://github.com/can1357/oh-my-pi) | A terminal coding agent with subagents, plan mode and LSP | An omp plugin with an extension | MIT |
-| [Qwen Code](https://github.com/QwenLM/qwen-code) | The Qwen team's terminal coding agent | Hooks and MCP in its settings, a `QWEN.md` block, review agents and commands | Apache-2.0 |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) | The Qwen team's terminal coding agent | Hooks and MCP in its settings, rules, review agents and commands | Apache-2.0 |
 | [Pi](https://github.com/earendil-works/pi) | A minimal terminal coding agent | An extension, an `AGENTS.md` block and MCP in `mcp.json` | MIT |
 | [AGY CLI](https://antigravity.google) | The terminal agent of Google Antigravity | `hooks.json`, `mcp_config.json` and a `buracle` plugin | Proprietary |
 

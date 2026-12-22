@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
+import { agyAlwaysRules } from '../../src/adapters/agy/plugin'
 import { renderRule as renderClaudeRule } from '../../src/adapters/claude/install'
 import { codexBuildFiles } from '../../src/adapters/codex/generate'
 import { renderRule as renderOmpRule } from '../../src/adapters/omp/build'
 import { ompCommandNames } from '../../src/adapters/omp/generated'
 import { agentsPointer } from '../../src/adapters/omp/install'
 import { agentsBlock } from '../../src/adapters/opencode/render'
+import { piAgentsBlock } from '../../src/adapters/pi/build'
+import { qwenMemoryBlock } from '../../src/adapters/qwen/content'
 import { pathRulesPointer } from '../../src/adapters/shared/rules'
+import { invocationOf, neutralDescription } from '../../src/adapters/shared/skills'
+import { HARNESSES } from '../../src/core/harness/index'
 import { loadCanonicalSync } from '../../src/engine/canonical'
 import { ALWAYS_TOTAL_BYTES } from '../../src/workflow/rules'
 
@@ -25,6 +30,9 @@ function alwaysLoaded(): Record<string, number> {
     codex: bytes(codex),
     opencode: bytes(agentsBlock(canonical, '~/.buracle/rules/paths')),
     omp: always.reduce((n, r) => n + bytes(renderOmpRule(r).content), 0) + bytes(agentsPointer({ commands: ompCommandNames(canonical) })),
+    qwen: bytes(qwenMemoryBlock(canonical)),
+    pi: bytes(piAgentsBlock(canonical, '~/.buracle/rules/paths')),
+    agy: bytes(agyAlwaysRules(canonical).content),
   }
 }
 
@@ -33,10 +41,20 @@ describe('what every session loads', () => {
     expect(ALWAYS_TOTAL_BYTES).toBe(8000)
     expect(always.map(r => r.id).sort()).toEqual(['core', 'explain', 'memory', 'tooling'])
     const sizes = alwaysLoaded()
+    expect(Object.keys(sizes).sort()).toEqual([...HARNESSES].sort())
     for (const [harness, n] of Object.entries(sizes)) {
       expect({ harness, bytes: n, fits: n < ALWAYS_TOTAL_BYTES }).toEqual({ harness, bytes: n, fits: true })
     }
     expect(Math.min(...Object.values(sizes))).toBeGreaterThan(2000)
+  })
+
+  // A harness lists the description of every skill the agent may load by itself, in every session, and cuts descriptions
+  // when the list outgrows its budget (Claude Code: 1% of the context window, Codex: 2%). A cut description loses its triggers.
+  test('the descriptions of the skills the agent loads by itself stay under 9,500 characters together, and each under 600', () => {
+    const listed = canonical.skills.filter(s => invocationOf(s) === 'implicit').map(s => ({ id: s.id, chars: neutralDescription(s).length }))
+    expect(listed.length).toBeGreaterThan(10)
+    expect(listed.filter(s => s.chars > 600)).toEqual([])
+    expect(listed.reduce((n, s) => n + s.chars, 0)).toBeLessThan(9500)
   })
 
   test('the path rules cost one line there: their names and their folder, not their globs', () => {
