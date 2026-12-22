@@ -3,7 +3,7 @@
 Buracle Stack follows [semantic versioning](https://semver.org). CI publishes every release on `main` with a tag
 `v<version>` and the install script attached; the GitHub release notes list each change.
 
-## Unreleased
+## 1.2.0
 
 ### Added
 
