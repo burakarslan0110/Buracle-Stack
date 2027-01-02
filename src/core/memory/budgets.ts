@@ -33,3 +33,38 @@ export interface BackupBudget {
 }
 
 export const BACKUP_BUDGET: BackupBudget = { keep: 10 }
+
+export interface DreamBudget {
+  /** The longest question to the model, in characters. */
+  inputChars: number
+  maxOutputTokens: number
+  /** Observations one run writes at most. */
+  observations: number
+  /** Memories in one set the model is asked about. */
+  setMax: number
+  bodyChars: number
+  /** The shortest quote that counts. */
+  quoteMin: number
+  /** How many of its closest memories each one is paired with. */
+  neighbours: number
+  /** The least word overlap (0..1) worth asking about. */
+  minScore: number
+  /** A word in more memories than this finds no candidates. */
+  commonWord: number
+  /** A word match at least this close keeps its place before one in meaning. */
+  closeWords: number
+  /** The newest memories of a brain that the similarity model compares. */
+  embedItems: number
+  /** A run ends after this, the model call and its writes included. */
+  totalMs: number
+  /** The part of it that is kept for the writes, after the model answered. */
+  writeMs: number
+  /** By themselves: one run in this time on the machine, and one in the other for each brain. */
+  machineEveryMs: number
+  brainEveryMs: number
+}
+
+export const DREAM_BUDGET: DreamBudget = {
+  inputChars: 12_000, maxOutputTokens: 1500, observations: 5, setMax: 6, bodyChars: 400, quoteMin: 8, neighbours: 5, minScore: 0.1, commonWord: 400, closeWords: 0.3, embedItems: 3000, totalMs: 120_000, writeMs: 15_000,
+  machineEveryMs: 3600_000, brainEveryMs: 86_400_000,
+}

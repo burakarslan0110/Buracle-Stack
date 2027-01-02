@@ -119,8 +119,15 @@ function inBucket(r: Rec, b: Bucket): boolean {
 
 const REVIEW = ['proposed', 'accepted', 'rejected']
 
+let saves = 0
+
 function call(name: string, a: Record<string, unknown>): unknown {
   if (process.env['FAKE_CORTEXDB_FAIL'] === name) throw new ToolError('injected failure')
+  // FAKE_CORTEXDB_DIE=before:<text> or after:<text> kills the process on the save of a memory with that text
+  // (`#<n>`: on its n-th save), before or after it is stored. Either way the caller gets no answer.
+  const die = name === 'memory_save' ? /^(before|after):(.+)$/.exec(process.env['FAKE_CORTEXDB_DIE'] ?? '') : null
+  const dies = die !== null && (/^#\d+$/.test(die[2] as string) ? ++saves === Number((die[2] as string).slice(1)) : String(a['content'] ?? '').includes(die[2] as string)) ? die[1] : undefined
+  if (dies === 'before') process.exit(1)
   const db = load()
   const now = new Date(nowMs()).toISOString().replace(/\.\d{3}Z$/, 'Z')
   const id = typeof a['memory_id'] === 'string' ? a['memory_id'] : ''
@@ -156,6 +163,7 @@ function call(name: string, a: Record<string, unknown>): unknown {
       }
       for (const s of sup) { const r = db.records[s]; if (r) r.metadata = { ...r.metadata, superseded_by: id, superseded_at: now } }
       save(db)
+      if (dies === 'after') process.exit(1)
       return { memory: view(db.records[id] as Rec) }
     }
     case 'memory_get': {

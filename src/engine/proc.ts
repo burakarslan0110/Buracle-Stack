@@ -5,6 +5,8 @@ export interface RunOptions {
   stdin?: string | Uint8Array
   signal?: AbortSignal
   processGroup?: boolean
+  /** With `processGroup`: what the command left running in its group ends with it, also after a normal exit. */
+  reapGroup?: boolean
 }
 
 export interface RunResult { code: number; stdout: string; stderr: string; timedOut: boolean; aborted?: boolean }
@@ -70,6 +72,9 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<RunRes
     send('SIGTERM')
     if (hardTimer === undefined) hardTimer = setTimeout(() => { send('SIGKILL') }, 2000)
   }
+  // A process group is cut off from the terminal and from this process's own end, so it is ended with it.
+  const onExit = () => { send('SIGKILL') }
+  if (group) process.once('exit', onExit)
   if (opts.timeoutMs !== undefined && opts.timeoutMs > 0) {
     killTimer = setTimeout(() => { timedOut = true; stop() }, opts.timeoutMs)
   }
@@ -81,10 +86,13 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<RunRes
   try {
     const code = await proc.exited
     await Promise.race([Promise.all([out.done, err.done]), delay(timedOut || aborted ? 200 : 1000)])
+    // The leader may be gone while a child of it ignores the SIGTERM.
+    if (group && (timedOut || aborted || opts.reapGroup === true)) send('SIGKILL')
     const res: RunResult = { code: timedOut ? 124 : code, stdout: out.text(), stderr: err.text(), timedOut }
     if (aborted) res.aborted = true
     return res
   } finally {
+    if (group) process.removeListener('exit', onExit)
     if (killTimer !== undefined) clearTimeout(killTimer)
     if (hardTimer !== undefined) clearTimeout(hardTimer)
     opts.signal?.removeEventListener('abort', onAbort)

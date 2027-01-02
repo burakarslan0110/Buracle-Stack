@@ -195,7 +195,9 @@ describe('toolchain.system: false keeps the pinned download from running', () =>
     const r = await runToolchain(bundle, { install: true, upgrade: false, system: false, checkLatest: false, nowMs: () => Date.parse('2026-11-01T00:00:00Z') })
     const item = r.items.find(i => i.label === 'jq')
     expect(item?.status).toBe('missing')
-    expect(calls.filter(u => !u.includes('cortexdb'))).toEqual([])
+    // CortexDB and the memory's model are not system tools.
+    expect(calls.filter(u => !u.includes('cortexdb') && !u.includes('/potion-base-8M/'))).toEqual([])
+    expect(r.items.find(i => i.id === 'tool:memory-model')).toMatchObject({ status: 'missing', required: false })
     expect(existsSync(paths.systemToolsDir())).toBe(false)
     expect(readToolchainState().system['jq']).toBeUndefined()
   })))

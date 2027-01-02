@@ -1,4 +1,5 @@
 import { readdirSync } from 'node:fs'
+import type { MemoryRunnerSetting } from '../core/config'
 import { HARNESSES, type Harness } from '../core/events'
 import { harnessProfile } from '../core/harness/index'
 import { HEADROOM, type Headroom } from '../core/memory/budgets'
@@ -29,6 +30,10 @@ export interface HarnessHold {
 export interface ModelChoice {
   picks: HarnessPick[]
   held: HarnessHold[]
+  /** The one harness the user lets run the memory's model (`memory.runners.harness`); no other is ever in the lists then. */
+  chosen?: Harness
+  /** What is wrong with the configuration: who may run the model is unknown, so nobody is asked until it is repaired. */
+  broken?: string
 }
 
 export const RECENT_HARNESS_MS = 7 * 86_400_000
@@ -128,7 +133,9 @@ export function runnersWithTools(): boolean {
 export function runnersLeftOut(opts: { withTools?: boolean, which?: (bin: string) => string | null } = {}): Harness[] {
   if (opts.withTools ?? runnersWithTools()) return []
   const which = opts.which ?? ((bin: string) => Bun.which(bin, { PATH: process.env['PATH'] ?? '' }))
-  return HARNESSES.filter(h => harnessProfile(h).runnerKeepsTools === true && which(harnessProfile(h).bin) !== null)
+  // With a harness chosen for the memory, no other one is a candidate, so none of them is "left out".
+  const only = memoryRunnerSetting()
+  return HARNESSES.filter(h => (only === 'auto' || h === only) && harnessProfile(h).runnerKeepsTools === true && which(harnessProfile(h).bin) !== null)
 }
 
 export function chooseHarnesses(opts: ChooseOptions = {}): ModelChoice {
@@ -174,18 +181,66 @@ export function chooseHarnesses(opts: ChooseOptions = {}): ModelChoice {
   return { picks, held }
 }
 
+/** The problems of config.yaml that hide what the user chose for the memory's model calls. A problem in another section does not. */
+const HIDES_THE_CHOICE = /^(?:invalid YAML|\(root\)|E[A-Z]+: |memory: |memory\.runners|memory\.dream)/
+
+/**
+ * What the user allows the memory's model calls. In a file that cannot be read the defaults stand, and they allow more
+ * than the user may have: `broken` says so, and then no call is made.
+ */
+export function memoryPolicy(): { harness: MemoryRunnerSetting, dream: boolean, broken?: string } {
+  try {
+    const { config, errors, files } = loadConfigSync({ repoRoot: paths.repoRoot() })
+    const broken = errors.find(e => e.startsWith(`${files.user}: `) && HIDES_THE_CHOICE.test(e.slice(files.user.length + 2)))
+    return { harness: config.memory.runners?.harness ?? 'auto', dream: config.memory.dream !== false, ...(broken !== undefined ? { broken } : {}) }
+  } catch (e) {
+    return { harness: 'auto', dream: false, broken: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** `memory.runners.harness` from the configuration; `auto` when it cannot be read. */
+export function memoryRunnerSetting(): MemoryRunnerSetting {
+  return memoryPolicy().harness
+}
+
+/**
+ * Who runs a model call of the memory. It follows `memory.runners.harness`: with a harness named there, that one or none,
+ * because falling back would hand the user's work to a provider they did not choose. Other model work (the second opinion)
+ * asks `chooseHarnesses` itself.
+ */
+export function chooseForMemory(opts: ChooseOptions & { setting?: MemoryRunnerSetting } = {}): ModelChoice {
+  const { setting: given, ...rest } = opts
+  const { harness, broken } = given !== undefined ? { harness: given, broken: undefined } : memoryPolicy()
+  if (broken !== undefined) return { picks: [], held: [], broken }
+  const setting = harness
+  if (setting === 'auto') return chooseHarnesses(rest)
+  const { model, prefer, ...others } = rest
+  const c = chooseHarnesses({ ...others, prefer: setting, ...(prefer === setting && model !== undefined ? { model } : {}) })
+  return { picks: c.picks.filter(p => p.harness === setting), held: c.held.filter(x => x.harness === setting), chosen: setting }
+}
+
 export function choiceWhy(c: ModelChoice): string {
-  if (c.held.length > 0) return c.held.map(h => h.why).join('; ')
+  if (c.broken !== undefined) return `the memory calls no model until config.yaml is repaired: ${c.broken}`
+  if (c.held.length > 0) {
+    const why = c.held.map(h => h.why).join('; ')
+    const until = choiceUntil(c)
+    return c.chosen === undefined ? why : `${why}; the memory waits for ${c.chosen} (memory.runners.harness)${until !== undefined ? ` until ${until}` : ''}`
+  }
   return 'no harness ran a session in the last week, so none can run the memory\'s model'
 }
 
 export function choiceSkip(c: ModelChoice): 'rate-limit' | 'runner-unavailable' | 'no-harness' {
   if (c.held.some(h => h.kind === 'window')) return 'rate-limit'
-  return c.held.length > 0 ? 'runner-unavailable' : 'no-harness'
+  return c.held.length > 0 || c.broken !== undefined ? 'runner-unavailable' : 'no-harness'
 }
 
 export function choiceHoldsRunner(c: ModelChoice): boolean {
-  return c.picks.length === 0 && c.held.some(h => h.kind === 'window')
+  return c.picks.length === 0 && (c.broken !== undefined || c.held.some(h => h.kind === 'window'))
+}
+
+/** The call waits for something only the user can change (the harness they chose, a broken config.yaml): that is no failed try. */
+export function choiceWaits(c: ModelChoice): boolean {
+  return c.chosen !== undefined || c.broken !== undefined
 }
 
 export function choiceUntil(c: ModelChoice): string | undefined {
@@ -208,6 +263,7 @@ export function choiceRunner(choice: ModelChoice, deps: ChoiceRunnerDeps = {}): 
   const run = async (prompt: string, opts: Parameters<ModelRunner>[1]): Promise<ModelAnswer> => {
     const errors: string[] = []
     let unavailable = picks.length > 0
+    let asked = false
     const now = deps.nowMs ?? Date.now
     for (let i = 0; i < picks.length; i++) {
       const pick = picks[i] as HarnessPick
@@ -229,13 +285,14 @@ export function choiceRunner(choice: ModelChoice, deps: ChoiceRunnerDeps = {}): 
       if (out.unavailable !== true && kind === 'login') markRunnerUnavailable(pick.harness, now(), error)
       else if (out.unavailable !== true) {
         unavailable = false
+        asked = true
         markRunnerFailed(pick.harness, now(), error, kind === 'refused', pick.model)
       }
       const next = picks[i + 1]
       deps.onNext?.(pick, error, next)
       if (next !== undefined) log('info', 'memory: a harness CLI failed; the call moves to the next harness', { from: pick.harness, to: next.harness, error })
     }
-    return { ok: false, text: '', error: errors.join('; ') || 'no harness can run the memory\'s model now', ...(unavailable ? { unavailable: true } : {}) }
+    return { ok: false, text: '', error: errors.join('; ') || 'no harness can run the memory\'s model now', ...(unavailable ? { unavailable: true } : {}), ...(asked ? {} : { asked: false as const }) }
   }
   run.current = undefined as HarnessPick | undefined
   return run

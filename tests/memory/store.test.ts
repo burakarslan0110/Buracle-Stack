@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { MemItem } from '../../src/core/memory/brain'
-import { closeAllCortex, CortexError, cortexFor } from '../../src/memory/cortex'
-import { brainLockFile } from '../../src/memory/layout'
+import { observationId, type Observation } from '../../src/core/memory/observation'
+import { closeAllCortex, CortexClient, CortexError, cortexFor } from '../../src/memory/cortex'
+import { brainDbFile, brainLockFile } from '../../src/memory/layout'
 import { tryLock } from '../../src/memory/lock'
-import { bucketExists, deleteItem, getStored, listAll, personRef, projectRef, refKey, saveItem, searchLayer, withBrainLock } from '../../src/memory/store'
+import { bucketCounts, bucketExists, deleteItem, getStored, listAll, listObservations, personRef, projectRef, refKey, saveItem, saveObservation, searchLayer, storedSave, withBrainLock } from '../../src/memory/store'
 import { withEnv, withSandbox } from '../helpers/sandbox'
+import { REAL_CORTEXDB } from './helpers'
 
 afterEach(async () => { await closeAllCortex() })
 
@@ -106,6 +110,117 @@ describe('store', () => {
         expect(env['CORTEXDB_PATH']).toBe(`${sb.home}/x.db`)
         expect(env['CORTEXDB_REMOTE']).toBeUndefined()
         expect(env['CORTEXDB_EMBED_BASE_URL']).toBeUndefined()
+      })
+    })
+  })
+
+  /** A CortexDB that exits with code 1 before it answers, as the loser of a start race does, the first `losses` times. */
+  function racingCortex(root: string, losses: number, after: 'start' | 'call' = 'start'): { bin: string, starts: () => number } {
+    const count = join(root, 'starts.txt')
+    const bin = join(root, 'racing-cortexdb.ts')
+    const fake = join(import.meta.dir, '..', 'fixtures', 'cortexdb', 'fake-cortexdb.ts')
+    writeFileSync(bin, [
+      `import { appendFileSync, readFileSync } from 'node:fs'`,
+      `appendFileSync(${JSON.stringify(count)}, 'x')`,
+      `if (readFileSync(${JSON.stringify(count)}, 'utf8').length <= ${losses}) {`,
+      after === 'start'
+        ? `  process.exit(1)`
+        : `  for await (const line of console) { const m = JSON.parse(line); if (m.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} })); if (m.method === 'tools/call') process.exit(1) }`,
+      `}`,
+      `await import(${JSON.stringify(fake)})`,
+    ].join('\n'))
+    return { bin, starts: () => (existsSync(count) ? readFileSync(count, 'utf8').length : 0) }
+  }
+
+  test('a save does not hide what another process wrote since the last list', async () => {
+    await withSandbox(async () => {
+      const ref = projectRef('alpha')
+      await saveItem(ref, item({ id: 'decision-a', title: 'A' }))
+      expect(await listAll(ref)).toHaveLength(1)
+      const other = new CortexClient(brainDbFile())
+      await other.call('memory_save', storedSave(ref, item({ id: 'decision-b', title: 'B' })))
+      await other.close()
+      await saveItem(ref, item({ id: 'decision-c', title: 'C' }))
+      expect((await listAll(ref)).map(i => i.id).sort()).toEqual(['decision-a', 'decision-b', 'decision-c'])
+    })
+  })
+
+  const linking = (...ids: string[]): Observation => ({
+    id: observationId('run1', 1), layer: 'project', created: '2027-01-02T10:00:00Z', updated: '2027-01-02T10:00:00Z', version: 1,
+    members: ids.map(id => ({ id, version: 1, hash: 'h', run: 'run1', at: '2027-01-02T10:00:00Z' })),
+  })
+
+  test('an observation is in no list, search, count or single read, and a deleted memory leaves it without a trace', async () => {
+    await withSandbox(async () => {
+      const ref = projectRef('alpha')
+      for (const id of ['a', 'b', 'c']) await saveItem(ref, item({ id: `decision-${id}`, title: `Orders rule ${id}` }))
+      const beta = projectRef('beta')
+      await saveItem(beta, item({ id: 'decision-a', title: 'Orders rule of beta' }))
+      await saveObservation(ref, linking('decision-a', 'decision-b', 'decision-c'))
+      await saveObservation(beta, linking('decision-a', 'decision-x'))
+      expect((await listObservations(ref)).map(o => o.members.length)).toEqual([3])
+      expect((await listAll(ref)).map(i => i.id).sort()).toEqual(['decision-a', 'decision-b', 'decision-c'])
+      expect((await bucketCounts()).projects).toEqual(new Map([['alpha', 3], ['beta', 1]]))
+      expect(await getStored(ref, 'observation-run1-1')).toBeUndefined()
+      for (const q of ['observation', 'run1', 'zzobservationlink', 'decision-a', 'orders rule']) expect((await searchLayer(ref, q, 20)).filter(h => h.item.id.startsWith('observation'))).toEqual([])
+
+      expect(await deleteItem(ref, 'decision-b')).toBe(true)
+      expect((await listObservations(ref))[0]).toMatchObject({ version: 2, members: [{ id: 'decision-a' }, { id: 'decision-c' }] })
+      expect(JSON.stringify(await listObservations(ref))).not.toContain('decision-b')
+      // The same id in another brain is another memory.
+      expect((await listObservations(beta))[0]?.members).toHaveLength(2)
+      expect(await deleteItem(ref, 'decision-c')).toBe(true)
+      expect(await listObservations(ref)).toEqual([])
+      expect((await listAll(ref)).map(i => i.id)).toEqual(['decision-a'])
+    })
+  })
+
+  test.skipIf(REAL_CORTEXDB)('a delete that stops half-way leaves an unlinked memory, never a link to a deleted one; the next delete ends it', async () => {
+    await withSandbox(async () => {
+      const ref = projectRef('alpha')
+      for (const id of ['a', 'b', 'c']) await saveItem(ref, item({ id: `decision-${id}`, title: id }))
+      await saveObservation(ref, linking('decision-a', 'decision-b', 'decision-c'))
+      await closeAllCortex()
+      await withEnv({ FAKE_CORTEXDB_FAIL: 'memory_delete' }, async () => { await expect(deleteItem(ref, 'decision-b')).rejects.toThrow('injected failure') })
+      await closeAllCortex()
+      expect((await listObservations(ref))[0]?.members.map(m => m.id)).toEqual(['decision-a', 'decision-c'])
+      expect(await getStored(ref, 'decision-b')).toBeDefined()
+      expect(await deleteItem(ref, 'decision-b')).toBe(true)
+      expect(await getStored(ref, 'decision-b')).toBeUndefined()
+      expect((await listObservations(ref))[0]?.members).toHaveLength(2)
+    })
+  })
+
+  test('a child that loses the start race is started again and the write is kept', async () => {
+    await withSandbox(async (sb) => {
+      const racing = racingCortex(sb.root, 2)
+      await withEnv({ BURACLE_CORTEXDB_BIN: racing.bin }, async () => {
+        const ref = projectRef('alpha')
+        await saveItem(ref, item({ id: 'decision-x', title: 'X' }))
+        expect((await getStored(ref, 'decision-x'))?.item.title).toBe('X')
+        expect(racing.starts()).toBe(3)
+      })
+    })
+  })
+
+  test('a child that never gets ready fails after two more starts', async () => {
+    await withSandbox(async (sb) => {
+      const racing = racingCortex(sb.root, 99)
+      await withEnv({ BURACLE_CORTEXDB_BIN: racing.bin }, async () => {
+        const err = await cortexFor(`${sb.home}/z.db`).call('memory_list_all', {}).catch(e => e)
+        expect(err).toMatchObject({ code: 'exited' })
+        expect(racing.starts()).toBe(3)
+      })
+    })
+  })
+
+  test('a request that was sent is never repeated: a child that dies on it is an error', async () => {
+    await withSandbox(async (sb) => {
+      const racing = racingCortex(sb.root, 1, 'call')
+      await withEnv({ BURACLE_CORTEXDB_BIN: racing.bin }, async () => {
+        const err = await cortexFor(`${sb.home}/w.db`).call('memory_save', {}).catch(e => e)
+        expect(err).toMatchObject({ code: 'exited' })
+        expect(racing.starts()).toBe(1)
       })
     })
   })

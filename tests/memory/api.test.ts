@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+import type { MemItem } from '../../src/core/memory/brain'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { get, MemoryError, remember, search, update, write, type WriteInput } from '../../src/memory/api'
 import { brainLockFile, redactionsFile } from '../../src/memory/layout'
 import { tryLock } from '../../src/memory/lock'
-import { getStored, listAll, personRef, projectRef, refKey, saveItem } from '../../src/memory/store'
+import { memMatchesWords } from '../../src/core/memory/filter'
+import { importEntries } from '../../src/memory/bucket-io'
+import { claimHash } from '../../src/memory/observations'
+import { deleteItem, getStored, listAll, listObservations, personRef, projectRef, refKey, saveItem, saveObservation } from '../../src/memory/store'
 import { withEnv } from '../helpers/sandbox'
 import { agentCtx, humanCtx, makeRepo, withBrain } from './helpers'
 
@@ -47,6 +51,122 @@ describe('memory_write', () => {
       expect(first?.review).toBe('pending')
       expect(first?.harness).toBe('codex')
       expect(first?.commit).toMatch(/^[0-9a-f]{7,}$/)
+    })
+  })
+
+  test('memories that say the same are one row with their number, found by any of them; the page count follows', async () => {
+    await withBrain(async ({ repo }) => {
+      const ref = projectRef('demo')
+      const ctx = agentCtx(repo)
+      const titles = ['Archive orders expire after a week', 'Old purchases vanish from cold storage once seven days are over', 'Archive orders expire once a week has passed']
+      const ids: string[] = []
+      for (const [n, title] of titles.entries()) ids.push((await write({ ...humanCtx(repo), session: `0199a213-81c0-7800-8aa1-bbab2a035b0${n}` }, { kind: 'knowledge', title, body: '', force: true, ...(n === 0 ? { importance: 5 } : {}) })).id)
+      for (let n = 0; n < 12; n++) await write(humanCtx(repo), { kind: 'knowledge', title: `Archive shelf ${n} holds paper`, body: '', force: true })
+      const all = new Map((await listAll(ref)).map(i => [i.id, i]))
+      const at = '2027-01-02T10:00:00Z'
+      const linkedRow = (list: readonly string[]): Parameters<typeof saveObservation>[1] => ({ id: 'observation-r1-1', layer: 'project', created: at, updated: at, version: 1, members: list.map(id => ({ id, version: 1, hash: claimHash(all.get(id) as MemItem), run: 'r1', at })) })
+      const before = await search(ctx, { query: 'archive', limit: 20 })
+      expect(before.total).toBe(14)
+      await saveObservation(ref, linkedRow(ids))
+
+      // Only the second one has these words; the row is the one that stands for the three.
+      const found = await search(ctx, { query: 'purchases vanish cold' })
+      expect(found.rows).toMatchObject([{ id: ids[0], linked: { observation: 'observation-r1-1', memories: 3, evidence: 3 } }])
+      expect(found.text).toContain('[3 memories say this, from 3 sessions; memory_get(observation-r1-1) lists them]')
+
+      const pages = [await search(ctx, { query: 'archive', limit: 5 }), await search(ctx, { query: 'archive', limit: 5, offset: 5 }), await search(ctx, { query: 'archive', limit: 5, offset: 10 })]
+      expect(pages.map(p => [p.total, p.rows.length])).toEqual([[13, 5], [13, 5], [13, 3]])
+      const shown = pages.flatMap(p => p.rows.map(r => r.id))
+      expect(new Set(shown).size).toBe(13)
+      expect(shown.filter(id => ids.includes(id))).toEqual([ids[0] as string])
+
+      // Whoever narrows the search, asks for every status or looks around a memory gets the memories themselves.
+      const raw = async (input: Parameters<typeof search>[1]): Promise<string[]> => (await search(ctx, { limit: 20, ...input })).rows.filter(r => r.linked === undefined && ids.includes(r.id)).map(r => r.id).sort()
+      expect(await raw({ query: 'archive expire', types: ['knowledge'] })).toEqual([ids[0], ids[2]].sort() as string[])
+      expect(await raw({ query: 'archive expire', status: 'any' })).toEqual([ids[0], ids[2]].sort() as string[])
+      expect(await raw({ query: 'archive expire', since: '2020-01-01' })).toEqual([ids[0], ids[2]].sort() as string[])
+      expect(await raw({ types: ['knowledge'] })).toEqual([...ids].sort())
+      expect(await raw({ around: ids[1] as string })).toEqual(expect.arrayContaining([ids[1] as string]))
+
+      const got = await get(ctx, { ids: ['observation-r1-1'] })
+      expect(got.items.map(i => i.id).sort()).toEqual([...ids].sort())
+      for (const id of ids) expect(got.text).toContain(`- ${id} · knowledge · `)
+      for (const title of titles) expect(got.text).toContain(title)
+      expect(got.text).toContain('bbab2a035b01')
+
+      // A rewritten memory says something else now; a deleted one is gone. With one left there is nothing to fold.
+      await update(humanCtx(repo), { id: ids[2] as string, patch: { title: 'Archive orders expire after a month' } })
+      expect((await search(ctx, { query: 'purchases vanish cold' })).rows).toMatchObject([{ id: ids[0], linked: { memories: 2, evidence: 2 } }])
+      expect((await search(ctx, { query: 'archive expire month' })).rows.map(r => r.id)).toContain(ids[2] as string)
+      await deleteItem(ref, ids[0] as string)
+      const alone = await search(ctx, { query: 'purchases vanish cold' })
+      expect(alone.rows.map(r => [r.id, r.linked])).toEqual([[ids[1] as string, undefined]])
+      expect((await get(ctx, { ids: ['observation-r1-1'] })).text).toContain('Not found')
+    })
+  })
+
+  test('groups that fill the whole answer of the engine do not hide the hits behind them', async () => {
+    await withBrain(async ({ repo }) => {
+      const ref = projectRef('demo')
+      const at = '2027-01-02T10:00:00Z'
+      const one = (id: string, title: string, body = ''): MemItem => ({ id, kind: 'knowledge', layer: 'project', title, summary: '', body, tags: [], sources: [], about: [], status: 'active', review: 'pending', importance: 3, created: at, updated: at, author: 'agent', version: 1, history: [] })
+      const LONG_KEY = 'ENABLE_BACKGROUND_ARCHIVE_RETENTION_CHECKS'
+      const groups = Array.from({ length: 5 }, (_, g) => Array.from({ length: 20 }, (_, n) => one(`knowledge-g${g}-${n}`, `Archive archive archive ${g}`)))
+      await importEntries(ref, [one('knowledge-alone', 'Shelf plan of the cellar', 'The archive is in the back.'), ...groups.flat()].map(item => ({ item, keep: {} })), { nowMs: Date.parse(at) })
+      for (const [g, list] of groups.entries()) await saveObservation(ref, { id: `observation-r1-${g}`, layer: 'project', created: at, updated: at, version: 1, members: list.map(i => ({ id: i.id, version: 1, hash: claimHash(i), run: 'r1', at })) })
+      const r = await search(agentCtx(repo), { query: 'archive' })
+      expect(r.total).toBe(6)
+      expect(r.rows.map(x => x.id)).toContain('knowledge-alone')
+      expect(r.rows.filter(x => x.linked?.memories === 20)).toHaveLength(5)
+      expect((await search(agentCtx(repo), { query: 'archive', limit: 5, offset: 5 })).rows).toHaveLength(1)
+      // The word may stand behind more words than the search terms of a memory hold.
+      const words = Array.from({ length: 420 }, (_, n) => `w${n.toString(36)}q`).join(' ')
+      await importEntries(ref, [{ item: { ...one('knowledge-alone', 'Shelf plan of the cellar', `${words} archive ${LONG_KEY}`), version: 2 }, keep: {} }], { nowMs: Date.parse(at) })
+      for (const i of groups.flat()) await saveItem(ref, i)
+      expect((await search(agentCtx(repo), { query: 'archive' })).rows.map(x => x.id)).toContain('knowledge-alone')
+      expect(memMatchesWords((await getStored(ref, 'knowledge-alone'))?.item as MemItem, LONG_KEY)).toBe(true)
+    })
+  }, 30_000)
+
+  test('a memory that moves to another brain or kind leaves the observations of the brain it was in', async () => {
+    await withBrain(async ({ repo }) => {
+      const ref = projectRef('demo')
+      const ids: string[] = []
+      for (const n of ['one', 'two', 'three', 'four']) ids.push((await write(humanCtx(repo), { kind: 'knowledge', title: `Fact ${n}`, body: n })).id)
+      const at = '2027-01-02T10:00:00Z'
+      await saveObservation(ref, { id: 'observation-r1-1', layer: 'project', created: at, updated: at, version: 1, members: ids.map(id => ({ id, version: 1, hash: 'h', run: 'r1', at })) })
+      await update(humanCtx(repo), { id: ids[0] as string, patch: { move: { layer: 'person' } } })
+      await update(humanCtx(repo), { id: ids[1] as string, patch: { move: { kind: 'gotcha' } } })
+      expect((await listObservations(ref))[0]?.members.map(m => m.id)).toEqual(ids.slice(2))
+      expect(await listObservations(personRef())).toEqual([])
+    })
+  })
+
+  test('the same /remember text is kept once; another text, letter case or writer is a note of its own', async () => {
+    await withBrain(async ({ repo }) => {
+      const text = 'Run `npm test  -- --ci` with two spaces'
+      const first = await remember(humanCtx(repo), text)
+      expect(first.action).toBe('created')
+      for (const again of [text, `  ${text}\n`]) expect(await remember(humanCtx(repo), again)).toEqual({ action: 'unchanged', id: first.id, layer: 'project' })
+      expect((await remember(humanCtx(repo), 'Run `NPM test  -- --ci` with two spaces')).action).toBe('created')
+      expect((await remember(humanCtx(repo), 'Run `npm test   -- --ci` with two spaces')).action).toBe('created')
+      expect((await remember(humanCtx(repo), `${text}\nand read the log`)).action).toBe('created')
+      expect((await remember(agentCtx(repo), text)).action).toBe('created')
+      const notes = await Promise.all([1, 2, 3, 4].map(() => remember(humanCtx(repo), 'Said four times at once')))
+      expect(new Set(notes.map(x => x.id)).size).toBe(1)
+    })
+  })
+
+  test('a claim with another number, name or negation is no duplicate; one that swaps a plain word is left to the agent', async () => {
+    await withBrain(async ({ repo }) => {
+      const ctx = agentCtx(repo)
+      const put = async (title: string): Promise<string> => (await write(ctx, { type: 'knowledge', title, body: 'x' })).action
+      expect(await put('API requests time out after 30 seconds')).toBe('created')
+      expect(await put('API requests time out after 10 seconds')).toBe('created')
+      expect(await put('API requests never time out after 10 seconds')).toBe('created')
+      expect(await put('API requests time out after 10 seconds.')).toBe('duplicate_suspected')
+      expect(await put('Deploy the docs site from the main branch')).toBe('created')
+      expect(await put('Deploy the docs site from the release branch')).toBe('duplicate_suspected')
     })
   })
 

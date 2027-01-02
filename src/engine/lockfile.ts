@@ -26,12 +26,25 @@ function runForText(argv: string[]): string | undefined {
   }
 }
 
+/** The same from /proc, for a Linux whose `ps` cannot tell it (BusyBox). Its start is counted in hundredths of a second since boot. */
+function procLookUp(pid: number): ProcessSeen | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19])
+    const boot = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1])
+    const startedAt = (boot + ticks / 100) * 1000
+    return { startedAt: Number.isFinite(startedAt) ? startedAt : undefined, command: readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ').trim() }
+  } catch {
+    return undefined
+  }
+}
+
 // When a live process started (epoch ms) and what it runs; undefined when no lookup answers (no ps, a timeout).
 export function lookUpProcess(pid: number, opts: { os?: NodeJS.Platform, run?: (argv: string[]) => string | undefined, nowMs?: number } = {}): ProcessSeen | undefined {
   if (opts.os === undefined && lockTestHooks.lookUpProcess !== undefined) return lockTestHooks.lookUpProcess(pid)
   const run = opts.run ?? runForText
   const line = (run(['ps', '-o', 'etime=,command=', '-p', String(pid)]) ?? '').trim()
-  if (line === '') return undefined
+  if (line === '') return opts.run === undefined && (opts.os ?? process.platform) === 'linux' ? procLookUp(pid) : undefined
   const space = line.search(/\s/)
   const elapsed = parseEtime(space < 0 ? line : line.slice(0, space))
   return { startedAt: elapsed === undefined ? undefined : (opts.nowMs ?? Date.now()) - elapsed * 1000, command: space < 0 ? '' : line.slice(space + 1) }

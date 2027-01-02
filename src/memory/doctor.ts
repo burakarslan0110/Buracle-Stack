@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { realPath } from '../engine/fsx'
 import { run } from '../engine/proc'
 import { checkCortexdb } from '../engine/toolchain/cortexdb'
+import { EMBED_MODEL, readEmbedModel } from '../engine/toolchain/embed-model'
 import { readLedgerSync } from '../engine/txn'
 import { HARNESSES, type Harness } from '../core/events'
 import { harnessProfile } from '../core/harness/index'
@@ -129,6 +130,8 @@ export async function memDoctor(opts: { cwd: string, mcp?: boolean, leak?: boole
   if (bin.status !== 'ok') add('error', 'cortexdb', bin.detail)
   else if (old !== undefined) add('error', 'cortexdb', `${bin.path}: ${old} (buracle install takes the newest release)`)
   else add('ok', 'cortexdb', bin.source === 'env' ? `${bin.path} (BURACLE_CORTEXDB_BIN)` : `${bin.version}, sha256 verified`)
+  const model = readEmbedModel()
+  add(model.status === 'ok' ? 'ok' : 'info', 'similarity model', model.status === 'ok' ? `${EMBED_MODEL.name}, sha256 verified` : `${model.detail}; optional: until then a dream finds memories alike by their words`)
   const db = brainDbFile()
   if (existsSync(db)) add('ok', 'brain', `${db} (${Math.max(1, Math.round(statSync(db).size / 1024))} KB)`)
   else add('ok', 'brain', `${db} does not exist yet; the first memory write creates it`)

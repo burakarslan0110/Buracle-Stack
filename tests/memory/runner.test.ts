@@ -204,4 +204,48 @@ describe('runner', () => {
       })
     })
   })
+
+  test('a CLI that hangs is ended at its time with everything it started, also a child that ignores the signal', async () => {
+    await withSandbox(async ({ root }) => {
+      const bin = join(root, 'bin')
+      const pids = join(root, 'pids')
+      fakeExe(join(bin, 'codex'), [
+        "const child = Bun.spawn([process.execPath, '-e', \"process.on('SIGTERM', () => {}); console.log('up'); setInterval(() => {}, 1000)\"], { stdout: 'pipe', env: { ...process.env } })",
+        'await child.stdout.getReader().read()',
+        `fs.writeFileSync(${JSON.stringify(pids)}, process.pid + ' ' + child.pid)`,
+        'setInterval(() => {}, 1000)',
+      ].join('\n'))
+      await withEnv({ PATH: narrowPath(bin) }, async () => {
+        const r = await harnessRunner('codex')('hello', { maxOutputTokens: 100, timeoutMs: 2_500 })
+        expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no answer within') })
+      })
+      const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+      const started = readFileSync(pids, 'utf8').split(' ').map(Number)
+      expect(started).toHaveLength(2)
+      for (let n = 0; n < 40 && started.some(alive); n++) await Bun.sleep(50)
+      expect(started.filter(alive)).toEqual([])
+    })
+  }, 20_000)
+
+  test('a signal during a call ends the CLI and this process with the code of the signal: no other harness is tried, and the folder is gone', async () => {
+    await withSandbox(async ({ root }) => {
+      for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+        const bin = join(root, `bin-${sig}`)
+        const up = join(root, `up-${sig}`)
+        const second = join(root, `second-${sig}`)
+        fakeExe(join(bin, 'opencode'), `fs.writeFileSync(${JSON.stringify(up)}, process.pid + ' ' + process.cwd())\nsetInterval(() => {}, 1000)`)
+        fakeExe(join(bin, 'claude'), `fs.writeFileSync(${JSON.stringify(second)}, '1')\nconsole.log('ANSWER')`)
+        const script = `const { choiceRunner } = await import(${JSON.stringify(join(import.meta.dir, '../../src/memory/model.ts'))}); const r = await choiceRunner({ picks: [{ harness: 'opencode' }, { harness: 'claude' }], held: [] })('p', { maxOutputTokens: 10, timeoutMs: 20000 }); console.log('went on', JSON.stringify(r))`
+        const child = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'inherit', env: { ...process.env, PATH: narrowPath(bin) } })
+        for (let n = 0; n < 200 && !(existsSync(up) && readFileSync(up, 'utf8').includes(' ')); n++) await Bun.sleep(25)
+        const [pid, cwd] = readFileSync(up, 'utf8').split(' ') as [string, string]
+        child.kill(sig)
+        expect(await child.exited).toBe(code)
+        expect(await new Response(child.stdout).text()).toBe('')
+        expect(existsSync(second)).toBe(false)
+        expect(existsSync(cwd)).toBe(false)
+        expect(() => process.kill(Number(pid), 0)).toThrow()
+      }
+    })
+  }, 20_000)
 })

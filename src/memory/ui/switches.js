@@ -42,7 +42,7 @@ async function save(sw, value, msg, ctx) {
   return true
 }
 
-function boolField(sw, ctx) {
+export function boolField(sw, ctx) {
   const id = idOf(sw.key)
   const input = h('input', { type: 'checkbox', id, role: 'switch', 'data-key': id, ...(sw.value === true ? { checked: true } : {}) })
   const msg = h('span', { class: 'field-msg', 'aria-live': 'polite' }, stateLine(sw))
@@ -61,7 +61,7 @@ function boolField(sw, ctx) {
     h('span', { class: 'switch' }, input, h('span', { class: 'switch-track', 'aria-hidden': 'true' })))
 }
 
-function enumField(sw, ctx) {
+export function enumField(sw, ctx, onSaved = null) {
   const id = idOf(sw.key)
   const msg = h('span', { class: 'field-msg', 'aria-live': 'polite' }, stateLine(sw))
   const radios = (sw.values ?? []).map(v => {
@@ -72,6 +72,7 @@ function enumField(sw, ctx) {
       for (const r of radios) r.input.disabled = true
       const ok = await save(sw, v, msg, ctx)
       if (!ok) for (const r of radios) r.input.checked = r.value === sw.value
+      else onSaved?.()
       for (const r of radios) r.input.disabled = false
     })
     return { value: v, input, el: h('div', { class: 'choice' }, input, h('label', { for: rid }, v)) }

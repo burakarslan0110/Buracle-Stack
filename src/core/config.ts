@@ -6,6 +6,9 @@ export type CompanionSetting = 'off' | 'auto' | Harness
 // A harness whose adapter is still pending has no second-opinion run, so it is no valid setting.
 export const COMPANION_SETTINGS: readonly CompanionSetting[] = ['off', 'auto', ...harnessesWhere(p => p.adapterPending !== true && p.companionPending !== true)]
 
+export type MemoryRunnerSetting = 'auto' | Harness
+export const MEMORY_RUNNER_SETTINGS: readonly MemoryRunnerSetting[] = ['auto', ...harnessesWhere(p => p.adapterPending !== true)]
+
 export interface BuracleConfig {
   version: 1
   repo?: string
@@ -16,7 +19,7 @@ export interface BuracleConfig {
     questions: boolean, reviews: { plan: boolean, changes: boolean, goal: boolean, companion: CompanionSetting }, goalVerification: boolean, modelSwitch: 'off' | 'manual', nativePlanMode: 'off' | 'on'
   }
   checkers: { enabled: boolean, languages: string[] }
-  memory: { ui: { autostart: boolean }, exclude: string[], runners?: { withTools: boolean } }
+  memory: { ui: { autostart: boolean }, exclude: string[], dream?: boolean, runners?: { harness?: MemoryRunnerSetting, withTools: boolean } }
   statusline: { style: 'buracle' | 'full' | 'compact', emoji: boolean }
   skills: { sources: Array<{ name: string, path?: string, git?: string, ref?: string }>, share: 'ask' | 'off' }
   update: { minReleaseAgeDays: number }
@@ -48,7 +51,8 @@ export function defaultConfig(): BuracleConfig {
     memory: {
       ui: { autostart: true },
       exclude: [],
-      runners: { withTools: false },
+      dream: true,
+      runners: { harness: 'auto', withTools: false },
     },
     statusline: { style: 'buracle', emoji: true },
     skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], share: 'off' },
@@ -114,11 +118,12 @@ const CONFIG_SCHEMA: Schema = {
     checkers: { t: 'obj', fields: { enabled: bool, languages: strList } },
     memory: {
       t: 'obj',
-      optional: ['runners'],
+      optional: ['runners', 'dream'],
       fields: {
         ui: { t: 'obj', fields: { autostart: bool } },
         exclude: strList,
-        runners: { t: 'obj', fields: { withTools: bool } },
+        dream: bool,
+        runners: { t: 'obj', optional: ['harness'], fields: { harness: { t: 'enum', values: MEMORY_RUNNER_SETTINGS }, withTools: bool } },
       },
     },
     statusline: {

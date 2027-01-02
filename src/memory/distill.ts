@@ -1,9 +1,11 @@
 import { join } from 'node:path'
-import { isLive, KIND_INFO, memProtected, type MemItem, type MemLayer, type MemOrigin } from '../core/memory/brain'
+import { isLive, KIND_INFO, memProtected, type MemItem, type MemKind, type MemLayer, type MemOrigin } from '../core/memory/brain'
 import type { Harness } from '../core/events'
 import { isHarness } from '../core/events'
 import { memNoteHarness } from '../core/memory/note'
+import { claimOf } from '../core/memory/observation'
 import { memTitleSimilarity, memTitleWords } from '../core/memory/query'
+import { claimDifference } from '../core/memory/same-claim'
 import { memSessionMemoryId } from '../core/memory/session'
 import { spoolDigest, spoolHasPromptedTurn } from '../core/memory/spool'
 import { redact } from '../core/memory/redact'
@@ -15,10 +17,10 @@ import * as paths from '../engine/paths'
 import { conflictWhy, write, type MemoryConflict, type MemoryCtx } from './api'
 import { locksDir } from './layout'
 import { acquireLock } from './lock'
-import { chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceWhy } from './model'
+import { chooseForMemory, choiceHoldsRunner, choiceRunner, choiceSkip, choiceWaits, choiceWhy, type ModelChoice } from './model'
 import { slugExclusion } from './project'
 import { RUNNER_DEADLINE_MS, RUNNER_TIMEOUT_MS, runnerRefusesForGood, sessionModel, type ModelRunner } from './runner'
-import { readSessionRecord } from './session-open'
+import { readSessionRecord, writeSessionRecord, type CaptureTodo } from './session-open'
 import { readSpool, recordRedactions } from './spool'
 import { getStored, listAll, personRef, projectRef, recordEvent, saveItem, withBrainLock, type BrainRef } from './store'
 
@@ -52,7 +54,7 @@ export interface DistillDecision {
   conflicts?: MemoryConflict[]
 }
 
-export type DistillSkip = 'disabled' | 'rate-limit' | 'no-harness' | 'nothing-to-distill' | 'no-session-memory' | 'dry-run' | 'runner-failed' | 'runner-unavailable' | 'invalid-reply' | 'already-distilled' | 'busy' | 'excluded'
+export type DistillSkip = 'disabled' | 'rate-limit' | 'no-harness' | 'nothing-to-distill' | 'no-session-memory' | 'dry-run' | 'runner-failed' | 'runner-unavailable' | 'invalid-reply' | 'already-distilled' | 'busy' | 'excluded' | 'store-failed'
 
 export interface DistillResult {
   harness: Harness
@@ -60,6 +62,8 @@ export interface DistillResult {
   ran: boolean
   skipped?: DistillSkip
   detail?: string
+  /** The harness the user chose cannot run now and no other may: the session waits for it, however often that happens. */
+  waits?: true
   ranBy?: Harness
   model?: string
   inputChars: number
@@ -168,10 +172,12 @@ export function checkReply(text: string, maxCandidates: number = DISTILL_BUDGET.
   return { ok: true, reply: { summary, candidates } }
 }
 
-export function distillDecision(c: { type: string, title: string }, similar: ReadonlyArray<{ id: string, type: string, title: string }>): { op: 'add' | 'update' | 'noop', target?: string } {
+/** Whether a candidate repeats or extends an existing memory by its wording. One that states another fact never does (`claimDifference`). */
+export function distillDecision(c: { type: string, title: string, summary?: string }, similar: ReadonlyArray<{ id: string, type: string, title: string, summary?: string }>): { op: 'add' | 'update' | 'noop', target?: string } {
   let best: { id: string, sim: number, same: boolean } | undefined
   for (const s of similar) {
     const sim = memTitleSimilarity(c.title, s.title)
+    if (sim < 0.6 || claimDifference(s, c) !== undefined) continue
     const same = s.type === c.type
     if (!best || sim > best.sim || (sim === best.sim && same && !best.same)) best = { id: s.id, sim, same }
   }
@@ -263,8 +269,8 @@ function existingBlock(existing: readonly MemItem[], material: string): string {
 }
 
 /** One model call at a time on this machine, however many terminals end a session together. */
-async function withModelSlot<T>(fn: () => Promise<T>): Promise<{ ran: true, value: T } | { ran: false }> {
-  const release = await acquireLock(join(locksDir(), 'capture-model.lock'), { timeoutMs: 4 * 60_000, staleMs: RUNNER_TIMEOUT_MS + 60_000, heartbeat: true })
+export async function withModelSlot<T>(fn: () => Promise<T>, waitMs = 4 * 60_000): Promise<{ ran: true, value: T } | { ran: false }> {
+  const release = await acquireLock(join(locksDir(), 'capture-model.lock'), { timeoutMs: waitMs, staleMs: RUNNER_TIMEOUT_MS + 60_000, heartbeat: true })
   if (!release) return { ran: false }
   try { return { ran: true, value: await fn() } } finally { release() }
 }
@@ -294,14 +300,6 @@ export async function distillSession(h: Harness, sid: string, opts: DistillOptio
   const session = ref !== undefined ? await getStored(ref, sessionId).catch(() => undefined) : undefined
   if (ref === undefined || session === undefined) return { ...res, skipped: 'no-session-memory' }
   if (opts.runner === undefined && env[NO_DISTILL_ENV] === '1') return { ...res, skipped: 'disabled', detail: `${NO_DISTILL_ENV}=1` }
-  const sessionModelId = opts.model ?? sessionModel(h, sid)
-  const choice = chooseHarnesses({ prefer: h, ...(sessionModelId !== undefined ? { model: sessionModelId } : {}), nowMs: now, checkCli: opts.runner === undefined })
-  const pick = choice.picks[0]
-  if (pick === undefined && (opts.runner === undefined || choiceHoldsRunner(choice))) return { ...res, skipped: choiceSkip(choice), detail: choiceWhy(choice) }
-  if (pick !== undefined) {
-    res.ranBy = pick.harness
-    if (pick.model !== undefined) res.model = pick.model
-  }
   const parts: string[] = []
   if (d.finalMessage) parts.push(`Final assistant message:\n${d.finalMessage}`)
   const prompts = userPromptsBlock(d.userPrompts)
@@ -310,59 +308,168 @@ export async function distillSession(h: Harness, sid: string, opts: DistillOptio
   if (files.length > 0) parts.push(`Files touched: ${files.slice(-30).join(', ')}`)
   const material = redact(parts.join('\n\n')).text.slice(0, config.maxInputTokens * 4)
   res.inputChars = material.length
-  res.sha = sha256(material).slice(0, 16)
-  if (opts.force !== true && rec?.capture?.sha === res.sha) return { ...res, skipped: 'already-distilled' }
+  const sha = sha256(material).slice(0, 16)
+  const target: FileTarget = { h, sid, slug: slug as string, ref, sessionId, cwd: rec?.cwd ?? paths.home(), nowMs: now, files, prompts: d.userPrompts.map(p => p.text) }
+  // An earlier try got its answer and could not write all of it: that is finished first, without a model.
+  const owed = rec?.capture?.todo
+  if (owed !== undefined && opts.dryRun !== true) {
+    const slot = await withModelSlot(() => fileAnswer(target, owed, res, true))
+    if (!slot.ran) return { ...res, sha, skipped: 'busy', detail: BUSY }
+    if (!slot.value) return { ...res, sha, skipped: 'store-failed', detail: STORE_FAILED }
+    if (owed.sha === sha) return { ...res, sha, ran: true }
+  }
+  const sessionModelId = opts.model ?? sessionModel(h, sid)
+  const choose = (): ModelChoice => chooseForMemory({ prefer: h, ...(sessionModelId !== undefined ? { model: sessionModelId } : {}), nowMs: now, checkCli: opts.runner === undefined })
+  const heldBack = (c: ModelChoice): DistillResult | undefined => c.picks.length === 0 && (opts.runner === undefined || choiceHoldsRunner(c))
+    ? { ...res, skipped: choiceSkip(c), detail: choiceWhy(c), ...(choiceWaits(c) ? { waits: true as const } : {}) } : undefined
+  const first = choose()
+  const notNow = heldBack(first)
+  if (notNow !== undefined) return notNow
+  const named = first.picks[0]
+  if (named !== undefined) {
+    res.ranBy = named.harness
+    if (named.model !== undefined) res.model = named.model
+  }
+  res.sha = sha
+  if (opts.force !== true && rec?.capture?.sha === sha) return { ...res, skipped: 'already-distilled' }
   if (opts.dryRun === true) return { ...res, skipped: 'dry-run' }
-  // Captures included: a claim already filed as a capture is not filed again either (PRD R3).
-  // The list is mutable: every record written in this run joins it, so the next candidate sees it.
-  const existing: MemItem[] = [...await listAll(ref), ...await listAll(personRef())].filter(i => isLive(i, now) && !KIND_INFO[i.kind].generated)
-  const prompt = buildPrompt(material, config.maxOutputTokens, existingBlock(existing, material))
-  const runner = opts.runner ?? choiceRunner(choice, { nowMs: () => Date.now() })
-  const slot = await withModelSlot(() => runner(prompt, { ...(pick?.model !== undefined ? { model: pick.model } : {}), maxOutputTokens: config.maxOutputTokens, timeoutMs: RUNNER_TIMEOUT_MS, deadlineMs: Date.now() + RUNNER_DEADLINE_MS }))
-  if (!slot.ran) return { ...res, skipped: 'busy', detail: 'another model call is running on this machine' }
-  const out = slot.value
-  const ranBy = 'current' in runner ? (runner as { current?: { harness: Harness, model?: string } }).current : undefined
-  if (ranBy !== undefined) {
-    res.ranBy = ranBy.harness
-    if (ranBy.model !== undefined) res.model = ranBy.model
-    else delete res.model
-  }
-  if (!out.ok && out.unavailable === true) return { ...res, skipped: 'runner-unavailable', ...(out.error !== undefined ? { detail: out.error } : {}) }
-  if (!out.ok) {
-    const forGood = choice.picks.length === 1 && !choice.held.some(x => x.kind === 'window') && out.error !== undefined && runnerRefusesForGood(out.error)
-    const detail = [out.error, forGood ? 'the harness refuses the memory runner for good' : undefined].filter(Boolean).join('; ')
-    return { ...res, skipped: 'runner-failed', ...(detail !== '' ? { detail } : {}) }
-  }
-  const checked = checkReply(out.text.slice(0, config.maxOutputTokens * 6))
-  if (!checked.ok) return { ...res, skipped: 'invalid-reply', detail: checked.why }
-
-  const reply = checked.reply
-  if (!writtenInEnglish(reply.summary)) return { ...res, skipped: 'invalid-reply', detail: 'the summary is not English (PRD R5)' }
-  // A candidate written in Turkish is dropped alone; the rest of the answer is filed (PRD R5).
-  const candidates = reply.candidates.filter(c => {
-    if (candidateInEnglish(c)) return true
-    log('warn', 'memory: a distilled candidate was not written in English', { title: c.title })
-    return false
-  })
-  const summary = redact(sentenceClip(memOneLine(reply.summary), LIMITS.summary))
-  recordRedactions(summary.count, summary.kinds, 'distill', now)
-  if (summary.text !== '') {
-    await withBrainLock(ref, async () => {
-      const cur = await getStored(ref, sessionId)
-      if (!cur) return
-      const at = new Date(now).toISOString()
-      await saveItem(ref, { ...cur.item, summary: summary.text, tags: [...new Set([...cur.item.tags, 'distilled'])], updated: at, version: cur.item.version + 1, history: [...cur.item.history, { at, by: 'buracle', what: 'distilled' }].slice(-8) }, cur.keep, { nowMs: now })
-    })
-    res.summary = summary.text
-  }
-  const ctx: MemoryCtx = { cwd: rec?.cwd ?? paths.home(), harness: 'buracle', generatedBy: 'process:buracle-capture', agent: true, session: sid, project: slug ?? null, now: () => now, ...(res.model !== undefined ? { model: res.model } : {}) }
-  for (const c of candidates) {
-    try { res.decisions.push(await applyCandidate(ctx, c, { sessionId, ref, existing, nowMs: now, promoteAt: config.promoteAt, files, prompts: d.userPrompts.map(p => p.text) }, res)) } catch (e) {
-      log('warn', 'memory: a distilled candidate was not written', { title: c.title, error: e })
+  // The slot is held from the reading of the memories to the last write, so a session that ends beside this one sees
+  // what this one stored and does not store it again.
+  const slot = await withModelSlot(async (): Promise<DistillResult> => {
+    // The wait for the slot may have taken minutes, and the user may have chosen another harness or excluded the project in them.
+    const why = await slugExclusion(ref.slug as string).catch(() => undefined)
+    if (why !== undefined) return { ...res, skipped: 'excluded', detail: `project ${ref.slug ?? ''} is ${why}` }
+    const choice = choose()
+    const held = heldBack(choice)
+    if (held !== undefined) return held
+    const pick = choice.picks[0]
+    const runner = opts.runner ?? choiceRunner(choice, { nowMs: () => Date.now() })
+    // Captures included: a claim already filed as a capture is not filed again either (PRD R3).
+    const existing = await liveMemories(ref, now)
+    const prompt = buildPrompt(material, config.maxOutputTokens, existingBlock(existing, material))
+    const out = await runner(prompt, { ...(pick?.model !== undefined ? { model: pick.model } : {}), maxOutputTokens: config.maxOutputTokens, timeoutMs: RUNNER_TIMEOUT_MS, deadlineMs: Date.now() + RUNNER_DEADLINE_MS })
+    const ranBy = 'current' in runner ? (runner as { current?: { harness: Harness, model?: string } }).current : undefined
+    if (ranBy !== undefined) {
+      res.ranBy = ranBy.harness
+      if (ranBy.model !== undefined) res.model = ranBy.model
+      else delete res.model
     }
+    if (!out.ok && out.unavailable === true) return { ...res, skipped: 'runner-unavailable', ...(out.error !== undefined ? { detail: out.error } : {}), ...(choiceWaits(choice) ? { waits: true as const } : {}) }
+    if (!out.ok) {
+      const forGood = choice.picks.length === 1 && !choice.held.some(x => x.kind === 'window') && out.error !== undefined && runnerRefusesForGood(out.error)
+      const detail = [out.error, forGood ? 'the harness refuses the memory runner for good' : undefined].filter(Boolean).join('; ')
+      return { ...res, skipped: 'runner-failed', ...(detail !== '' ? { detail } : {}) }
+    }
+    const checked = checkReply(out.text.slice(0, config.maxOutputTokens * 6))
+    if (!checked.ok) return { ...res, skipped: 'invalid-reply', detail: checked.why }
+
+    const reply = checked.reply
+    if (!writtenInEnglish(reply.summary)) return { ...res, skipped: 'invalid-reply', detail: 'the summary is not English (PRD R5)' }
+    // A candidate written in Turkish is dropped alone; the rest of the answer is filed (PRD R5).
+    const candidates = reply.candidates.filter(c => {
+      if (candidateInEnglish(c)) return true
+      log('warn', 'memory: a distilled candidate was not written in English', { title: c.title })
+      return false
+    })
+    const summary = redact(sentenceClip(memOneLine(reply.summary), LIMITS.summary))
+    recordRedactions(summary.count, summary.kinds, 'distill', now)
+    const answer: CaptureTodo = { sha, summary: summary.text, candidates: candidates.map(redactedCandidate), ...(res.ranBy !== undefined ? { ranBy: res.ranBy } : {}), ...(res.model !== undefined ? { model: res.model } : {}) }
+    setTodo(h, sid, answer)
+    if (!await fileAnswer(target, answer, res, false)) return { ...res, skipped: 'store-failed', detail: STORE_FAILED }
+    res.ran = true
+    return res
+  })
+  return slot.ran ? slot.value : { ...res, skipped: 'busy', detail: BUSY }
+}
+
+const BUSY = 'another model call is running on this machine'
+const STORE_FAILED = 'part of the answer could not be written to the brain; the next try writes the rest'
+
+/** The live memories of both layers; the list is mutable, so a record written in a run joins it for the next candidate. */
+async function liveMemories(ref: BrainRef, nowMs: number): Promise<MemItem[]> {
+  return [...await listAll(ref), ...await listAll(personRef())].filter(i => isLive(i, nowMs) && !KIND_INFO[i.kind].generated)
+}
+
+function redactedCandidate(c: Candidate): Candidate {
+  return {
+    ...c, title: redact(c.title).text, description: redact(c.description).text, body: redact(c.body).text, sources: c.sources.map(s => redact(s).text),
+    ...(c.stated !== undefined ? { stated: redact(c.stated).text } : {}),
   }
-  res.ran = true
-  return res
+}
+
+function setTodo(h: Harness, sid: string, todo: CaptureTodo | undefined): void {
+  const rec = readSessionRecord(h, sid)
+  if (rec === undefined) return
+  const { todo: _old, ...capture } = rec.capture ?? { state: 'retry' as const, tries: 0 }
+  writeSessionRecord({ ...rec, capture: { ...capture, ...(todo !== undefined ? { todo } : {}) } })
+}
+
+interface FileTarget { h: Harness, sid: string, slug: string, ref: BrainRef, sessionId: string, cwd: string, nowMs: number, files: readonly string[], prompts: readonly string[] }
+
+/** What a candidate's title becomes in the brain. */
+const storedTitle = (c: Candidate): string => redact(memOneLine(c.title)).text.slice(0, 200)
+
+/**
+ * Writes an answer into the brain, candidate by candidate, and strikes off what is stored. False when something is left.
+ * `again`: an earlier try worked on it and may have died between a write and its mark, so what is there is not written twice.
+ */
+async function fileAnswer(t: FileTarget, answer: CaptureTodo, res: DistillResult, again: boolean): Promise<boolean> {
+  if (answer.ranBy !== undefined) res.ranBy = answer.ranBy
+  if (answer.model !== undefined) res.model = answer.model
+  if (answer.summary !== '') {
+    try {
+      await withBrainLock(t.ref, async () => {
+        const cur = await getStored(t.ref, t.sessionId)
+        if (!cur || (again && cur.item.summary === answer.summary)) return
+        const at = new Date(t.nowMs).toISOString()
+        await saveItem(t.ref, { ...cur.item, summary: answer.summary, tags: [...new Set([...cur.item.tags, 'distilled'])], updated: at, version: cur.item.version + 1, history: [...cur.item.history, { at, by: 'buracle', what: 'distilled' }].slice(-8) }, cur.keep, { nowMs: t.nowMs })
+      })
+    } catch (e) {
+      log('warn', 'memory: a distilled summary was not written', { sid: t.sid, error: e })
+      return false
+    }
+    res.summary = answer.summary
+  }
+  const existing = await liveMemories(t.ref, t.nowMs)
+  const ctx: MemoryCtx = { cwd: t.cwd, harness: 'buracle', generatedBy: 'process:buracle-capture', agent: true, session: t.sid, project: t.slug, now: () => t.nowMs, ...(res.model !== undefined ? { model: res.model } : {}) }
+  let left = [...answer.candidates]
+  for (const c of answer.candidates) {
+    try {
+      const there = again ? await storedBefore(t, c) : undefined
+      if (there !== undefined) res.candidates.push(there)
+      else res.decisions.push(await applyCandidate(ctx, c, { sessionId: t.sessionId, ref: t.ref, existing, nowMs: t.nowMs, files: t.files, prompts: t.prompts }, res))
+    } catch (e) {
+      log('warn', 'memory: a distilled candidate was not written', { title: c.title, error: e })
+      continue
+    }
+    left = left.filter(x => x !== c)
+    setTodo(t.h, t.sid, { ...answer, candidates: left })
+  }
+  if (left.length > 0) return false
+  setTodo(t.h, t.sid, undefined)
+  return true
+}
+
+/** The memory an earlier try wrote for this candidate of this session, retired or not. Another candidate may share its title, so the whole record counts. */
+async function storedBefore(t: FileTarget, c: Candidate): Promise<string | undefined> {
+  const r = recordOf(c, t)
+  const body = memClip(r.body.trim(), 20_000)
+  // Evidence of a later session may stand below what was written.
+  const says = (i: MemItem): boolean => i.body === body || i.body.startsWith(body === '' ? 'Evidence:\n' : `${body}\n\nEvidence:\n`)
+  return (await listAll(c.scope === 'person' ? personRef() : t.ref)).find(i => i.session === t.sid && i.tags.includes('distilled') && i.kind === r.kind && i.title === r.title && i.summary === r.summary && says(i))?.id
+}
+
+/** What a candidate becomes in the brain: a preference in the user's own words, a memory of its type, or a proposal in the inbox. */
+function recordOf(c: Candidate, o: { sessionId: string, prompts: readonly string[] }): { as: 'stated' | 'memory' | 'proposal', kind: MemKind, title: string, summary: string, body: string } {
+  const title = storedTitle(c)
+  const summary = memClip(redact(memOneLine(c.description)).text.slice(0, 300).trim(), 300)
+  const body = redact(c.body).text.trim()
+  if (c.type === 'preference' && statedByUser(c.stated, o.prompts)) {
+    const quote = redact(memClip(memOneLine(c.stated ?? ''), 300)).text
+    return { as: 'stated', kind: 'preference', title, summary, body: `The user said: "${quote}"${body !== '' ? `\n\n${body}` : ''}` }
+  }
+  if (c.confidence >= DISTILL_BUDGET.promoteAt) return { as: 'memory', kind: c.type, title, summary, body }
+  return { as: 'proposal', kind: 'capture', title, summary, body: `Proposed ${c.type} (confidence ${c.confidence}) from ${o.sessionId}:\n\n${body}` }
 }
 
 const SOURCES_MAX_FILES = 3
@@ -398,41 +505,68 @@ export function statedByUser(stated: string | undefined, prompts: readonly strin
 /** From this similarity on, two evidence lines of one session say the same. */
 const SAME_EVIDENCE = 0.8
 
+/** The sessions a memory cites, with this one. A memory an agent wrote cites none: its own session is named first, or it would no longer count. */
+function alsoLearnedIn(i: MemItem, sessionId: string): string[] {
+  const own = !i.sources.some(s => s.startsWith('session:')) && i.session !== undefined ? [`session:${memSessionMemoryId(i.harness ?? 'agent', i.session)}`] : []
+  const all = [...new Set([...i.sources, ...own, `session:${sessionId}`])]
+  return all.length <= 20 ? all : i.sources
+}
+
 /** Appends one evidence line to an existing memory, under the brain lock, without touching a protected one. */
 async function appendEvidence(o: { sessionId: string, ref: BrainRef, nowMs: number }, target: MemItem, text: string): Promise<void> {
   const from = `(from ${o.sessionId}): `
-  const line = `- ${new Date(o.nowMs).toISOString().slice(0, 10)} ${from}${text}`
   const tref = target.layer === 'person' ? personRef() : o.ref
   await withBrainLock(tref, async () => {
     const cur = await getStored(tref, target.id)
     if (!cur || memProtected(cur.item)) return
     // A continued session is distilled again after every quiet stretch, so the same evidence comes back: it is kept once.
     const said = cur.item.body.split('\n').filter(l => l.startsWith('- ') && l.includes(from)).map(l => l.slice(l.indexOf(from) + from.length))
-    if (said.some(s => s === text || memTitleSimilarity(s, text) >= SAME_EVIDENCE)) return
+    const sources = alsoLearnedIn(cur.item, o.sessionId)
+    const line = text !== '' && !said.some(s => s === text || memTitleSimilarity(s, text) >= SAME_EVIDENCE) ? `- ${new Date(o.nowMs).toISOString().slice(0, 10)} ${from}${text}` : undefined
+    if (line === undefined && sources.length === cur.item.sources.length) return
     const at = new Date(o.nowMs).toISOString()
-    const next = cur.item.body.includes('\nEvidence:\n') || cur.item.body.startsWith('Evidence:\n') ? `${cur.item.body}\n${line}` : `${cur.item.body}${cur.item.body === '' ? '' : '\n\n'}Evidence:\n${line}`
-    await saveItem(tref, { ...cur.item, body: memClip(next, 20_000), updated: at, version: cur.item.version + 1, history: [...cur.item.history, { at, by: 'buracle', what: `new evidence from ${o.sessionId}` }].slice(-8) }, cur.keep, { nowMs: o.nowMs })
+    const next = line === undefined ? cur.item.body : cur.item.body.includes('\nEvidence:\n') || cur.item.body.startsWith('Evidence:\n') ? `${cur.item.body}\n${line}` : `${cur.item.body}${cur.item.body === '' ? '' : '\n\n'}Evidence:\n${line}`
+    await saveItem(tref, { ...cur.item, body: memClip(next, 20_000), sources, updated: at, version: cur.item.version + 1, history: [...cur.item.history, { at, by: 'buracle', what: `new evidence from ${o.sessionId}` }].slice(-8) }, cur.keep, { nowMs: o.nowMs })
     recordEvent({ op: 'update', layer: tref.layer, ...(tref.slug !== undefined ? { project: tref.slug } : {}), id: target.id, kind: target.kind, by: 'buracle' })
   })
 }
 
-async function applyCandidate(ctx: MemoryCtx, c: Candidate, o: { sessionId: string, ref: BrainRef, existing: MemItem[], nowMs: number, promoteAt: number, files: readonly string[], prompts: readonly string[] }, res: DistillResult): Promise<DistillDecision> {
-  const title = redact(memOneLine(c.title)).text.slice(0, 200)
-  const description = redact(memOneLine(c.description)).text.slice(0, 300)
+/** The memory an update names. The two layers can share an id: the candidate's own layer and kind decide then. */
+function aimedAt(id: string, c: Candidate, existing: readonly MemItem[]): MemItem | undefined {
+  const all = existing.filter(i => i.id === id)
+  return all.find(i => i.layer === c.scope && i.kind === c.type) ?? all.find(i => i.layer === c.scope) ?? all[0]
+}
+
+/** The two layers can hold the same id. */
+const layered = (i: MemItem): string => `${i.layer}:${i.id}`
+
+async function applyCandidate(ctx: MemoryCtx, c: Candidate, o: { sessionId: string, ref: BrainRef, existing: MemItem[], nowMs: number, files: readonly string[], prompts: readonly string[] }, res: DistillResult): Promise<DistillDecision> {
+  const r = recordOf(c, o)
+  const { title, summary: description } = r
   const body = redact(c.body).text
+  const claim = claimOf({ title, summary: description, body })
   const decision: DistillDecision = { op: 'add', title, type: c.type, confidence: c.confidence }
-  const choice = distillDecision({ type: c.type, title }, o.existing.map(i => ({ id: i.id, type: i.kind, title: i.title })))
-  const target = choice.target !== undefined ? o.existing.find(i => i.id === choice.target) : undefined
+  const choice = distillDecision({ type: c.type, ...claim }, o.existing.map(i => ({ id: layered(i), type: i.kind, ...claimOf(i) })))
+  const target = choice.target !== undefined ? o.existing.find(i => layered(i) === choice.target) : undefined
   const evidence = memClip(memOneLine(description !== '' ? description : body), 300)
   // The model aimed the candidate at an existing memory: only its evidence is new, even under an identical title (PRD R3).
-  const aimed = c.update !== undefined ? o.existing.find(i => i.id === c.update) : undefined
+  // The model read both, so a plain word is its call. A claim that differs from the one it was aimed at (another number, name or condition) is a memory of its own.
+  const named = c.update !== undefined ? aimedAt(c.update, c, o.existing) : undefined
+  const aimed = named !== undefined && claimDifference(claimOf(named), claim, { adds: true, attended: true }) === undefined ? named : undefined
   if (aimed !== undefined && !memProtected(aimed)) {
     await appendEvidence(o, aimed, evidence)
     return { ...decision, op: 'update', target: aimed.id }
   }
   let against: MemoryConflict[] | undefined
-  if (aimed !== undefined && memProtected(aimed)) against = [{ id: aimed.id, why: conflictWhy(aimed) }]
-  if (choice.op === 'noop' && target) return { ...decision, op: 'noop', target: target.id }
+  if (named !== undefined && memProtected(named)) against = [{ id: named.id, why: conflictWhy(named) }]
+  // A claim close to a protected memory but not the same may speak against it, so it is stored marked, beside it.
+  const near = o.existing.find(i => memProtected(i) && i.kind === c.type && memTitleSimilarity(title, i.title) >= 0.6)
+  if (against === undefined && target === undefined && near !== undefined) against = [{ id: near.id, why: conflictWhy(near) }]
+  if (choice.op === 'noop' && target) {
+    // Nothing new to store, but this session learned it too. A title repeated to the letter may only be the model's copy of the list it was shown.
+    if (sameWords(title) !== sameWords(target.title)) await appendEvidence(o, target, '')
+    return { ...decision, op: 'noop', target: target.id }
+  }
   if (against === undefined && choice.op === 'update' && target) {
     if (memProtected(target)) {
       against = [{ id: target.id, why: conflictWhy(target) }]
@@ -450,23 +584,22 @@ async function applyCandidate(ctx: MemoryCtx, c: Candidate, o: { sessionId: stri
   }
   // A preference in the user's own words, which the session's prompts show: an explicit person or project
   // preference, as the user's word (PRD follow-up 2026-11-06). It is written beside a similar older one.
-  if (c.type === 'preference' && statedByUser(c.stated, o.prompts)) {
-    const quote = redact(memClip(memOneLine(c.stated ?? ''), 300)).text
+  if (r.as === 'stated') {
     const w = await write(ctx, {
       kind: 'preference', layer: c.scope, title, importance: 4, tags: ['explicit', 'distilled'], sources: [`session:${o.sessionId}`],
-      body: `The user said: "${quote}"${body.trim() !== '' ? `\n\n${body.trim()}` : ''}`, ...(description !== '' ? { summary: description } : {}),
+      body: r.body, ...(description !== '' ? { summary: description } : {}),
     }, { author: 'buracle', origin: 'explicit', confidence: 1, review: 'ok' })
     // The duplicate check refused the write: the decision reports the noop, not an add (PRD R3).
     if (!(await remember(w))) return { ...decision, op: 'noop', target: w.id, ...(against !== undefined ? { conflicts: against } : {}) }
     return { ...decision, op: 'add', promoted: true, id: w.id, confidence: 1 }
   }
-  const promoted = c.confidence >= o.promoteAt
+  const promoted = r.as === 'memory'
   const layer: MemLayer = c.scope
   const origin: MemOrigin = 'inferred'
   const trusted = { origin, confidence: c.confidence, author: 'buracle' as const, ...(against !== undefined ? { against } : {}) }
   const w = promoted
-    ? await write(ctx, { kind: c.type, title, body: body.trim(), tags: ['distilled'], sources: [`session:${o.sessionId}`, ...pickCandidateSources(c.sources, o.files, `${title}\n${body}`)], ...(description !== '' ? { summary: description } : {}), layer }, trusted)
-    : await write(ctx, { kind: 'capture', title, body: `Proposed ${c.type} (confidence ${c.confidence}) from ${o.sessionId}:\n\n${body.trim()}`, tags: ['distilled'], ...(description !== '' ? { summary: description } : {}), layer }, { internal: true, ...trusted })
+    ? await write(ctx, { kind: c.type, title, body: r.body, tags: ['distilled'], sources: [`session:${o.sessionId}`, ...pickCandidateSources(c.sources, o.files, `${title}\n${body}`)], ...(description !== '' ? { summary: description } : {}), layer }, trusted)
+    : await write(ctx, { kind: 'capture', title, body: r.body, tags: ['distilled'], ...(description !== '' ? { summary: description } : {}), layer }, { internal: true, ...trusted })
   // The duplicate check refused the write: the decision reports the noop, not an add (PRD R3).
   if (!(await remember(w))) return { ...decision, op: 'noop', target: w.id, ...(against !== undefined ? { conflicts: against } : {}) }
   return { ...decision, op: 'add', promoted, id: w.id, ...(against !== undefined ? { conflicts: against } : {}) }

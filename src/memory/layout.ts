@@ -36,4 +36,5 @@ export function cortexChildFile(db: string, pid: number): string { return join(c
 export function sessionRecordsDir(): string { return join(memStateDir(), 'sessions') }
 export function sessionRecordFile(h: Harness, sid: string): string { return join(sessionRecordsDir(), `${h}-${sid}.json`) }
 export function redactionsFile(): string { return join(memStateDir(), 'redactions.jsonl') }
+export function dreamStateFile(): string { return join(memStateDir(), 'dream.json') }
 export function runnerBackoffFile(): string { return join(memStateDir(), 'runner-backoff.json') }

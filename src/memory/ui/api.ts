@@ -10,6 +10,7 @@ import { memStemForms } from '../../core/memory/stem'
 import { cortexdbBinary } from '../../engine/toolchain/cortexdb'
 import { CortexError } from '../cortex'
 import { brainDir } from '../layout'
+import { foldLinked, linkedIn, type Linked } from '../observations'
 import { readProjectsCache, slugExclusion } from '../project'
 import { bucketCounts, bucketExists, brainExists, brainSig, getStored, listAll, personRef, projectRef, refKey, type BrainRef } from '../store'
 
@@ -140,6 +141,8 @@ export interface UiBrief {
   pinned?: boolean
   recallCount?: number
   lastRecalledAt?: string
+  /** Set on a search hit that stands for several memories saying the same. */
+  linked?: Linked
 }
 
 export function regionFor(scope: Pick<UiScope, 'kind'>): (i: Pick<MemItem, 'kind' | 'title' | 'summary' | 'tags'>) => MemGraphRegion {
@@ -294,6 +297,8 @@ export interface UiMemory extends UiBrief {
   contradictedAt?: string
   contradictedNote?: string
   relations: MemRelations
+  /** The other memories that say the same, and in how many sessions it was learned. */
+  sameAs?: { evidence: number, memories: Array<{ id: string, kind: MemItem['kind'], title: string, status: MemItem['status'], created: string }> }
 }
 
 const PROVENANCE_KEYS: ReadonlyArray<keyof MemItem> = ['harness', 'model', 'session', 'branch', 'commit', 'verifiedAt', 'verifiedBy', 'verifiedCommit', 'importedFrom', 'expires', 'supersededBy', 'supersededAt', 'deprecatedAt', 'origin']
@@ -316,6 +321,8 @@ export async function memoryOf(cache: BrainCache, scope: UiScope, id: string | n
   const out: UiMemory = { ...brief(i, scope), layer: i.layer, body: i.body, about: i.about, provenance, relations }
   if (i.contradictedAt !== undefined) out.contradictedAt = i.contradictedAt
   if (i.contradictedNote !== undefined) out.contradictedNote = i.contradictedNote
+  const view = (await linkedIn(scope.ref, nowMs)).find(v => v.members.some(m => m.id === i.id))
+  if (view !== undefined) out.sameAs = { evidence: view.evidence, memories: view.members.filter(m => m.id !== i.id).map(m => ({ id: m.id, kind: m.kind, title: m.title, status: m.status, created: m.created })) }
   return out
 }
 
@@ -337,7 +344,8 @@ export async function searchOf(cache: BrainCache, scope: UiScope, rawQuery: stri
   }
   matched.sort((a, b) => b.hits - a.hits)
   const ranked = rankHits(q, matched.map((m, rank): MemRankInput => ({ item: m.item, rank })))
-  return { scope: scope.key, q, items: ranked.slice(0, limit).map(i => brief(i, scope)) }
+  const rows = foldLinked(ranked, (await linkedIn(scope.ref, nowMs)).map(view => ({ layer: scope.ref.layer, view })))
+  return { scope: scope.key, q, items: rows.slice(0, limit).map(i => ({ ...brief(i, scope), ...(i.linked !== undefined ? { linked: i.linked } : {}) })) }
 }
 
 export async function graphOf(cache: BrainCache, scope: UiScope, region: string | null, nowMs: number): Promise<Record<string, unknown>> {

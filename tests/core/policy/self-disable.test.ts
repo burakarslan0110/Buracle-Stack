@@ -36,6 +36,12 @@ describe("G2: Buracle Stack's CLI and the harness CLIs cannot switch the guards 
     }
   })
 
+  test('who runs the memory\'s model is the user\'s choice: it decides which provider gets the session material', () => {
+    for (const cmd of ['buracle config set memory.runners.harness codex', 'buracle config unset memory.runners.harness', 'buracle config set memory.runners.withTools true', 'buracle config set memory.runners "{}"', 'buracle config set memory.dream true', 'buracle config unset memory'])
+      expect({ cmd, reason: denied(cmd) }).toEqual({ cmd, reason: expect.stringContaining(OFF) })
+    for (const cmd of ['buracle config get memory.runners.harness', 'buracle config set memory.ui.autostart false']) expect({ cmd, reason: denied(cmd) }).toEqual({ cmd, reason: undefined })
+  })
+
   test("the brain web UI's settings API is the user's too: a shell call or eval code that reaches it is refused, a mention is not", () => {
     for (const cmd of [
       "curl -s -X POST http://127.0.0.1:41777/api/settings -H 'x-buracle-token: abc' -d '{\"key\":\"plan.reviews.changes\",\"value\":false}'",

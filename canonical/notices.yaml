@@ -1,4 +1,8 @@
 notices:
+  - id: 1.4.0-memory-dream
+    since: 1.4.0
+    until: 1.5.0
+    message: "Buracle Stack 1.4.0: after a session the memory links what several sessions learned in other words. That is one more model call, at most one an hour and one a day for each brain, and no memory is changed; `buracle config set memory.dream false` turns it off. `memory.runners.harness` names the one harness that may run the memory's model. Details: stack.buracle.dev."
   - id: 1.3.0-no-budgets-free-tools
     since: 1.3.0
     until: 1.4.0

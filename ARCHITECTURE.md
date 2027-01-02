@@ -141,7 +141,15 @@ finalized too. Nothing is armed under `BURACLE_NO_AUTOSTART=1`, with capture off
 missing runner or a rate limit holds back counts its holds and is given up after `CAPTURE_HOLDS_MAX` (8), with the
 session memory kept. A failed runner is sorted by `runnerFailureKind` (`src/memory/runner.ts`): login, refused or
 transient, each with its own wait. A CLI whose headless mode keeps its tools (profile field `runnerKeepsTools`, AGY CLI)
-runs only with `memory.runners.withTools`. Nothing else runs in the background.
+runs only with `memory.runners.withTools`. Nothing else runs in the background but the dream.
+
+A dream (`src/memory/dream.ts`, pure part in `src/core/memory/dream.ts`) links memories that state the same fact in
+other words. Word overlap finds the candidates, with a small static embedding model where words are few
+(`src/memory/embed.ts`, optional, read by that one process), one bounded model call names and quotes those that say the same, and
+`src/core/memory/same-claim.ts` checks every pair. A link is an observation (`src/core/memory/observation.ts`): ids,
+versions and claim hashes, no text, and it holds only for memories unchanged since. A plain search folds linked memories
+into one row (`src/memory/observations.ts`). Only the two detached session ends start one by themselves, after their own
+work, under the one model slot, at most once an hour on the machine and once a day for a brain.
 
 ## Plan runs, waits and orchestrated sessions
 

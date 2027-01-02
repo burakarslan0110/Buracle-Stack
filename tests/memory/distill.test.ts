@@ -1,17 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { MemItem } from '../../src/core/memory/brain'
+import { evidenceOf } from '../../src/core/memory/observation'
 import { write } from '../../src/memory/api'
-import { checkReply, currentWindows, distillSession, latestWindows, writtenInEnglish, type DistillRunner } from '../../src/memory/distill'
+import { checkReply, currentWindows, distillSession, latestWindows, withModelSlot, writtenInEnglish, type DistillRunner } from '../../src/memory/distill'
 import { runnerRefusesForGood, runnerUnavailable } from '../../src/memory/runner'
 import { withEnv } from '../helpers/sandbox'
 import { finalize } from '../../src/memory/finalize'
 import { readSessionRecord, sessionStart, writeSessionRecord } from '../../src/memory/session-record'
+import { closeAllCortex } from '../../src/memory/cortex'
 import { appendSpool } from '../../src/memory/spool'
 import { brainDbFile } from '../../src/memory/layout'
-import { getStored, listAll, personRef, projectRef } from '../../src/memory/store'
+import { getStored, listAll, personRef, projectRef, saveItem } from '../../src/memory/store'
 import { writeTelemetry } from '../../src/workflow/session-store'
-import { agentCtx, humanCtx, withBrain } from './helpers'
+import { agentCtx, humanCtx, REAL_CORTEXDB, withBrain } from './helpers'
 
 const SID = '0199a213-81c0-7800-8aa1-bbab2a035a53'
 const OTHER = '0199a213-81c0-7800-8aa1-bbab2a035a54'
@@ -104,8 +107,8 @@ describe('distill', () => {
         runner: runner({
           summary: 'Moved orders to CockroachDB; fixed the flaky test.',
           candidates: [
-            { type: 'decision', title: 'Orders live in CockroachDB', description: 'same claim', body: '', confidence: 0.9 },
-            { type: 'gotcha', title: 'The flaky test needs a running server', description: 'await the start of the server', body: '', confidence: 0.7 },
+            { type: 'decision', title: 'Orders live in CockroachDB', description: 'moved there from PostgreSQL', body: '', confidence: 0.9 },
+            { type: 'gotcha', title: 'The flaky test needs the server up first', description: 'await the start of the server', body: '', confidence: 0.7 },
             { type: 'preference', title: 'Short answers please', description: '', body: '', confidence: 0.3 },
           ],
         }),
@@ -201,11 +204,32 @@ describe('distill', () => {
 
   test('an unverified, inferred twin still takes the new evidence', async () => {
     await withBrain(async ({ repo }) => {
-      const loose = await write(agentCtx(repo), { type: 'gotcha', title: 'The flaky test needs the server to be up', summary: 'await the start', body: 'Await it.' })
+      const loose = await write(agentCtx(repo, 'codex', '0199a213-81c0-7800-8aa1-bbab2a035c77'), { type: 'gotcha', title: 'The flaky test needs the server to be up', summary: 'await the start', body: 'Await it.' })
       await finishedSession(repo)
-      const r = await distillSession('codex', SID, { runner: runner({ summary: 's', candidates: [candidate({ type: 'gotcha', title: 'The flaky test needs a running server', description: 'await the start of the server', confidence: 0.8 })] }) })
+      const r = await distillSession('codex', SID, { runner: runner({ summary: 's', candidates: [candidate({ type: 'gotcha', title: 'The flaky test needs the server up first', description: 'await the start of the server', confidence: 0.8 })] }) })
       expect(r.decisions).toMatchObject([{ op: 'update', target: loose.id }])
-      expect((await getStored(projectRef('demo'), loose.id))?.item.body).toContain('Evidence:')
+      const twin = (await getStored(projectRef('demo'), loose.id))?.item as MemItem
+      expect(twin.body).toContain('Evidence:')
+      // It was learned in two sessions now: the one that wrote it and this one.
+      expect(twin.sources).toHaveLength(2)
+      expect(evidenceOf([twin])).toBe(2)
+    })
+  })
+
+  test('a claim in the same words adds its session to the memory, once; a title copied to the letter adds nothing', async () => {
+    await withBrain(async ({ repo }) => {
+      const old = await write(agentCtx(repo, 'codex', '0199a213-81c0-7800-8aa1-bbab2a035c77'), { type: 'gotcha', title: 'Staging deploys go through the VPN', summary: '', body: 'Open it first.' })
+      await finishedSession(repo)
+      const again = async (title: string) => {
+        const r = await distillSession('codex', SID, { force: true, runner: runner({ summary: 's', candidates: [candidate({ type: 'gotcha', title, description: '', body: '', confidence: 0.8 })] }) })
+        expect(r.decisions).toMatchObject([{ op: 'noop', target: old.id }])
+        return (await getStored(projectRef('demo'), old.id))?.item as MemItem
+      }
+      expect(await again('Staging deploys go through the VPN')).toMatchObject({ version: 1, sources: [] })
+      const learned = await again('Deploys to staging have to go through the VPN')
+      expect(learned).toMatchObject({ version: 2, body: 'Open it first.', title: 'Staging deploys go through the VPN' })
+      expect(evidenceOf([learned])).toBe(2)
+      expect((await again('Deploys to staging have to go through the VPN')).version).toBe(2)
     })
   })
 
@@ -393,16 +417,185 @@ describe('distill', () => {
     })
   })
 
-  test('a candidate the write-level duplicate check refuses is a noop in the decisions, not an add (PRD R3)', async () => {
+  test('a candidate that shares most words but states another fact is written, not taken for a duplicate', async () => {
     await withBrain(async ({ repo }) => {
-      const existing = await write(agentCtx(repo), { type: 'knowledge', title: 'Rotate the signing key every quarter', summary: 'the key rotation schedule', body: 'x' })
+      await write(agentCtx(repo), { type: 'knowledge', title: 'Rotate the signing key every quarter', summary: 'the key rotation schedule', body: 'x' })
+      await write(agentCtx(repo), { type: 'gotcha', title: 'Build fails on Node 18, use Node 22', body: 'x' })
       await finishedSession(repo)
       const r = await distillSession('codex', SID, { runner: runner({ summary: 's', candidates: [
         { type: 'knowledge', title: 'Rotate the cache before the quarter', description: 'the key rotation schedule', body: 'y', confidence: 0.9 },
+        { type: 'gotcha', title: 'Build fails on Node 22, use Node 18', description: '', body: 'y', confidence: 0.9 },
       ] }) })
-      expect(r.decisions[0]).toMatchObject({ op: 'noop', target: existing.id })
-      expect(r.candidates).toEqual([])
+      expect(r.decisions.map(d => d.op)).toEqual(['add', 'add'])
+      const all = await listAll(projectRef('demo'))
+      expect(all.filter(i => i.kind === 'knowledge')).toHaveLength(2)
+      expect(all.filter(i => i.kind === 'gotcha')).toHaveLength(2)
+      expect(all.every(i => !i.body.includes('Evidence:'))).toBe(true)
+    })
+  })
+
+  const THREE = ['Alpha jobs run on Linux', 'Bravo jobs need Docker', 'Charlie jobs take ten minutes']
+  for (const when of ['before', 'after'] as const) {
+    for (const [n, title] of THREE.entries()) {
+      test.skipIf(REAL_CORTEXDB)(`the store dies ${when} the write of candidate ${n + 1} of 3: the next try writes what is missing once, and asks no model`, async () => {
+        await withBrain(async ({ repo }) => {
+          await finishedSession(repo)
+          const answer = { summary: 'Learned three things.', candidates: THREE.map(t => candidate({ type: 'knowledge', title: t, description: '' })) }
+          await closeAllCortex()
+          await withEnv({ FAKE_CORTEXDB_DIE: `${when}:${title}` }, async () => {
+            const r = await finalize('codex', SID, { pending: false, force: true, redistill: true, runner: runner(answer) })
+            expect(r.capture).toMatchObject({ state: 'retry', distill: { ran: false, skipped: 'store-failed' } })
+          })
+          expect(readSessionRecord('codex', SID)?.capture?.todo?.candidates.map(c => c.title)).toEqual([title])
+          await closeAllCortex()
+          let asked = 0
+          const other: DistillRunner = async () => { asked++; return { ok: true, text: JSON.stringify({ summary: 'Another answer.', candidates: [candidate({ title: 'Delta jobs are new' })] }) } }
+          const r = await finalize('codex', SID, { pending: false, runner: other })
+          expect(r.capture).toMatchObject({ state: 'done' })
+          expect(asked).toBe(0)
+          expect((await listAll(projectRef('demo'))).filter(i => i.kind === 'knowledge').map(i => i.title).sort()).toEqual(THREE)
+          expect((await listAll(projectRef('demo'))).find(i => i.kind === 'session')?.summary).toBe('Learned three things.')
+          expect(readSessionRecord('codex', SID)?.capture?.todo).toBeUndefined()
+        })
+      })
+    }
+  }
+
+  test.skipIf(REAL_CORTEXDB)('work added after an unwritten answer: the rest of that answer is written first, then the new work is distilled', async () => {
+    await withBrain(async ({ repo }) => {
+      await finishedSession(repo)
+      await closeAllCortex()
+      await withEnv({ FAKE_CORTEXDB_DIE: `before:${THREE[1]}` }, () => finalize('codex', SID, { pending: false, force: true, redistill: true, runner: runner({ summary: 's', candidates: [candidate({ type: 'knowledge', title: THREE[1] })] }) }))
+      await closeAllCortex()
+      await sessionStart('codex', SID, repo)
+      appendSpool('codex', SID, [{ ts: Date.now() + 5, ev: 'prompt' }, { ts: Date.now() + 6, ev: 'stop', excerpt: 'Did more work.' }])
+      const r = await finalize('codex', SID, { pending: false, runner: runner({ summary: 's', candidates: [candidate({ type: 'knowledge', title: 'Delta jobs are new' })] }) })
+      expect(r.capture).toMatchObject({ state: 'done' })
+      expect((await listAll(projectRef('demo'))).filter(i => i.kind === 'knowledge').map(i => i.title).sort()).toEqual([THREE[1] as string, 'Delta jobs are new'])
+    })
+  })
+
+  test.skipIf(REAL_CORTEXDB)('two candidates with one title are two records: a try that died between them leaves the second to the next', async () => {
+    await withBrain(async ({ repo }) => {
+      const title = 'Server request timeout'
+      await finishedSession(repo)
+      await closeAllCortex()
+      const answer = { summary: '', candidates: ['30 seconds', '10 seconds'].map(description => candidate({ type: 'knowledge', title, description, body: '' })) }
+      // The first save of this process is the first candidate.
+      await withEnv({ FAKE_CORTEXDB_DIE: 'before:#2' }, async () => {
+        expect((await finalize('codex', SID, { pending: false, force: true, redistill: true, runner: runner(answer) })).capture).toMatchObject({ state: 'retry' })
+      })
+      await closeAllCortex()
+      expect(readSessionRecord('codex', SID)?.capture?.todo?.candidates.map(c => c.description)).toEqual(['10 seconds'])
+      // The mark of the first was lost too: it is found again and not written twice.
+      const rec = readSessionRecord('codex', SID) as NonNullable<ReturnType<typeof readSessionRecord>>
+      const todo = rec.capture?.todo as NonNullable<NonNullable<typeof rec.capture>['todo']>
+      writeSessionRecord({ ...rec, capture: { ...rec.capture as NonNullable<typeof rec.capture>, todo: { ...todo, candidates: [{ ...todo.candidates[0] as (typeof todo.candidates)[0], description: '30 seconds' }, ...todo.candidates] } } })
+      expect((await finalize('codex', SID, { pending: false, runner: runner({ summary: '', candidates: [] }) })).capture).toMatchObject({ state: 'done' })
+      expect((await listAll(projectRef('demo'))).filter(i => i.kind === 'knowledge').map(i => `${i.title}: ${i.summary}`).sort()).toEqual([`${title}: 10 seconds`, `${title}: 30 seconds`])
+    })
+  })
+
+  test('equal titles over opposite summaries or bodies are two memories, also when the model aims the one at the other', async () => {
+    await withBrain(async ({ repo }) => {
+      const title = 'Invoice retry policy'
+      await finishedSession(repo)
+      for (const [n, [a, b]] of ([[{ description: 'Always retry', body: '' }, { description: 'Never retry', body: '' }], [{ description: '', body: 'Always retry.' }, { description: '', body: 'Never retry.' }], [{ description: '30 seconds', body: '' }, { description: '10 seconds', body: '' }]] as const).entries()) {
+        for (const aimed of [false, true]) {
+          const t = `${title} ${'abcdef'[n * 2 + Number(aimed)]}x`
+          const first = await write(agentCtx(repo), { kind: 'knowledge', title: t, summary: a.description, body: a.body, force: true })
+          const r = await distillSession('codex', SID, { force: true, runner: runner({ summary: '', candidates: [candidate({ type: 'knowledge', title: t, ...b, ...(aimed ? { update: first.id } : {}) })] }) })
+          expect({ n, aimed, ops: r.decisions.map(d => d.op) }).toEqual({ n, aimed, ops: ['add'] })
+          expect((await getStored(projectRef('demo'), first.id))?.item.version).toBe(1)
+        }
+      }
+    })
+  })
+
+  test('two memories with one id in the two layers: the evidence goes to the one that says it', async () => {
+    await withBrain(async ({ repo }) => {
+      await finishedSession(repo)
+      const at = '2026-10-13T10:00:00Z'
+      const base: MemItem = { id: 'knowledge-shared', kind: 'knowledge', layer: 'person', title: 'Caches are cleared with the reset button', summary: '', body: '', tags: [], sources: [], about: [], status: 'active', review: 'pending', importance: 3, created: at, updated: at, author: 'agent', version: 1, history: [] }
+      await saveItem(personRef(), base)
+      await saveItem(projectRef('demo'), { ...base, layer: 'project', title: 'Invoices are numbered per year' })
+      await distillSession('codex', SID, { runner: runner({ summary: '', candidates: [candidate({ type: 'knowledge', scope: 'person', title: 'The caches are cleared with the reset button', description: '', body: '' })] }) })
+      expect((await getStored(projectRef('demo'), base.id))?.item).toMatchObject({ version: 1, sources: [] })
+      expect((await getStored(personRef(), base.id))?.item.sources).toEqual([expect.stringContaining('session:')])
+    })
+  })
+
+  test('a config.yaml that breaks, or a project that is excluded, while the session waits for the slot stops the call', async () => {
+    await withBrain(async ({ repo, buracleHome }) => {
+      await finishedSession(repo)
+      mkdirSync(buracleHome, { recursive: true })
+      let asked = 0
+      const counting: DistillRunner = async () => { asked++; return { ok: true, text: '{"summary":"","candidates":[]}' } }
+      const during = async (config: string) => {
+        let waiting: ReturnType<typeof distillSession> | undefined
+        await withModelSlot(async () => {
+          waiting = distillSession('codex', SID, { runner: counting })
+          await Bun.sleep(150)
+          writeFileSync(join(buracleHome, 'config.yaml'), config)
+        })
+        return waiting
+      }
+      expect(await during('memory:\n  runners:\n    harness: claude\n  exclude: [')).toMatchObject({ skipped: 'runner-unavailable', waits: true, detail: expect.stringContaining('until config.yaml is repaired') })
+      writeFileSync(join(buracleHome, 'config.yaml'), '')
+      expect(await during('memory:\n  exclude:\n    - me/demo\n')).toMatchObject({ skipped: 'excluded' })
+      expect(asked).toBe(0)
+    })
+  })
+
+  test('the chosen harness that is signed out is waited for, like one that is missing', async () => {
+    await withBrain(async ({ repo, buracleHome }) => {
+      await finishedSession(repo)
+      const out: DistillRunner = async () => ({ ok: false, text: '', error: 'claude: Not logged in', unavailable: true })
+      const auto = await distillSession('codex', SID, { runner: out })
+      expect(auto.skipped).toBe('runner-unavailable')
+      expect(auto.waits).toBeUndefined()
+      mkdirSync(buracleHome, { recursive: true })
+      writeFileSync(join(buracleHome, 'config.yaml'), 'memory:\n  runners:\n    harness: claude\n')
+      expect(await distillSession('codex', SID, { runner: out })).toMatchObject({ skipped: 'runner-unavailable', waits: true })
+    })
+  })
+
+  test('a session that waited for the model sees what the one before it stored', async () => {
+    await withBrain(async ({ repo }) => {
+      await finishedSession(repo)
+      await finishedSession(repo, OTHER, 'Did the same work.')
+      const prompts: string[] = []
+      const slow: DistillRunner = async prompt => { prompts.push(prompt); await Bun.sleep(150); return { ok: true, text: JSON.stringify({ summary: 's', candidates: [candidate({ type: 'knowledge', title: 'Orders expire after 7 days' })] }) } }
+      const [a, b] = await Promise.all([distillSession('codex', SID, { runner: slow }), distillSession('codex', OTHER, { runner: slow })])
+      expect(prompts[0]).not.toContain('Orders expire after 7 days')
+      expect(prompts[1]).toContain('Orders expire after 7 days')
+      expect([a, b].flatMap(r => r.decisions.map(d => d.op)).sort()).toEqual(['add', 'noop'])
       expect((await listAll(projectRef('demo'))).filter(i => i.kind === 'knowledge')).toHaveLength(1)
+    })
+  })
+
+  test('two sessions that learn 30 seconds and 10 seconds leave two memories, also when the model aims the second at the first', async () => {
+    await withBrain(async ({ repo }) => {
+      const first = await write(agentCtx(repo), { type: 'knowledge', title: 'API requests time out after 30 seconds', body: 'x' })
+      await finishedSession(repo)
+      const r = await distillSession('codex', SID, { runner: runner({ summary: 's', candidates: [
+        { type: 'knowledge', title: 'API requests time out after 10 seconds', description: '', body: 'y', confidence: 0.9, update: first.id },
+      ] }) })
+      expect(r.decisions).toMatchObject([{ op: 'add', promoted: true }])
+      expect((await listAll(projectRef('demo'))).filter(i => i.kind === 'knowledge').map(i => i.title).sort()).toEqual(['API requests time out after 10 seconds', 'API requests time out after 30 seconds'])
+      expect((await getStored(projectRef('demo'), first.id))?.item.version).toBe(1)
+    })
+  })
+
+  test('the model may aim a claim in other words at a memory: only its evidence is added', async () => {
+    await withBrain(async ({ repo }) => {
+      const first = await write(agentCtx(repo), { type: 'gotcha', title: 'The flaky test needs the server to be up', body: 'x' })
+      await finishedSession(repo)
+      const r = await distillSession('codex', SID, { runner: runner({ summary: 's', candidates: [
+        { type: 'gotcha', title: 'The flaky test needs a running server', description: 'seen again in CI', body: '', confidence: 0.9, update: first.id },
+      ] }) })
+      expect(r.decisions).toMatchObject([{ op: 'update', target: first.id }])
+      expect((await getStored(projectRef('demo'), first.id))?.item.body).toContain('seen again in CI')
     })
   })
 

@@ -56,6 +56,7 @@ Terminal olmadan `buracle install` yalnızca `--yes` ile uygular. Kurulum betiğ
 | `buracle mem capture` | Bu projenin en yeni oturumu için oturum sonu yakalamasını hemen çalıştırır |
 | `buracle mem doctor` | Hafızayı denetler, yakalaması bekleyen oturumları son denemenin nedeniyle listeler |
 | `buracle mem capture --pending --limit 50` | Yakalaması bekleyen en çok 50 oturumu alır |
+| `buracle mem dream` | [Aynı şeyi söyleyen](memory.md#aynı-şeyi-söyleyen-hafızalar) hafızaları bağlar. `--dry-run` yalnızca gösterir, `--undo <run>` bir çalışmayı geri alır |
 | `buracle mem backup` | Beyin dosyasının tamamını `~/.buracle/brain/backups/<id>/` içine kopyalar, en yeni 10 kopyayı tutar |
 | `buracle mem restore <id> --project <slug>` | Bir yedekten tek bir projenin kovasını geri yükler, ötekilere dokunmaz |
 
@@ -125,8 +126,8 @@ Ayarlar `~/.buracle/config.yaml` dosyasında durur (`buracle config set <anahtar
 | `BURACLE_HOME` | Buracle Stack'in durumunu, hafızasını ve araçlarını `~/.buracle` yerine başka bir klasörde tutar |
 | `BURACLE_NO_MEMORY=1` | Oturum başlarken hafızayı almaz, biterken de hafızaya bir şey yazmaz |
 | `BURACLE_NO_CAPTURE=1` | Oturum hafızayı okur ama ondan hiçbir şey kaydedilmez |
-| `BURACLE_NO_DISTILL=1` | Oturum bitince hafıza, kalıcı bulgular için bir modele sormaz |
-| `BURACLE_NO_AUTOSTART=1` | Arka planda hiçbir şey başlamaz: ne Konsol, ne kod indeksi, ne de bekleyen hafıza kaydı |
+| `BURACLE_NO_DISTILL=1` | Oturum bitince hafıza hiçbir modele sormaz: ne kalıcı bulgular ne de dream |
+| `BURACLE_NO_AUTOSTART=1` | Arka planda hiçbir şey başlamaz: ne Konsol, ne kod indeksi, ne bekleyen hafıza kaydı, ne de dream |
 | `BURACLE_NO_NOTICES=1` | Yeni sürümün bir kez gösterilen duyurularını gizler |
 | `BURACLE_NO_TOOLCHAIN=1` | Araçlarla ilgili hiçbir şey kurmaz, güncellemez ve indekslemez |
 | `BURACLE_ORCHESTRATED` | Oturumun nasıl orkestre edildiğini söyler ([orkestratörler](workflows.md#orkestratörler-ve-birden-çok-terminal)) |

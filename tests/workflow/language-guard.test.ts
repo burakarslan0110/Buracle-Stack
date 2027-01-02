@@ -25,6 +25,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/core/memory/brain.ts': { why: 'search folding of the terms line CortexDB indexes', only: /ı→i|`yanıtları` →|the dotless ı/ },
   'src/core/memory/signals.ts': { why: 'the topic words that sort a person preference into its region' },
   'src/core/memory/query.ts': { why: 'memory query stopwords' },
+  'src/core/memory/same-claim.ts': { why: 'Turkish negations, limits and opposites that keep two memories apart' },
   'src/core/memory/stem.ts': { why: 'Turkish inflection endings that memory search strips from query words' },
   'src/memory/distill.ts': { why: 'the Turkish letters the English-only distill validator recognizes (PRD R5)', only: /TURKISH_RE/ },
   'src/core/memory/redact.ts': { why: 'secret-word redaction' },

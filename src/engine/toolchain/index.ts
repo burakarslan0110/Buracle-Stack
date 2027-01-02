@@ -1,5 +1,6 @@
 import { closeSync, mkdirSync, openSync, rmSync, statSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { loadConfigSync } from '../config'
 import { breakStaleLock, lockSnapshot, lockToken, releaseLockFile } from '../lockfile'
 import { fallbackNpmCache } from './launch'
 import type { CanonicalBundle, McpServerSpec, ToolSpec } from '../../core/catalog'
@@ -310,6 +311,23 @@ export async function runToolchain(bundle: Pick<CanonicalBundle, 'mcp' | 'tools'
     items.push(item)
   }
 
+  // Optional, and only for the dreams of the memory: no download when they are off, and an install goes on without it.
+  if (wanted(opts, 'tool:memory-model', 'cli') && dreamsOn()) {
+    const { EMBED_MODEL, installEmbedModel, readEmbedModel } = await import('./embed-model')
+    const item: ToolchainItem = { id: 'tool:memory-model', group: 'cli', label: 'memory-model', required: false, status: 'ok', source: `huggingface ${EMBED_MODEL.repo} (Buracle Stack toolchain)`, detail: `${EMBED_MODEL.name}, sha256 verified` }
+    emit(item, 'start')
+    const check = readEmbedModel()
+    if (check.status !== 'ok') {
+      const r = opts.install ? await installEmbedModel() : undefined
+      if (r?.ok === true) { item.status = 'installed'; changed = true } else {
+        item.status = 'missing'
+        item.detail = `${r !== undefined ? r.error : check.detail}; optional, the memory works without it`
+      }
+    }
+    emit(item, 'done')
+    items.push(item)
+  }
+
   // A tool the toolchain installed itself (PATH had none then) moves to newer releases like its own packages.
   const ownedByToolchain = (t: ToolSpec): boolean => t.prefer === 'toolchain' || (opts.install && toolPackage(t, state) !== undefined)
   for (const t of runtimeAndCli.filter(t => groupOf(t) === 'cli')) await (ownedByToolchain(t) ? ownCopy(t) : doTool(t))
@@ -323,6 +341,10 @@ export async function runToolchain(bundle: Pick<CanonicalBundle, 'mcp' | 'tools'
   }
 
   return { items: items.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)), state, changed }
+}
+
+function dreamsOn(): boolean {
+  try { return loadConfigSync({ repoRoot: paths.repoRoot() }).config.memory.dream !== false } catch { return false }
 }
 
 function fileExists(p: string): boolean {

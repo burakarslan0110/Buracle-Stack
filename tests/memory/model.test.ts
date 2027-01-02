@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { dreamOn } from '../../src/memory/dream'
 import { runnerBackoffFile } from '../../src/memory/layout'
-import { chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceUntil, choiceWhy, latestModel, rateLimitBlock, RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from '../../src/memory/model'
+import { chooseForMemory, chooseHarnesses, choiceHoldsRunner, choiceRunner, choiceSkip, choiceUntil, choiceWhy, latestModel, rateLimitBlock, RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from '../../src/memory/model'
 import { markRunnerFailed, RUNNER_FAILED_BACKOFF_MS, RUNNER_MIN_TIME_MS, RUNNER_REFUSED_BACKOFF_MS, RUNNER_UNAVAILABLE_BACKOFF_MS, runnerUnavailable, type ModelRunner } from '../../src/memory/runner'
 import { MEMORY_RUNNER_DIR_PREFIX } from '../../src/memory/spawn'
 import { writeUsageEntries } from '../../src/usage/cache'
@@ -41,6 +42,30 @@ describe('the choice', () => {
       expect(choiceSkip(all)).toBe('rate-limit')
       expect(choiceHoldsRunner(all)).toBe(true)
       expect(choiceWhy(all)).toBe('codex: 7-day window at 90% (limit 85%); claude: 5-hour window at 80% (limit 75%)')
+    })
+  })
+
+  test('a harness the user chose is the only candidate: free, held, or not recently used, no other one ever takes the call', async () => {
+    await withSandbox(async () => {
+      const now = Date.now()
+      writeTelemetry('codex', SID, { at: now, modelId: 'gpt-6-luna', windows: [{ label: '5h', pct: 10 }] })
+      writeTelemetry('claude', SID2, { at: now, modelId: 'claude-opus-5-5', windows: [{ label: '5h', pct: 20 }] })
+      const base = { nowMs: now, which: onPath }
+      expect(chooseForMemory({ ...base, prefer: 'codex', model: 'gpt-6-sol', setting: 'auto' })).toEqual(chooseHarnesses({ ...base, prefer: 'codex', model: 'gpt-6-sol' }))
+      // The session's model belongs to the session's harness, never to the chosen one.
+      expect(chooseForMemory({ ...base, prefer: 'codex', model: 'gpt-6-sol', setting: 'claude' })).toEqual({ picks: [{ harness: 'claude', model: 'claude-opus-5-5', used: 20 }], held: [], chosen: 'claude' })
+      expect(chooseForMemory({ ...base, prefer: 'codex', model: 'gpt-6-sol', setting: 'codex' }).picks).toEqual([{ harness: 'codex', model: 'gpt-6-sol', used: 10 }])
+      expect(chooseForMemory({ ...base, setting: 'opencode' }).picks).toEqual([{ harness: 'opencode' }])
+      const until = new Date(now + 3_600_000).toISOString()
+      writeTelemetry('claude', SID2, { at: now, modelId: 'claude-opus-5-5', windows: [{ label: '5h', pct: 90, resetsAt: until }] })
+      const held = chooseForMemory({ ...base, prefer: 'codex', setting: 'claude' })
+      expect(held.picks).toEqual([])
+      expect(held.held.map(x => x.harness)).toEqual(['claude'])
+      expect(choiceWhy(held)).toBe(`claude: 5-hour window at 90% (limit 75%); the memory waits for claude (memory.runners.harness) until ${until}`)
+      expect(chooseForMemory({ ...base, prefer: 'codex', setting: 'claude', which: () => null })).toMatchObject({ picks: [], held: [{ harness: 'claude' }] })
+      // Naming a CLI that keeps its tools does not open the tools gate.
+      expect(chooseForMemory({ ...base, setting: 'agy', withTools: false }).picks).toEqual([])
+      expect(chooseForMemory({ ...base, setting: 'agy', withTools: true }).picks.map(p => p.harness)).toEqual(['agy'])
     })
   })
 
@@ -165,7 +190,7 @@ describe('the runner over a choice', () => {
       const missing = choiceRunner({ picks: [{ harness: 'codex' }], held: [] }, { harnessRunner: () => failing('codex: codex is not on PATH', true), nowMs: Date.now })
       expect(await missing('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toMatchObject({ ok: false, unavailable: true })
       const none = choiceRunner({ picks: [], held: [] }, { harnessRunner: () => answer('never') })
-      expect(await none('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toEqual({ ok: false, text: '', error: 'no harness can run the memory\'s model now' })
+      expect(await none('p', { maxOutputTokens: 10, timeoutMs: 1000 })).toEqual({ ok: false, text: '', error: 'no harness can run the memory\'s model now', asked: false })
     })
   })
 
@@ -206,6 +231,29 @@ describe('the runner over a choice', () => {
       expect(given).toEqual([300_000, RUNNER_MIN_TIME_MS + 10_000])
       expect(out.ok).toBe(false)
       expect(out.error).toContain('omp: not started, the model call\'s time is up')
+    })
+  })
+
+  test('a config.yaml that hides the user\'s choice stops every call and the dream; a problem elsewhere does not', async () => {
+    await withSandbox(async ({ buracleHome }) => {
+      const now = Date.now()
+      writeTelemetry('codex', SID, { at: now, modelId: 'gpt-6-luna' })
+      mkdirSync(buracleHome, { recursive: true })
+      const chosen = 'memory:\n  runners:\n    harness: claude\n  dream: false\n'
+      const pick = (yaml: string) => {
+        writeFileSync(join(buracleHome, 'config.yaml'), yaml)
+        return chooseForMemory({ nowMs: now, which: onPath, prefer: 'codex' })
+      }
+      for (const yaml of [`${chosen}  exclude: [`, '- a\n', 'memory: 3\n', 'memory:\n  runners:\n    harness: clod\n', 'memory:\n  runners:\n    harnes: claude\n', 'memory:\n  dream: "no"\n']) {
+        const c = pick(yaml)
+        expect({ yaml, picks: c.picks, dream: dreamOn(), holds: choiceHoldsRunner(c), skip: choiceSkip(c) }).toEqual({ yaml, picks: [], dream: false, holds: true, skip: 'runner-unavailable' })
+        expect(choiceWhy(c)).toContain('calls no model until config.yaml is repaired')
+      }
+      for (const yaml of ['', 'nonsense: 1\n', 'memory:\n  nonsense: 1\n']) {
+        expect(pick(yaml).picks.map(p => p.harness)).toEqual(['codex'])
+        expect(dreamOn()).toBe(true)
+      }
+      expect(pick(`${chosen}nonsense: 1\n`)).toMatchObject({ picks: [{ harness: 'claude' }], chosen: 'claude' })
     })
   })
 })

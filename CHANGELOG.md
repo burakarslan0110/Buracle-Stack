@@ -3,7 +3,23 @@
 Buracle Stack follows [semantic versioning](https://semver.org). CI publishes every release on `main` with a tag
 `v<version>` and the install script attached; the GitHub release notes list each change.
 
-## Unreleased
+## 1.4.0
+
+### Added
+
+- `buracle mem dream` links the memories that state the same fact in other words. The model only names them and quotes
+  them; the code checks every pair, and no memory is changed. `--dry-run` shows the links first, `--undo RUN` takes them
+  back.
+- A session end runs such a dream by itself once its own work is done: one model call, at most one an hour on the machine
+  and one a day for each brain, and never while another session waits for its capture. `memory.dream: false` turns it
+  off, and `buracle mem status` shows the last one.
+- A small local model (potion-base-8M, MIT, about 30 MB) helps a dream find memories that are alike in meaning but share few
+  words. `buracle install` downloads it once, pinned by commit and sha256, unless `memory.dream` is off. Only the process
+  that dreams loads it, and nothing depends on it.
+- A search shows linked memories as one row with their number and the sessions behind them. `memory_get` with the id of
+  the link lists them, and the Console shows them under "Says the same".
+- `memory.runners.harness` picks the harness that runs the memory's model calls, also under Settings in the Console. With
+  one named there, no other harness's CLI is called: sessions wait for it while it has no room. `auto` stays the default.
 
 ### Changed
 
@@ -17,6 +33,22 @@ Buracle Stack follows [semantic versioning](https://semver.org). CI publishes ev
 
 ### Fixed
 
+- Sessions that end at the same moment no longer lose a memory: when CortexDB exits because several processes open the
+  brain at once, it is started again. Before, about one write in ten failed in that case.
+- What the capture at the end of a session learned is no longer lost when the brain cannot be written at that moment: the
+  next try writes what is missing, without another model call. Sessions that end together see each other's new memories.
+- The same `/remember` text is kept once, and a short one keeps its spaces to the letter.
+- A memory that differs from an older one in a number, a name, a negation or a condition is stored as a memory of its own.
+  Before, the capture at the end of a session could drop it or file it under the older claim, and `memory_write` refused
+  it as a duplicate.
+- A memory that several sessions learned names each of them as a source. Before, only the first one was named.
+- A harness CLI in a memory call is ended with every process it started, whether it hangs or finishes. Ctrl-C ends the
+  whole call and tries no other harness.
+- A memory lock is no longer taken from a process that only stood still, for example while the computer slept. A restore
+  that stood still keeps the brain closed until it is done.
+- While `config.yaml` has an error that hides which harness may run the memory's model, no model is called. Before, the
+  defaults applied, and another provider could get the session.
+- Restoring one project over a brain with many newer memories no longer reads the whole brain once for each of them.
 - Text pasted into the menu no longer runs a choice by its letters, in every terminal with bracketed paste.
 - The menu keeps its new size after the terminal is resized. Before, the next key drew it at the old size.
 

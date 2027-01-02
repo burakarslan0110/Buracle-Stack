@@ -1,6 +1,7 @@
-import { isLive, searchTerms, SOURCE_LINES, sourcePath, type MemItem, type MemKind } from './brain'
+import { isLive, SOURCE_LINES, sourcePath, type MemItem, type MemKind } from './brain'
 import { memQueryWords } from './query'
 import { memStemForms } from './stem'
+import { normalizeForSearch } from './text'
 
 export interface MemFilter {
   files?: readonly string[]
@@ -62,7 +63,13 @@ export function memMatchesFilter(item: MemItem, f: MemFilter, nowMs: number): bo
 export function memMatchesWords(item: MemItem, query: string): boolean {
   const words = memQueryWords(query)
   if (words.length === 0) return false
-  const terms = new Set(searchTerms(`${item.title} ${item.summary} ${item.body} ${item.tags.join(' ')} ${item.about.join(' ')}`))
+  // Every word of the memory, whatever its length: the limits of the indexed search terms do not hold here.
+  const terms = new Set<string>()
+  for (const w of normalizeForSearch(`${item.title} ${item.summary} ${item.body} ${item.tags.join(' ')} ${item.about.join(' ')}`).split(/[^\p{L}\p{N}_]+/u)) {
+    if (w === '') continue
+    terms.add(w)
+    for (const s of memStemForms(w)) terms.add(s)
+  }
   return words.some(w => terms.has(w) || memStemForms(w).some(s => terms.has(s)))
 }
 

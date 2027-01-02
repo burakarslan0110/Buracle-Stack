@@ -21,7 +21,15 @@ export interface ModelCall {
   deadlineMs?: number
 }
 
-export interface ModelAnswer { ok: boolean, text: string, error?: string, unavailable?: boolean }
+export interface ModelAnswer {
+  ok: boolean
+  text: string
+  error?: string
+  /** No CLI can take a call now: none is installed or signed in. */
+  unavailable?: boolean
+  /** False when no model was reached at all (no CLI is there, or no time was left to start one). */
+  asked?: false
+}
 
 export type ModelRunner = (prompt: string, opts: ModelCall) => Promise<ModelAnswer>
 
@@ -260,9 +268,33 @@ export function streamJsonResult(stdout: string): { ok: true, text: string } | {
   return { ok: false, error: `error: ${typeof result['error'] === 'string' && result['error'] !== '' ? result['error'] : `status ${String(result['status'])}`}` }
 }
 
+const INTERRUPTS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const
+
+/**
+ * The CLI runs in a process group of its own, so that a hung one ends with everything it started; Ctrl-C has to be passed
+ * on to it. This process then ends as the signal asks, once `cleanup` ran: no other harness is tried and nothing is written.
+ */
+async function untilInterrupted<T>(fn: (signal: AbortSignal) => Promise<T>, cleanup: () => void): Promise<T> {
+  const stop = new AbortController()
+  let code: number | undefined
+  const end = (): never => { cleanup(); process.exit(code) }
+  const handlers = Object.entries(INTERRUPTS).map(([s, c]) => [s as NodeJS.Signals, (): void => {
+    if (code !== undefined) return
+    code = c
+    stop.abort()
+    setTimeout(end, 3_000)
+  }] as const)
+  for (const [s, on] of handlers) process.on(s, on)
+  try { return await fn(stop.signal) } finally {
+    for (const [s, on] of handlers) process.removeListener(s, on)
+    if (code !== undefined) end()
+  }
+}
+
 export function harnessRunner(h: Harness): ModelRunner {
   return async (prompt, opts) => {
     let scratch: string | undefined
+    const cleanup = (): void => { if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true }) }
     const bin = runnerArgv(h)[0] as string
     // A print mode that takes no stdin prompt is fed through its stream-json input: the prompt never sits in argv.
     const streamJson = harnessProfile(h).noStdinPrint === true
@@ -283,7 +315,7 @@ export function harnessRunner(h: Harness): ModelRunner {
         cwd = scratch
       }
       const stdin = streamJson ? streamJsonPrompt(prompt) : prompt
-      const r = await run(runnerArgv(h, opts.model, h === 'qwen' ? cliVersion(bin) : undefined), { stdin, timeoutMs: opts.timeoutMs, cwd, env: runnerChildEnv(cwd) })
+      const r = await untilInterrupted(signal => run(runnerArgv(h, opts.model, h === 'qwen' ? cliVersion(bin) : undefined), { stdin, timeoutMs: opts.timeoutMs, cwd, env: runnerChildEnv(cwd), processGroup: true, reapGroup: true, signal }), cleanup)
       if (r.code === 127 && /not found/i.test(r.stderr)) {
         markRunnerUnavailable(h, Date.now(), `${bin} is not on PATH`)
         return { ok: false, text: '', error: `${h}: ${bin} is not on PATH`, unavailable: true }
@@ -301,7 +333,7 @@ export function harnessRunner(h: Harness): ModelRunner {
     } catch (e) {
       return { ok: false, text: '', error: `${h}: ${e instanceof Error ? e.message : String(e)}` }
     } finally {
-      if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true })
+      cleanup()
     }
   }
 }

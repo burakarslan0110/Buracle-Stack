@@ -30,7 +30,8 @@ The detail behind the always-loaded *Memory* rule is in [references/memory-rules
 The memory is the harness's, not the user's: it exists so the harnesses remember what they did and
 learned, and you keep it in order (section 6). The user never files, reviews or cleans anything.
 Nothing in it runs in the background except the session's own end: a session end (or 10 quiet
-minutes after the last turn) captures what it learned, and `buracle mem capture` does the same on demand.
+minutes after the last turn) captures what it learned and may link memories that say the same;
+`buracle mem capture` and `buracle mem dream` do the same on demand.
 
 | Layer | Brain | Holds | Write with |
 |---|---|---|---|
@@ -81,6 +82,9 @@ completely.
    path works too; `buracle mem search --file <path>` is the CLI twin). `tags`, `about`, `types`,
    `since` and `until` filter the same way, with or without keywords; `offset` shows the next page;
    `around: <id>` lists what its brain recorded just before and after a memory.
+   A hit that ends with `[3 memories say this, from 2 sessions; …]` stands for several memories that
+   state the same fact: a fact learned more than once is better evidence. `memory_get` with the named
+   `observation-…` id lists them. Any filter shows each memory on its own again.
 3. Fetch the useful hits with `memory_get` (one call takes up to 5 ids; `person/<id>` picks
    the person layer).
 4. Check drift-prone facts against the current code before relying on them: paths, commands,
@@ -224,6 +228,12 @@ changes it. `buracle mem capture` does the same on demand (`--pending` takes the
 A harness CLI that is signed out or missing passes the call to the next harness. A session that no
 harness can take is given up after a bounded number of tries; its session memory stays.
 `memory_status` and `buracle mem doctor` show the reason the last try recorded.
+
+After its own work, a session end may run one dream: a bounded model call that names memories stating
+the same fact in other words, and code that checks each pair. It only links them, at most once an hour
+on the machine and once a day for a brain (`memory.dream`, the user's setting). Nothing is merged or
+retired, so merging true duplicates you come across stays your work. `buracle mem dream` runs it on
+demand (`--dry-run` writes nothing), and `--undo RUN` takes a wrong link back.
 
 You do the care. Fix a memory you touch when you see it is wrong: a corrected claim, `review: ok`
 (it records you as the verifier, with the current commit), `merge_into`, `superseded_by` or

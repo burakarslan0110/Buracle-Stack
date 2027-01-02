@@ -1,11 +1,12 @@
 import { fromCortex, type MemItem } from '../core/memory/brain'
+import { observationOf, type Observation } from '../core/memory/observation'
 import { keepOf, plainRow, rowOwner, saveItem, storedId, type BrainRef } from './store'
 
 /** A memory with the metadata a re-save carries over (recall counters, retirement). */
 export interface Entry { item: MemItem, keep: Record<string, unknown> }
 
-/** What a file or bucket held: its memories, oldest first, and how many rows were not Buracle Stack's. */
-export interface Entries { entries: Entry[], foreign: number }
+/** What a file or bucket held: its memories, oldest first, the observations that link them, and how many rows were not Buracle Stack's. */
+export interface Entries { entries: Entry[], observations: Observation[], foreign: number }
 
 function oldestFirst(a: Entry, b: Entry): number {
   return (a.item.created || a.item.updated).localeCompare(b.item.created || b.item.updated) || a.item.id.localeCompare(b.item.id)
@@ -14,17 +15,20 @@ function oldestFirst(a: Entry, b: Entry): number {
 /** The rows of one bucket in a brain.db file or a copy of it. */
 export function entriesOfBucketRows(rows: readonly unknown[], ref: BrainRef): Entries {
   const entries: Entry[] = []
+  const observations: Observation[] = []
   let foreign = 0
   for (const raw of rows) {
     const owner = rowOwner(raw)
     if (owner === undefined) { foreign++; continue }
     if (owner.ref.layer !== ref.layer || owner.ref.slug !== ref.slug) continue
     const plain = plainRow(raw, ref)
+    const observation = observationOf(plain, ref.layer)
+    if (observation !== undefined) { observations.push(observation); continue }
     const item = fromCortex(plain, ref.layer)
     if (item === undefined) { foreign++; continue }
     entries.push({ item, keep: keepOf(plain) })
   }
-  return { entries: entries.sort(oldestFirst), foreign }
+  return { entries: entries.sort(oldestFirst), observations, foreign }
 }
 
 export interface RowStamp { updated: string, version: number }

@@ -242,7 +242,7 @@ export const CATALOG: { mcp: CatalogMcp[], skills: CatalogSkill[], plugins: stri
 
 export const META: { buracleVersion: string, contentHash: string } = {
   "buracleVersion": "9.9.9",
-  "contentHash": "befe3200de31adb590c83ecb940628d0ba2af6e0c284b21492ea801457261e0a"
+  "contentHash": "de222c76f73b05f3fc4a007d3cec7425b82f8026268b942f4bba4fdad0e48985"
 }
 ===== hooks/hooks.json =====
 {

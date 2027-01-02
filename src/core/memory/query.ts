@@ -22,9 +22,12 @@ export function memQueryWords(query: string): string[] {
   return [...new Set(list)].slice(0, 16)
 }
 
+function titleWordList(title: string): string[] {
+  return normalizeForSearch(title).split(/[^\p{L}\p{N}_]+/u).filter(w => w.length >= 2 && !STOPWORDS.has(w) && !SIMILARITY_STOPWORDS.has(w)).map(memStem)
+}
+
 export function memTitleWords(title: string): Set<string> {
-  const words = normalizeForSearch(title).split(/[^\p{L}\p{N}_]+/u).filter(w => w.length >= 2 && !STOPWORDS.has(w) && !SIMILARITY_STOPWORDS.has(w))
-  return new Set(words.map(memStem))
+  return new Set(titleWordList(title))
 }
 
 function sameWord(a: string, b: string): boolean {
@@ -45,6 +48,19 @@ function softJaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   }
   const union = a.size + b.size - inter
   return union > 0 ? inter / union : 0
+}
+
+/** The words of each title that the other one has no counterpart for; a word said twice needs two counterparts. */
+export function memWordLeftovers(a: string, b: string): { a: string[], b: string[] } {
+  const free = titleWordList(b)
+  const own: string[] = []
+  for (const w of titleWordList(a)) {
+    const exact = free.indexOf(w)
+    const at = exact >= 0 ? exact : free.findIndex(k => sameWord(w, k))
+    if (at < 0) own.push(w)
+    else free.splice(at, 1)
+  }
+  return { a: own, b: free }
 }
 
 const flat = (text: string): string => normalizeForSearch(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()

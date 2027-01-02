@@ -65,9 +65,11 @@ Press `S`. The workflow switches decide how plan-build, goal-build and bugfix ru
 | Independent review of the plan | `plan.reviews.plan` | `true` |
 | Independent review of the changes | `plan.reviews.changes` | `true` |
 | Independent review of a goal-build contract | `plan.reviews.goal` | `true` |
-| Second opinion from another harness | `plan.reviews.companion` | `off` (or `auto`, `claude`, `codex`, `opencode`, `omp`, `qwen`, `pi`, `agy`) |
+| Second opinion on plans and changes from another harness | `plan.reviews.companion` | `off` (or `auto`, `claude`, `codex`, `opencode`, `omp`, `qwen`, `pi`, `agy`) |
 | Verify a goal-build after its criteria pass | `plan.goalVerification` | `true` |
 | Pause after approval to switch the model | `plan.modelSwitch` | `off` (or `manual`) |
 | Plan in the harness's own plan mode | `plan.nativePlanMode` | `off` (or `on`) |
 
-An agent cannot change the approval, review and verification switches. A running goal-build keeps the values of `plan.goalVerification` and `plan.reviews.changes` it locked with its contract, so a change applies to the next run.
+Below the switches, **The memory's model** picks the harness that runs the memory's model calls (`memory.runners.harness`, default `auto`). See [Model calls and usage limits](memory.md#model-calls-and-usage-limits). **Link memories that say the same** turns the automatic dream on or off (`memory.dream`, default `true`). See [Memories that say the same](memory.md#memories-that-say-the-same).
+
+An agent cannot change the approval, review and verification switches, nor the two settings of the memory. A running goal-build keeps the values of `plan.goalVerification` and `plan.reviews.changes` it locked with its contract, so a change applies to the next run.

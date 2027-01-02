@@ -4,6 +4,7 @@ import { isHarness } from '../core/events'
 import type { MemCaptureState, MemSessionRecord } from '../core/memory/session'
 import { atomicWriteSync, readJsonSafeSync } from '../engine/fsx'
 import * as paths from '../engine/paths'
+import type { Candidate } from './distill'
 import { sessionRecordFile, sessionRecordsDir } from './layout'
 import { activeSpoolFiles } from './spool'
 
@@ -14,6 +15,20 @@ import { activeSpoolFiles } from './spool'
  */
 export interface CaptureState extends MemCaptureState {
   holds?: number
+  todo?: CaptureTodo
+}
+
+/**
+ * What the model answered, checked and redacted, until all of it is in the brain. A try that dies or cannot write keeps
+ * the rest here, so the next one writes exactly what is missing and asks no model again.
+ */
+export interface CaptureTodo {
+  /** Digest of the material the model read. */
+  sha: string
+  summary: string
+  candidates: Candidate[]
+  ranBy?: Harness
+  model?: string
 }
 
 export interface SessionRecord extends Omit<MemSessionRecord, 'capture'> { harness: Harness, capture?: CaptureState }

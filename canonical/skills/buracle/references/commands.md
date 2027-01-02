@@ -93,7 +93,7 @@ buracle usage [refresh] [--harness <h>] [--offline] [--json]
 
 ## mem
 
-Memory (one CortexDB brain: a bucket per project and one for the person): search, get, write, update, status, capture, backup, web UI
+Memory (one CortexDB brain: a bucket per project and one for the person): search, get, write, update, status, capture, dream, backup, web UI
 
 ```text
 buracle mem <subcommand> [args…] [--json]

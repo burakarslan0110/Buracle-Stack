@@ -65,9 +65,11 @@ Ajan senden onay istemeden ve bir değişikliği bitirmeden önce açık notlar�
 | Planın bağımsız incelemesi | `plan.reviews.plan` | `true` |
 | Değişikliklerin bağımsız incelemesi | `plan.reviews.changes` | `true` |
 | Goal-build sözleşmesinin bağımsız incelemesi | `plan.reviews.goal` | `true` |
-| Başka bir harness'tan ikinci görüş | `plan.reviews.companion` | `off` (ya da `auto`, `claude`, `codex`, `opencode`, `omp`, `qwen`, `pi`, `agy`) |
+| Planlar ve değişiklikler için başka bir harness'tan ikinci görüş | `plan.reviews.companion` | `off` (ya da `auto`, `claude`, `codex`, `opencode`, `omp`, `qwen`, `pi`, `agy`) |
 | Ölçütleri geçen bir goal-build'i doğrula | `plan.goalVerification` | `true` |
 | Onaydan sonra model değiştirmek için dur | `plan.modelSwitch` | `off` (ya da `manual`) |
 | Harness'ın yerleşik plan modunda planla | `plan.nativePlanMode` | `off` (ya da `on`) |
 
-Onay, inceleme ve doğrulama anahtarlarını ajan değiştiremez. Çalışan bir goal-build sözleşmesini kilitlerken `plan.goalVerification` ve `plan.reviews.changes` değerlerini de kilitlediği için bu iki anahtarda yaptığın değişiklik ancak bir sonraki çalışmada geçerli olur.
+Anahtarların altındaki **The memory's model** bölümü, hafızanın model çağrılarını yapacak harness'ı seçer (`memory.runners.harness`, varsayılan `auto`). Ayrıntısı [Model çağrıları ve kullanım sınırları](memory.md#model-çağrıları-ve-kullanım-sınırları) bölümünde. **Link memories that say the same** anahtarı dream'in kendiliğinden çalışmasını açar ya da kapatır (`memory.dream`, varsayılan `true`). Ayrıntısı [Aynı şeyi söyleyen hafızalar](memory.md#aynı-şeyi-söyleyen-hafızalar) bölümünde.
+
+Onay, inceleme ve doğrulama anahtarlarını ve hafızanın iki ayarını ajan değiştiremez. Çalışan bir goal-build sözleşmesini kilitlerken `plan.goalVerification` ve `plan.reviews.changes` değerlerini de kilitlediği için bu iki anahtarda yaptığın değişiklik ancak bir sonraki çalışmada geçerli olur.

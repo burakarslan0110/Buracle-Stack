@@ -14,7 +14,7 @@ import { BrainCache, brainOf, errorPayload, graphOf, memoryOf, overview, parseSc
 import { eventStream } from './ui/events'
 import { addReviewNote, deleteReviewNote, editReviewNote, reviewDoc, reviewDocs } from './ui/review'
 import { reviewChanges } from './ui/review-changes'
-import { saveSetting, workflowPayload } from './ui/settings'
+import { memorySettingsPayload, saveSetting, workflowPayload } from './ui/settings'
 
 export { readUiRecord, type UiRecord } from './ui-record'
 
@@ -234,7 +234,7 @@ export async function handle(req: Request, c: UiContext, server?: UiServerHandle
       case '/api/graph': return json(await graphOf(c.cache, await parseScope(q.get('scope')), q.get('region'), now))
       case '/api/token': return json({ token: c.token })
       case '/api/health': return json(await healthPayload(await parseScope(q.get('scope')), now))
-      case '/api/settings': return json({ ...settingsPayload(now), workflow: workflowPayload() })
+      case '/api/settings': return json({ ...settingsPayload(now), workflow: workflowPayload(), memory: memorySettingsPayload() })
       case '/api/review/docs': return json(await reviewDocs(now))
       case '/api/review/doc': return json(await reviewDoc(q.get('id'), now))
       case '/api/review/changes': return json(await reviewChanges(q.get('checkout'), now))

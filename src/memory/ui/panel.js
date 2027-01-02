@@ -17,6 +17,7 @@ function badges(m) {
   }
   if (m.contradicts) out.push(h('span', { class: 'badge alert' }, t('badge.contradicts')))
   if (m.pinned) out.push(h('span', { class: 'badge' }, icon('pin', 'icon xs'), t('badge.pinned')))
+  if (m.linked) out.push(h('span', { class: 'badge' }, icon('link', 'icon xs'), t('badge.linked', { n: num(m.linked.memories), s: count('sessions', m.linked.evidence) })))
   if (m.recallCount) out.push(h('span', { class: 'badge muted' }, icon('eye', 'icon xs'), t('badge.recalled', { n: num(m.recallCount) })))
   return out
 }
@@ -155,6 +156,13 @@ function relationsSection(r, ctx) {
   return section(t('detail.relations'), groups.length > 0 ? groups : empty(t('detail.noRelations')))
 }
 
+function sameAsSection(s, ctx) {
+  if (s === undefined || s === null || !Array.isArray(s.memories) || s.memories.length === 0) return null
+  return section(t('detail.sameAs'),
+    h('p', { class: 'meta' }, t('detail.sameAsLead', { s: count('sessions', s.evidence) })),
+    h('ul', { class: 'refs' }, s.memories.map(x => refItem(x, ctx, fmtDate(x.created)))))
+}
+
 export function detailView(body, m, ctx) {
   const canEdit = typeof ctx.memoryScope === 'string' && typeof ctx.memoryChanged === 'function'
   const edit = canEdit ? h('button', { type: 'button', class: 'btn sm quiet', 'data-key': 'edit' }, icon('pen', 'icon xs'), t('edit.open')) : null
@@ -176,6 +184,7 @@ export function detailView(body, m, ctx) {
   parts.push(section(t('detail.body'), m.body ? h('div', { class: 'md' }, md(m.body)) : empty(t('detail.noBody'))))
   if (m.tags.length > 0) parts.push(section(t('detail.tags'), h('div', { class: 'tags' }, m.tags.map(tg => h('span', { class: 'tag' }, tg)))))
   if (m.sources.length > 0) parts.push(section(t('detail.sources'), h('ul', { class: 'sources' }, m.sources.map(s => h('li', null, icon('file', 'icon xs'), h('code', null, s))))))
+  parts.push(sameAsSection(m.sameAs, ctx))
   parts.push(relationsSection(m.relations, ctx))
   parts.push(section(t('detail.provenance'), h('dl', { class: 'props' }, provenanceRows(m).flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]))))
   if (m.history.length > 0) {

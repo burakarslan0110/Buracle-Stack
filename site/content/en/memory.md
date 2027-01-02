@@ -26,7 +26,27 @@ Building this start text only reads the memory. It starts no process and writes 
 - Confident findings are stored as inferred memories, and the rest wait as captures to be filed later. A finding never changes a memory you wrote: it is stored beside it and marked as contradicting.
 - `/remember <text>` saves a capture by hand.
 
-`buracle mem capture` does the session-end work on demand. Apart from these captures, nothing runs in the background.
+`buracle mem capture` does the session-end work on demand. Apart from these captures and the dream below, nothing runs in the background.
+
+## Memories that say the same
+
+Several sessions often learn the same fact and write it in different words. After a session end, a **dream** looks for such memories in the brain of the project and in your person brain, and links them. A search then shows them as one row with their number and the number of sessions behind it, such as `3 memories say this, from 2 sessions`. In the Console the row has the same mark, and the detail view lists the other memories under **Says the same**.
+
+- No memory is changed, merged or deleted. A link is a record of its own.
+- The model only names the memories that say the same and quotes them. The code checks each pair: memories that differ in a number, a name, a negation or a condition stay apart.
+- A dream makes one model call, with the same harness choice as the capture. It runs at most once an hour on this machine and once a day for each brain. It never runs while another session is being captured or waits for its capture, and it ends after 2 minutes at the latest.
+- To find memories that are alike in meaning but share few words, a dream uses a small local model, [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) (MIT, about 30 MB). `buracle install` downloads it once. Only the one process that dreams loads it, for about a second, so many open terminals do not add up. It knows English best. It only proposes pairs, and without it a dream goes by the words alone.
+- When you edit a linked memory, it leaves the link, because it may say something else now. A deleted memory is gone from the link too.
+
+| To | Run |
+|---|---|
+| Link the memories of this project now | `buracle mem dream` |
+| See what it would link, without writing | `buracle mem dream --dry-run` |
+| Do the same for your person brain | `buracle mem dream --person` |
+| List the runs, or take one back | `buracle mem dream --list`, `buracle mem dream --undo <run>` |
+| Turn off the automatic runs | `buracle config set memory.dream false` |
+
+Memories that an undone run had linked are not linked to each other again. `buracle mem status` shows the last dream, which harness ran it, and why it stopped if it did.
 
 ## When a capture waits
 
@@ -76,6 +96,8 @@ A restore first saves the current brain as a backup of its own. The brain stays 
 ## Model calls and usage limits
 
 The session-end capture uses the CLI of a harness you already have, so it needs no API key and calls no external API. The session's own harness goes first, then another harness you used this week. A harness is used only while its 5-hour usage is under 75% and its weekly usage is under 85%. When the model fails, hits a rate limit or returns an invalid answer, nothing is written.
+
+To let one harness do this work, pick it under Settings in the [Console](console.md) (`S`, The memory's model), or run `buracle config set memory.runners.harness codex`. Then only that harness's CLI is called, and no other provider gets your sessions. While it has no room or is signed out, the sessions wait for it, up to 14 days. `auto` brings back the order above. While `config.yaml` has an error that hides this choice, the memory calls no model at all, and `buracle mem status` says so. The second opinion (`plan.reviews.companion`) is another setting and has nothing to do with the memory.
 
 A failed harness CLI waits before its next call, by the kind of failure:
 

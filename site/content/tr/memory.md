@@ -26,7 +26,27 @@ Bu başlangıç metni hazırlanırken hafıza yalnızca okunur. Hiçbir süreç 
 - Güvenilir bulgular çıkarım olarak kaydedilir, geri kalanı daha sonra dosyalanmak üzere yakalama olarak bekler. Bir bulgu senin yazdığın bir hafızayı hiçbir zaman değiştirmez. Onun yanına konur ve çelişen diye işaretlenir.
 - `/remember <text>` elle bir yakalama kaydeder.
 
-Oturum sonundaki işi istediğin anda yaptırmak için `buracle mem capture` çalıştır. Bu yakalamalar dışında arka planda başka bir şey çalışmaz.
+Oturum sonundaki işi istediğin anda yaptırmak için `buracle mem capture` çalıştır. Bu yakalamalar ve aşağıda anlatılan dream dışında arka planda başka bir şey çalışmaz.
+
+## Aynı şeyi söyleyen hafızalar
+
+Farklı oturumlar çoğu zaman aynı bilgiyi öğrenir ve başka sözlerle yazar. Oturum bitince **dream** adlı iş, projenin beyninde ve kişi beyninde böyle hafızaları arar ve birbirine bağlar. Arama bunları tek satırda gösterir. Satırda kaç hafızanın aynı şeyi söylediği ve bilginin kaç oturumda öğrenildiği yazar, örneğin `3 memories say this, from 2 sessions`. Console'da da aynı işaret görünür, ayrıntı görünümü diğer hafızaları **Says the same** başlığında listeler.
+
+- Hiçbir hafıza değişmez, birleştirilmez ya da silinmez. Bağ ayrı bir kayıttır.
+- Model yalnızca aynı şeyi söyleyen hafızaları gösterir ve onlardan alıntı yapar. Her çifti kod denetler. Sayısı, adı, olumsuzluğu ya da koşulu farklı olan hafızalar ayrı kalır.
+- Bir dream tek model çağrısı yapar ve harness'ı yakalamayla aynı kurala göre seçer. Bu bilgisayarda saatte en çok bir kez, her beyin için günde en çok bir kez çalışır. Başka bir oturum yakalanırken ya da yakalanmayı beklerken başlamaz ve en geç 2 dakikada biter.
+- Anlamı yakın ama ortak sözcüğü az olan hafızaları bulmak için küçük bir yerel model kullanılır: [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) (MIT, yaklaşık 30 MB). `buracle install` onu bir kez indirir. Modeli yalnızca dream'i yapan tek süreç, yaklaşık bir saniyeliğine yükler. Bu yüzden çok sayıda açık terminal bilgisayara ek yük bindirmez. En iyi İngilizce bilir. Yalnızca çift önerir, model yoksa dream sözcüklere bakarak çalışır.
+- Bağlı bir hafızayı düzenlersen bağdan çıkar, çünkü artık başka bir şey söylüyor olabilir. Silinen hafıza da bağdan çıkar.
+
+| Amaç | Komut |
+|---|---|
+| Bu projenin hafızalarını şimdi bağlamak | `buracle mem dream` |
+| Hiçbir şey yazmadan neyi bağlayacağını görmek | `buracle mem dream --dry-run` |
+| Aynısını kişi beyni için yapmak | `buracle mem dream --person` |
+| Çalışmaları listelemek ya da birini geri almak | `buracle mem dream --list`, `buracle mem dream --undo <run>` |
+| Kendiliğinden çalışmasını kapatmak | `buracle config set memory.dream false` |
+
+Geri alınan bir çalışmanın bağladığı hafızalar bir daha birbirine bağlanmaz. `buracle mem status` son dream'i, onu hangi harness'ın yaptığını ve yarıda kaldıysa nedenini gösterir.
 
 ## Bir yakalama beklediğinde
 
@@ -76,6 +96,8 @@ Geri yükleme önce mevcut beyni ayrı bir yedek olarak saklar. Beyin senin bilg
 ## Model çağrıları ve kullanım sınırları
 
 Oturum sonundaki yakalama zaten kullandığın bir harness'ın CLI'ı üzerinden çalıştığı için API anahtarı istemez ve dışarıdaki hiçbir API'yi çağırmaz. Sıra önce oturumun harness'ındadır. Sonra bu hafta kullandığın diğer harness'lar gelir. Bir harness yalnızca 5 saatlik kullanımı %75'in, haftalık kullanımı %85'in altındayken seçilir. Model hata verirse, kullanım sınırına takılırsa ya da geçersiz yanıt döndürürse hiçbir şey yazılmaz.
+
+Bu işi tek bir harness yapsın istersen onu [Console](console.md) ayarlarından seç (`S`, The memory's model) ya da `buracle config set memory.runners.harness codex` çalıştır. O zaman yalnızca o harness'ın CLI'ı çağrılır ve oturumların başka bir sağlayıcıya gitmez. Kullanım sınırına yakınsa ya da girişi kapalıysa oturumlar onu en çok 14 gün bekler. `auto` yukarıdaki sıraya döner. `config.yaml` içinde bu seçimi okunmaz kılan bir hata varken hafıza hiçbir modeli çağırmaz. `buracle mem status` bunu söyler. İkinci görüş (`plan.reviews.companion`) ayrı bir ayardır ve hafızayla ilgisi yoktur.
 
 Hata veren bir harness CLI'ı, hatanın türüne göre bir sonraki çağrıdan önce bekler:
 

@@ -1,14 +1,16 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { main } from '../../src/cli/router'
+import type { MemItem } from '../../src/core/memory/brain'
 import { MemoryError, search, update, write } from '../../src/memory/api'
 import { backupBrains, backupBuckets, listBackups, maybeDailyBackup, restoreBackup } from '../../src/memory/backup'
-import { CortexError, pidAlive, readerEntries } from '../../src/memory/cortex'
+import { importEntries } from '../../src/memory/bucket-io'
+import { CortexClient, CortexError, pidAlive, readerEntries } from '../../src/memory/cortex'
 import { removeDeadLocks } from '../../src/memory/housekeeping'
 import { brainBackupsDir, brainDbFile, brainHoldFile, cortexChildFile } from '../../src/memory/layout'
 import { removeProject } from '../../src/memory/project-remove'
-import { getStored, listAll, personRef, projectRef } from '../../src/memory/store'
+import { getStored, listAll, listObservations, personRef, projectRef, saveObservation } from '../../src/memory/store'
 import { agentCtx, makeRepo, withBrain } from './helpers'
 
 async function cli(argv: string[], stdin = ''): Promise<{ code: number, out: string, err: string }> {
@@ -103,6 +105,45 @@ describe('buracle mem backup and restore', () => {
       const next = await maybeDailyBackup(t0 + 50 * 3600_000)
       expect(next?.trigger).toBe('daily')
       expect(listBackups().map(m => m.id)).toEqual([next, manual.manifest, first].map(m => m?.id as string))
+    })
+  })
+
+  test('restoring one bucket brings back its observations too, and drops the ones written since', async () => {
+    await withBrain(async ({ repo }) => {
+      const ref = projectRef('demo')
+      const ids = [(await write(agentCtx(repo), { type: 'knowledge', title: 'Orders expire', body: 'a' })).id, (await write(agentCtx(repo), { type: 'knowledge', title: 'Workers need Linux', body: 'b' })).id]
+      const at = '2026-10-17T09:00:00Z'
+      const linking = (run: string): Parameters<typeof saveObservation>[1] => ({ id: `observation-${run}-1`, layer: 'project', created: at, updated: at, version: 1, members: ids.map(i => ({ id: i, version: 1, hash: 'h', run, at })) })
+      await saveObservation(ref, linking('r1'))
+      const id = (await backupBrains({ all: true }, { nowMs: Date.parse('2026-10-17T10:00:00Z') })).manifest?.id as string
+      await saveObservation(ref, linking('r2'))
+      await restoreBackup(id, { project: 'demo' }, { nowMs: Date.parse('2026-10-17T11:00:00Z') })
+      expect(await listObservations(ref)).toEqual([linking('r1')])
+      expect((await listAll(ref)).map(i => i.id).sort()).toEqual([...ids].sort())
+    })
+  })
+
+  test('restoring a small bucket over a large one reads the brain a fixed number of times', async () => {
+    await withBrain(async () => {
+      const ref = projectRef('demo')
+      const at = '2026-10-17T09:00:00Z'
+      const one = (id: string): MemItem => ({ id, kind: 'knowledge', layer: 'project', title: `Fact ${id}`, summary: '', body: '', tags: [], sources: [], about: [], status: 'active', review: 'pending', importance: 3, created: at, updated: at, author: 'agent', version: 1, history: [] })
+      const fill = (from: number, to: number) => importEntries(ref, Array.from({ length: to - from }, (_, n) => ({ item: one(`knowledge-${from + n}`), keep: {} })), { nowMs: Date.parse(at) })
+      const link = (run: string, of: readonly number[]) => saveObservation(ref, { id: `observation-${run}-1`, layer: 'project', created: at, updated: at, version: 1, members: of.map(n => ({ id: `knowledge-${n}`, version: 1, hash: 'h', run, at })) })
+      await fill(0, 2)
+      await link('r1', [0, 1])
+      const id = (await backupBrains({ all: true }, { nowMs: Date.parse('2026-10-17T10:00:00Z') })).manifest?.id as string
+      await fill(2, 60)
+      await link('r1', [0, 1, 5])
+      await link('r2', [7, 8])
+      const spy = spyOn(CortexClient.prototype, 'call')
+      try {
+        await restoreBackup(id, { project: 'demo' }, { nowMs: Date.parse('2026-10-17T11:00:00Z') })
+        expect(spy.mock.calls.filter(c => c[0] === 'memory_delete')).toHaveLength(59)
+        expect(spy.mock.calls.filter(c => c[0] === 'memory_list_all').length).toBeLessThanOrEqual(6)
+      } finally { spy.mockRestore() }
+      expect(await ids(ref)).toEqual(['knowledge-0', 'knowledge-1'])
+      expect((await listObservations(ref)).map(o => [o.id, o.members.map(m => m.id)])).toEqual([['observation-r1-1', ['knowledge-0', 'knowledge-1']]])
     })
   })
 

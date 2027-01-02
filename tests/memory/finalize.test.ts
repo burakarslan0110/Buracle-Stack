@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { contextText } from '../../src/memory/context'
 import { CAPTURE_HOLDS_MAX, pendingSessions } from '../../src/memory/capture'
@@ -15,6 +15,7 @@ import { readStatus } from '../../src/memory/status'
 import { forgetListCache, getStored, listAll, personRef, projectRef, storedId, sweepExpired } from '../../src/memory/store'
 import { writeTelemetry } from '../../src/workflow/session-store'
 import * as paths from '../../src/engine/paths'
+import { fakeExe, narrowPath } from '../helpers/fake-exe'
 import { withEnv } from '../helpers/sandbox'
 import { git, REAL_CORTEXDB, withBrain } from './helpers'
 
@@ -338,6 +339,39 @@ describe('finalize', () => {
       expect((await listAll(projectRef('demo'))).some(i => i.kind === 'procedure')).toBe(false)
     })
   })
+
+  test('with a harness chosen for the memory, no other CLI is ever started; the session waits for it past the hold limit, then it takes the call', async () => {
+    await withBrain(async ({ repo, root, buracleHome }) => {
+      const bin = join(root, 'fake-bin')
+      const calls = join(root, 'cli-calls')
+      for (const name of ['claude', 'codex', 'opencode', 'omp', 'qwen', 'pi', 'agy']) fakeExe(join(bin, name), [
+        "if (argv.includes('--version')) { console.log('9.9.9'); process.exit(0) }",
+        `append(${JSON.stringify(calls)}, self)`,
+        'await Bun.stdin.text()',
+        `console.log(${JSON.stringify(JSON.stringify(PROCEDURE))})`,
+      ].join('\n'))
+      const started = (): string[] => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []
+      await withEnv({ PATH: narrowPath(bin), BURACLE_NO_DISTILL: undefined }, async () => {
+        mkdirSync(buracleHome, { recursive: true })
+        writeFileSync(join(buracleHome, 'config.yaml'), 'memory:\n  runners:\n    harness: claude\n')
+        const now = Date.now()
+        writeTelemetry('codex', SID, { at: now, modelId: 'gpt-6-luna', windows: [{ label: '5h', pct: 5 }] })
+        writeTelemetry('claude', OTHER, { at: now, modelId: 'claude-opus-5-5', windows: [{ label: '5h', pct: 95, resetsAt: new Date(now + HOUR).toISOString() }] })
+        await spooled(repo, SID)
+        for (let n = 0; n <= CAPTURE_HOLDS_MAX; n++) {
+          const r = await finalize('codex', SID, { pending: false, force: true })
+          expect(r.capture).toMatchObject({ state: 'retry', distill: { skipped: 'rate-limit' } })
+        }
+        expect(started()).toEqual([])
+        expect(readSessionRecord('codex', SID)?.capture?.detail).toContain('the memory waits for claude')
+        expect(pendingSessions(Date.now() + DAY, { afterMs: 0 }).map(p => p.sid)).toContain(SID)
+        writeTelemetry('claude', OTHER, { at: Date.now(), modelId: 'claude-opus-5-5', windows: [{ label: '5h', pct: 5 }] })
+        const r = await finalize('codex', SID, { pending: false, force: true })
+        expect(r.capture).toMatchObject({ state: 'done' })
+        expect(started()).toEqual(['claude'])
+      })
+    })
+  }, 60_000)
 
   test('holds spend no try but are bounded: a session no harness can ever take is given up, keeps its session memory and leaves the owed list', async () => {
     await withBrain(async ({ repo }) => {

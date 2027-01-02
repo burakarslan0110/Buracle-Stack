@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'nod
 import { dirname } from 'node:path'
 import { cortexAbout, cortexQuery, fromCortex, toCortexSave, type MemItem, type MemKind, type MemLayer, type MemRankInput } from '../core/memory/brain'
 import { memIsSlug } from '../core/memory/note'
+import { observationOf, observationSave, withoutMember, type Observation } from '../core/memory/observation'
 import { log } from '../engine/log'
 import { CortexError, cortexFor } from './cortex'
 import { brainDbFile, brainLockFile, eventsFile } from './layout'
@@ -108,10 +109,10 @@ const LIST_CACHE_MS = 60_000
 interface Entry { sig: string, at: number, items: MemItem[] }
 const listCache = new Map<string, Entry>()
 let scanInflight: { file: string, sig: string, p: Promise<Scan> } | undefined
-let lastScan: { file: string, sig: string, at: number, counts: BucketCounts } | undefined
+let lastScan: { file: string, sig: string, at: number, counts: BucketCounts, observations: Map<string, Observation[]> } | undefined
 
 export interface BucketCounts { person: number, projects: Map<string, number>, foreign: number }
-interface Scan { buckets: Map<string, MemItem[]>, counts: BucketCounts }
+interface Scan { buckets: Map<string, MemItem[]>, counts: BucketCounts, observations: Map<string, Observation[]> }
 
 function sigOf(db: string): string {
   const one = (file: string): string => { try { const s = statSync(file); return `${s.mtimeMs}:${s.size}` } catch { return '-' } }
@@ -146,19 +147,23 @@ export async function rawRows(db: string): Promise<unknown[]> {
 async function scanNow(): Promise<Scan> {
   const buckets = new Map<string, MemItem[]>()
   const counts: BucketCounts = { person: 0, projects: new Map(), foreign: 0 }
+  const observations = new Map<string, Observation[]>()
   for (const raw of await rawRows(brainDbFile())) {
     const owner = rowOwner(raw)
     if (owner === undefined) { counts.foreign++; continue }
+    const key = refKey(owner.ref)
+    const row = plainRow(raw, owner.ref)
+    const observation = observationOf(row, owner.ref.layer)
+    if (observation !== undefined) { observations.set(key, [...observations.get(key) ?? [], observation]); continue }
     if (owner.ref.layer === 'person') counts.person++
     else counts.projects.set(owner.ref.slug as string, (counts.projects.get(owner.ref.slug as string) ?? 0) + 1)
-    const item = fromCortex(plainRow(raw, owner.ref), owner.ref.layer)
+    const item = fromCortex(row, owner.ref.layer)
     if (item === undefined) continue
-    const key = refKey(owner.ref)
     const list = buckets.get(key)
     if (list === undefined) buckets.set(key, [item])
     else list.push(item)
   }
-  return { buckets, counts }
+  return { buckets, counts, observations }
 }
 
 async function scan(): Promise<Scan> {
@@ -168,7 +173,7 @@ async function scan(): Promise<Scan> {
   const p = scanNow().then(s => {
     const at = Date.now()
     for (const [key, items] of s.buckets) listCache.set(`${file}\n${key}`, { sig, at, items })
-    lastScan = { file, sig, at, counts: s.counts }
+    lastScan = { file, sig, at, counts: s.counts, observations: s.observations }
     return s
   }).finally(() => { if (scanInflight?.p === p) scanInflight = undefined })
   scanInflight = { file, sig, p }
@@ -185,6 +190,18 @@ export async function listAll(ref: BrainRef): Promise<MemItem[]> {
   const items = s.buckets.get(refKey(ref)) ?? []
   listCache.set(cacheKey(ref), { sig: sigOf(brainDbFile()) === sig ? sig : '', at: Date.now(), items })
   return [...items]
+}
+
+/** The observations of one bucket. They are never among its memories ({@link listAll}). */
+export async function listObservations(ref: BrainRef): Promise<Observation[]> {
+  if (!brainExists()) return []
+  const last = lastScan !== undefined && lastScan.file === brainDbFile() && lastScan.sig === sigOf(brainDbFile()) && Date.now() - lastScan.at < LIST_CACHE_MS ? lastScan : await scan()
+  return [...last.observations.get(refKey(ref)) ?? []]
+}
+
+/** Writes an observation; call it under the bucket's lock. */
+export async function saveObservation(ref: BrainRef, o: Observation): Promise<void> {
+  await cortexFor(brainDbFile()).call('memory_save', { ...observationSave(o), ...bucketArgs(ref), memory_id: storedId(ref, o.id) })
 }
 
 /** How many rows each bucket holds (retired ones too), and how many rows belong to nobody Buracle Stack knows. */
@@ -258,15 +275,31 @@ async function callSave(args: Record<string, unknown>): Promise<void> {
 
 export async function saveItem(ref: BrainRef, item: MemItem, keep: Record<string, unknown> = {}, opts: SaveOptions = {}): Promise<void> {
   mkdirSync(dirname(brainDbFile()), { recursive: true, mode: 0o700 })
+  const before = sigOf(brainDbFile())
   await callSave(storedSave(ref, item, keep, opts))
   const hit = listCache.get(cacheKey(ref))
-  if (hit === undefined || (opts.supersedes !== undefined && opts.supersedes.length > 0)) listCache.delete(cacheKey(ref))
+  // A list read before another process wrote lacks that write; carrying it over as current would hide it for good.
+  if (hit === undefined || hit.sig !== before || (opts.supersedes !== undefined && opts.supersedes.length > 0)) listCache.delete(cacheKey(ref))
   else listCache.set(cacheKey(ref), { sig: sigOf(brainDbFile()), at: Date.now(), items: [{ ...item }, ...hit.items.filter(i => i.id !== item.id)] })
 }
 
+/**
+ * Deletes a memory for good; call it under the bucket's lock. The observations forget it first: a stop in between leaves
+ * a memory that is linked no more, never a link that still names a deleted memory.
+ */
 export async function deleteItem(ref: BrainRef, id: string): Promise<boolean> {
-  listCache.delete(cacheKey(ref))
   if (!brainExists()) return false
+  for (const o of await listObservations(ref)) {
+    const left = withoutMember(o, id, new Date().toISOString())
+    if (left === undefined) await deleteRow(ref, o.id)
+    else if (left !== o) await saveObservation(ref, left)
+  }
+  return deleteRow(ref, id)
+}
+
+/** Deletes one row as it is. A memory goes through {@link deleteItem}. */
+export async function deleteRow(ref: BrainRef, id: string): Promise<boolean> {
+  listCache.delete(cacheKey(ref))
   try {
     await cortexFor(brainDbFile()).call('memory_delete', { memory_id: storedId(ref, id) })
     return true
@@ -307,7 +340,7 @@ export async function sweepExpired(): Promise<number> {
   return n
 }
 
-function brainLockWaitMs(): number {
+export function brainLockWaitMs(): number {
   const v = Number(process.env['BURACLE_BRAIN_LOCK_WAIT_MS'])
   return Number.isFinite(v) && v > 0 ? v : 15_000
 }

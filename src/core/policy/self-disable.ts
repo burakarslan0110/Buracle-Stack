@@ -61,7 +61,7 @@ export function isStartupFile(path: string): boolean {
   return /\.(?:zsh|sh|bash|fish|ksh)$/.test(base) && (p.startsWith(`${HOME}/.`) || /^\/(?:(?:users|home)\/[^/]+|root|var\/root)\/\.[^./]/i.test(p))
 }
 
-const GUARDED_KEYS: readonly string[][] = [['guards'], ['permissions'], ['harnesses'], ['routing'], ['plan', 'stopguard'], ['plan', 'runaway'], ['plan', 'planapproval'], ['plan', 'resultapproval'], ['plan', 'reviews'], ['plan', 'goalverification'], ['repo']]
+const GUARDED_KEYS: readonly string[][] = [['guards'], ['permissions'], ['harnesses'], ['routing'], ['plan', 'stopguard'], ['plan', 'runaway'], ['plan', 'planapproval'], ['plan', 'resultapproval'], ['plan', 'reviews'], ['plan', 'goalverification'], ['memory', 'runners'], ['memory', 'dream'], ['repo']]
 
 function keySegments(key: string): string[] | undefined {
   if (key.includes(DYN)) return undefined

@@ -2,17 +2,18 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync
 import { basename, dirname, join } from 'node:path'
 import type { MemLayer } from '../core/memory/brain'
 import { memIsSlug } from '../core/memory/note'
+import { observationOf } from '../core/memory/observation'
 import { atomicWriteSync, readJsonSafeSync } from '../engine/fsx'
 import { log } from '../engine/log'
 import { cortexdbBinary } from '../engine/toolchain/cortexdb'
-import { entriesOfBucketRows, importEntries, type Entry } from './bucket-io'
+import { entriesOfBucketRows, importEntries, type Entries } from './bucket-io'
 import { closeCortex, pidAlive, readerEntries, RESTORE_HOLD_STALE_MS } from './cortex'
 import { BACKUP_ID_RE, brainBackupDir, brainBackupsDir, brainDbFile, brainHoldFile, locksDir } from './layout'
 import { acquireLock, tryLock } from './lock'
 import { refreshStatus } from './status'
 import { snapshotFile, rowsOfCopy } from './snapshot'
 import {
-  bucketCounts, brainExists, deleteItem, forgetListCache, personRef, projectRef, rawRows, recordEvent, refKey, rowOwner, storedId, withBrainLock,
+  bucketCounts, brainExists, deleteRow, forgetListCache, personRef, plainRow, projectRef, rawRows, recordEvent, refKey, rowOwner, saveObservation, storedId, withBrainLock,
   type BrainRef,
 } from './store'
 
@@ -306,23 +307,26 @@ export interface RestoreResult {
 }
 
 /** The memories of a bucket, from the brain.db copy of a backup. */
-async function bucketFromBackup(m: BackupInfo, ref: BrainRef): Promise<{ entries: Entry[] }> {
+async function bucketFromBackup(m: BackupInfo, ref: BrainRef): Promise<Entries> {
   return entriesOfBucketRows(await rowsOfCopy(join(brainBackupDir(m.id), m.file.name)), ref)
 }
 
 async function restoreBucket(m: BackupInfo, ref: BrainRef, nowMs: number): Promise<number> {
-  const { entries } = await bucketFromBackup(m, ref)
+  const { entries, observations } = await bucketFromBackup(m, ref)
   if (entries.length === 0) throw new BackupError(`backup ${m.id} holds no copy of ${bucketName(ref)}`)
   return withBrainLock(ref, async () => {
     // The backup's memories go in first; only then do the rows it does not hold go, so a stop in between loses nothing.
     await importEntries(ref, entries, { nowMs })
-    const keep = new Set(entries.map(e => storedId(ref, e.item.id)))
+    for (const o of observations) await saveObservation(ref, o)
+    const keep = new Set([...entries.map(e => e.item.id), ...observations.map(o => o.id)].map(i => storedId(ref, i)))
     if (brainExists()) {
-      for (const raw of await rawRows(brainDbFile())) {
+      const surplus = (await rawRows(brainDbFile())).flatMap(raw => {
         const owner = rowOwner(raw)
-        if (owner === undefined || refKey(owner.ref) !== refKey(ref) || keep.has((raw as { id: string }).id)) continue
-        await deleteItem(ref, owner.id)
-      }
+        if (owner === undefined || refKey(owner.ref) !== refKey(ref) || keep.has((raw as { id: string }).id)) return []
+        return [{ id: owner.id, link: observationOf(plainRow(raw, ref), ref.layer) !== undefined }]
+      })
+      // The links go before the memories, so no link is left that names a deleted one. The links that stay name only memories of the backup.
+      for (const s of [...surplus.filter(x => x.link), ...surplus.filter(x => !x.link)]) await deleteRow(ref, s.id)
     }
     forgetListCache()
     return entries.length

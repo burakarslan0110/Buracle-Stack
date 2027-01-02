@@ -9,7 +9,8 @@ import { brainDbFile, projectsFile, statusFile } from '../../src/memory/layout'
 import { MemoryError } from '../../src/memory/api'
 import { readProjectsCache } from '../../src/memory/project'
 import { refreshStatus } from '../../src/memory/status'
-import { bucketExists, getStored, personRef, projectRef, recordEvent, saveItem } from '../../src/memory/store'
+import { claimHash } from '../../src/memory/observations'
+import { bucketExists, getStored, listObservations, personRef, projectRef, recordEvent, saveItem, saveObservation } from '../../src/memory/store'
 import { clearUiRecord, handle, healthy, localHost, PAGE_CSP, readUiRecord, serveUi, UI_ASSETS, UI_IDLE_MS, uiContext, uiIdleMs, type UiContext, type UiStopReason } from '../../src/memory/ui'
 import { MAX_BODY_BYTES, readBody, uiErrorOf } from '../../src/memory/ui/actions'
 import { eventInScope, parseEventLine } from '../../src/memory/ui/events'
@@ -152,6 +153,44 @@ describe('changing the memory from the page', () => {
     return { status: r.status, body: await r.json() as Record<string, unknown> }
   }
 
+  test('the page finds memories that say the same as one, and the detail names the others', async () => {
+    await withSandbox(async () => {
+      await seed()
+      const c = uiContext({ version: '9.9.9', port: 41999 })
+      const ref = projectRef('alpha')
+      const at = '2027-01-02T10:00:00Z'
+      const members = []
+      for (const id of ['gotcha-alpha-broker', 'decision-alpha-canary']) members.push({ id, version: 1, hash: claimHash((await getStored(ref, id))?.item as MemItem), run: 'r1', at })
+      await saveObservation(ref, { id: 'observation-r1-1', layer: 'project', created: at, updated: at, version: 1, members })
+      const hits = (await getJson(c, '/api/search?scope=project:alpha&q=alphabroker')).body['items'] as Array<Record<string, unknown>>
+      expect(hits).toMatchObject([{ linked: { observation: 'observation-r1-1', memories: 2, evidence: 1 } }])
+      const other = hits[0]?.['id'] === 'gotcha-alpha-broker' ? 'decision-alpha-canary' : 'gotcha-alpha-broker'
+      const detail = (await getJson(c, `/api/memory?scope=project:alpha&id=${String(hits[0]?.['id'])}`)).body
+      expect(detail['sameAs']).toMatchObject({ evidence: 1, memories: [{ id: other }] })
+      expect((await getJson(c, '/api/memory?scope=project:alpha&id=decision-alpha-old')).body).not.toHaveProperty('sameAs')
+      // The regions list every memory on its own.
+      const brain = (await getJson(c, '/api/brain?scope=project:alpha')).body['items'] as Array<{ id: string }>
+      expect(brain.map(i => i.id)).toEqual(expect.arrayContaining(['gotcha-alpha-broker', 'decision-alpha-canary']))
+    })
+  })
+
+  test('a memory deleted on the page is in no observation afterwards, and an observation is no memory of the page', async () => {
+    await withSandbox(async () => {
+      await seed()
+      const c = uiContext({ version: '9.9.9', port: 41999 })
+      const ref = projectRef('alpha')
+      const listed = JSON.stringify((await getJson(c, '/api/overview')).body)
+      const at = '2027-01-02T10:00:00Z'
+      const ids = ['gotcha-alpha-broker', 'decision-alpha-canary', 'decision-alpha-old']
+      await saveObservation(ref, { id: 'observation-r1-1', layer: 'project', created: at, updated: at, version: 1, members: ids.map(id => ({ id, version: 1, hash: 'h', run: 'r1', at })) })
+      c.cache.forget()
+      const after = JSON.stringify((await getJson(c, '/api/overview')).body)
+      expect(after.replace(/"(?:at|updated|computedAt|now)":"[^"]*"/g, '')).toBe(listed.replace(/"(?:at|updated|computedAt|now)":"[^"]*"/g, ''))
+      expect(await post(c, '/api/memory/delete', { scope: 'project:alpha', id: ids[0] })).toMatchObject({ status: 200 })
+      expect((await listObservations(ref))[0]?.members.map(m => m.id)).toEqual(ids.slice(1))
+    })
+  })
+
   test('retire, restore and delete a memory; core pages and profile lines are refused', async () => {
     await withSandbox(async () => {
       await seed()
@@ -173,7 +212,7 @@ describe('changing the memory from the page', () => {
     })
   })
 
-  test('settings: the memory part is read-only (who would run the model now, the UI port); only the workflow switches can be written', async () => {
+  test('settings: the memory part is read-only (who would run the model now, the UI port); only the workflow switches and the memory\'s harness can be written', async () => {
     await withSandbox(async ({ buracleHome }) => {
       const c = uiContext({ version: '9.9.9', port: 41999 })
       const s = (await getJson(c, '/api/settings')).body as { model: Record<string, unknown>, ui: Record<string, unknown> }
@@ -182,6 +221,11 @@ describe('changing the memory from the page', () => {
       expect(s.ui).toEqual({ port: 41777 })
       const token = (await getJson(c, '/api/token')).body['token'] as string
       const raw = (path: string, body: unknown) => handle(new Request(`http://127.0.0.1:${c.port}${path}`, { method: 'POST', headers: { host: `127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-buracle-token': token, origin: `http://127.0.0.1:${c.port}`, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify(body) }), c)
+      expect((s as unknown as { memory: unknown }).memory).toMatchObject({ switches: [{ key: 'memory.runners.harness', type: 'enum', value: 'auto', default: 'auto', values: expect.arrayContaining(['auto', 'claude', 'codex']) }, { key: 'memory.dream', type: 'bool', value: true, default: true }] })
+      expect((await raw('/api/settings', { key: 'memory.runners.harness', value: 'nobody' })).status).toBe(400)
+      expect((await raw('/api/settings', { key: 'memory.runners.withTools', value: true })).status).toBe(400)
+      expect((await raw('/api/settings', { key: 'memory.runners.harness', value: 'codex' })).status).toBe(200)
+      expect((await getJson(c, '/api/settings')).body).toMatchObject({ model: { chosen: 'codex' }, memory: { switches: [{ value: 'codex' }, { value: true }] }, workflow: { switches: expect.not.arrayContaining([expect.objectContaining({ key: 'memory.runners.harness' })]) } })
       expect((await raw('/api/settings', { key: 'memory.ui.port', value: 41800 })).status).toBe(400)
       expect((await raw('/api/settings/api-key', { key: 'x' })).status).toBe(405)
       expect(existsSync(join(buracleHome, 'config.yaml')) ? readFileSync(join(buracleHome, 'config.yaml'), 'utf8') : '').not.toContain('41800')

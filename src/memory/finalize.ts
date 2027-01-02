@@ -373,7 +373,7 @@ async function captureStep(h: Harness, sid: string, pass: FinalizePass, opts: Fi
   }
   // The capture is owed from here on: a death during the model call leaves a retry the pending scan takes up (PRD R1).
   // The sha of a completed distill survives, so a retry of the same material still lands on already-distilled.
-  writeSessionRecord({ ...rec, capture: { state: 'retry', tries, ...((prior?.holds ?? 0) > 0 ? { holds: prior?.holds } : {}), lastTryMs: now, ...(prior?.sha !== undefined ? { sha: prior.sha } : {}), detail: 'the model call is running' } })
+  writeSessionRecord({ ...rec, capture: { state: 'retry', tries, ...((prior?.holds ?? 0) > 0 ? { holds: prior?.holds } : {}), lastTryMs: now, ...(prior?.sha !== undefined ? { sha: prior.sha } : {}), ...(prior?.todo !== undefined ? { todo: prior.todo } : {}), detail: 'the model call is running' } })
   let distill: DistillResult | undefined
   try {
     distill = await distillSession(h, sid, { nowMs: now, ...(opts.runner !== undefined ? { runner: opts.runner } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), force: opts.redistill === true })
@@ -386,22 +386,26 @@ async function captureStep(h: Harness, sid: string, pass: FinalizePass, opts: Fi
   const keepHolds = holds > 0 ? { holds } : {}
   if (distill === undefined) next = { state: tries + 1 >= CAPTURE_BUDGET.maxTries ? 'gave-up' : 'retry', tries: tries + 1, ...keepHolds, lastTryMs: now, detail: 'the distillation threw' }
   else if (distill.ran) next = { state: 'done', tries, lastTryMs: now, ...(distill.sha !== undefined ? { sha: distill.sha } : {}) }
-  else if (skipped === 'runner-failed' || skipped === 'invalid-reply' || skipped === 'no-session-memory') {
+  else if (skipped === 'runner-failed' || skipped === 'invalid-reply' || skipped === 'no-session-memory' || skipped === 'store-failed') {
     next = { state: tries + 1 >= CAPTURE_BUDGET.maxTries ? 'gave-up' : 'retry', tries: tries + 1, ...keepHolds, lastTryMs: now, ...(distill.detail !== undefined ? { detail: memClip(distill.detail, 300) } : {}) }
   } else if (skipped === 'disabled') {
     // The user switched the distillation off (BURACLE_NO_DISTILL=1): no runner was asked, so nothing is spent.
     next = { state: 'retry', tries, ...keepHolds, lastTryMs: now, ...(distill.detail !== undefined ? { detail: memClip(distill.detail, 300) } : {}) }
   } else if (skipped === 'rate-limit' || skipped === 'no-harness' || skipped === 'runner-unavailable' || skipped === 'busy') {
     // A hold spends no try, but holds are bounded: a session that no runner can ever take is given up, its session memory kept.
-    const held = holds + 1
+    // Waiting for the harness the user chose is no failure: it is not counted, and the 14 days of a pending capture end it.
+    const held = distill.waits === true ? holds : holds + 1
     const why = distill.detail !== undefined ? memClip(distill.detail, 300) : skipped
     next = held >= CAPTURE_HOLDS_MAX
       ? { state: 'gave-up', tries, holds: held, lastTryMs: now, detail: `no harness could take the model call ${held} times; the last: ${why}` }
-      : { state: 'retry', tries, holds: held, lastTryMs: now, detail: why }
+      : { state: 'retry', tries, ...(held > 0 ? { holds: held } : {}), lastTryMs: now, detail: why }
   } else next = { state: 'done', tries, lastTryMs: now, ...(distill?.sha !== undefined ? { sha: distill.sha } : prior?.sha !== undefined ? { sha: prior.sha } : {}) }
   if (next.state === 'gave-up' && prior?.state !== 'gave-up') log('warn', 'memory: a session capture was given up; its session memory stays', { h, sid, detail: next.detail })
   // Read again: a prompt that arrived during the model call marked the session active, and that mark has to stay.
-  writeSessionRecord({ ...(readSessionRecord(h, sid) ?? rec), capture: next })
+  // So does what the model answered and the brain does not hold yet.
+  const latest = readSessionRecord(h, sid) ?? rec
+  const todo = next.state !== 'done' ? latest.capture?.todo : undefined
+  writeSessionRecord({ ...latest, capture: { ...next, ...(todo !== undefined ? { todo } : {}) } })
   const out: CaptureSummary = { state: next.state }
   if (distill !== undefined) {
     const { ran, skipped: sk, detail, candidates, summary, ranBy, model } = distill

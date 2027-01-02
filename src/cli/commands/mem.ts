@@ -9,7 +9,7 @@ import * as paths from '../../engine/paths'
 import { resolveSession } from '../../workflow/session-store'
 
 export const name = 'mem'
-export const summary = 'Memory (one CortexDB brain: a bucket per project and one for the person): search, get, write, update, status, capture, backup, web UI'
+export const summary = 'Memory (one CortexDB brain: a bucket per project and one for the person): search, get, write, update, status, capture, dream, backup, web UI'
 export const usage = `Usage: buracle mem <subcommand> [args…] [--json]
 
 The memory lives in one CortexDB file, ~/.buracle/brain/brain.db, with a bucket for each project and one
@@ -52,6 +52,15 @@ Capture (the model-assisted writing, on demand)
                                              N (default 3) stale sessions whose capture is owed; --force
                                              distills again although the same material was distilled. A
                                              failed, rate-limited or invalid model answer writes nothing.
+
+Dream (the same fact, written in other words)
+  dream [--project SLUG | --person] [--dry-run]
+                                             asks the model once which memories of this brain say the same and
+                                             links them: a search then shows them as one row with the number
+                                             of sessions behind it. The memories are not changed. --dry-run
+                                             shows the links and writes nothing
+  dream --list                               the runs whose links are stored
+  dream --undo RUN                           takes back what that run linked; those memories stay apart
 
 Backups and moving a brain (the brain stays on this machine; nothing is synced)
   backup [--keep N]                          copy brain.db (every bucket: a backup is always the whole file, so
@@ -97,7 +106,7 @@ const VALUE_FLAGS = new Set([
   'cwd', 'project', 'style', 'scope', 'layer', 'type', 'kind', 'status', 'since', 'until', 'limit', 'max-tokens',
   'title', 'summary', 'description', 'body', 'body-file', 'source', 'supersedes', 'tag', 'importance', 'review', 'harness',
   'session', 'model', 'port', 'patch', 'reason', 'expected-version', 'branch', 'slug', 'trigger', 'origin', 'confidence',
-  'file', 'about', 'offset', 'around', 'depth', 'keep', 'page',
+  'file', 'about', 'offset', 'around', 'depth', 'keep', 'page', 'undo',
 ])
 
 class UsageError extends Error {}
@@ -295,7 +304,7 @@ async function dispatch(sub: string, rest: string[], p: Parsed, io: CommandIO, j
       const { remember } = await import('../../memory/api')
       const text = rest.length > 0 ? rest.join(' ') : await stdinText(io)
       const r = await remember(await ctxFor(p), text)
-      out(io, json, r, `saved as a capture: ${r.layer === 'person' ? 'person/' : ''}${r.id} (file it with memory_update: move: {kind, layer})`)
+      out(io, json, r, `${r.action === 'unchanged' ? 'already there' : 'saved as a capture'}: ${r.layer === 'person' ? 'person/' : ''}${r.id} (file it with memory_update: move: {kind, layer})`)
       return 0
     }
     case 'context': {
@@ -325,19 +334,22 @@ async function dispatch(sub: string, rest: string[], p: Parsed, io: CommandIO, j
       watchdog?.unref()
       if (p.bools.has('when-quiet')) {
         const q = await fin.finalizeWhenQuiet(hs.h, hs.sid)
+        if (detached && q.state === 'finalized') await dreamAfter(hs)
         if (watchdog !== undefined) clearTimeout(watchdog)
         out(io, json, q, q.state === 'finalized' && q.result !== undefined ? finalizeText(q.result) : `${q.state}${q.detail !== undefined ? `: ${q.detail}` : ''}`)
         return 0
       }
       const r = await fin.finalize(hs.h, hs.sid, detached ? { graceMs: FINALIZER_GRACE_MS, settleMs: FINALIZER_SETTLE_MS } : {})
-      if (watchdog !== undefined) clearTimeout(watchdog)
       if (detached && r.skipped === undefined) {
         try { await (await import('../../memory/backup')).maybeDailyBackup() } catch (e) { (await import('../../engine/log')).log('warn', 'memory: the daily backup was not taken', { error: e }) }
+        await dreamAfter(hs)
       }
+      if (watchdog !== undefined) clearTimeout(watchdog)
       out(io, json, r, finalizeText(r))
       return r.skipped === 'invalid-session' ? 2 : 0
     }
     case 'capture': return captureCommand(p, io, json)
+    case 'dream': return dreamCommand(p, io, json)
     case 'handoff': {
       const hs = harnessSession(p)
       if (!hs) { io.stderr.write('buracle mem handoff: --harness and --session are required\n'); return 2 }
@@ -380,6 +392,18 @@ async function dispatch(sub: string, rest: string[], p: Parsed, io: CommandIO, j
   }
 }
 
+/** The last thing a detached session end does; it never fails the session end. */
+async function dreamAfter(s: { h: Harness, sid: string }): Promise<void> {
+  const { log } = await import('../../engine/log')
+  try {
+    const { readSessionRecord } = await import('../../memory/session-record')
+    const r = await (await import('../../memory/dream')).dreamAfterSession(readSessionRecord(s.h, s.sid)?.slug)
+    if (r.state === 'dreamed') log('info', 'memory: a dream ran', { brain: r.result.brain, run: r.result.run, links: r.result.links.length, skipped: r.result.skipped })
+  } catch (e) {
+    log('warn', 'memory: the dream failed', { error: e })
+  }
+}
+
 function finalizeText(r: import('../../memory/finalize').FinalizeResult): string {
   if (r.skipped !== undefined) return `skipped: ${r.skipped}`
   const lines = [r.memoryId !== undefined ? `session memory: ${r.memoryId}` : r.empty === true ? 'no model turn ran: no session memory' : 'not a project: no session memory']
@@ -391,6 +415,48 @@ function finalizeText(r: import('../../memory/finalize').FinalizeResult): string
       : `distillation: ${d.skipped ?? 'did not run'}${d.detail !== undefined ? ` (${d.detail})` : ''}; ${c.state === 'retry' ? 'another try is owed' : c.state === 'gave-up' ? 'given up after repeated failures' : 'nothing is owed'}`)
   }
   for (const x of r.pending ?? []) lines.push(`stale session ${x.harness}-${x.sid} (${x.why}): ${x.result.skipped !== undefined ? `skipped (${x.result.skipped})` : x.result.capture !== undefined ? `capture ${x.result.capture.state}` : 'finalized'}`)
+  return lines.join('\n')
+}
+
+async function dreamCommand(p: Parsed, io: CommandIO, json: boolean): Promise<number> {
+  const d = await import('../../memory/dream')
+  const undo = one(p, 'undo')
+  // Each of these is a run of its own. Together the user may expect a dry run of an undo, which there is not.
+  const modes = [...p.bools.has('list') ? ['--list'] : [], ...undo !== undefined ? ['--undo'] : []]
+  const brain = [...p.bools.has('person') ? ['--person'] : [], ...one(p, 'project') !== undefined ? ['--project'] : []]
+  const clash = [...modes, ...p.bools.has('dry-run') ? ['--dry-run'] : [], ...brain]
+  if (modes.length > 0 && clash.length > 1) throw new UsageError(`${modes[0]} goes alone, without ${clash.slice(1).join(' or ')}`)
+  if (brain.length > 1) throw new UsageError('--person and --project name two brains: pass one of them')
+  if (modes.length > 0) {
+    const runs = await d.dreamRuns()
+    if (undo === undefined) {
+      out(io, json, { runs }, runs.length === 0 ? 'no dream has linked anything' : runs.map(r => `${r.run}  ${r.memories} memories in ${r.brains.join(', ')}${r.undone ? '  (undone)' : ''}`).join('\n'))
+      return 0
+    }
+    if (!runs.some(r => r.run === undo)) throw new UsageError(`there is no run ${JSON.stringify(undo)} (buracle mem dream --list shows them)`)
+    const r = await d.undoDream(undo)
+    out(io, json, r, r.observations === 0 ? `${undo} is undone already` : `undone: ${r.memories} memories in ${r.observations} observation${r.observations === 1 ? '' : 's'} are on their own again`)
+    return 0
+  }
+  const { personRef, projectRef } = await import('../../memory/store')
+  const { projectExclusion, projectSlugFor } = await import('../../memory/project')
+  const slug = p.bools.has('person') ? undefined : projectFlag(p) ?? await projectSlugFor(cwdOf(p))
+  if (slug === undefined && !p.bools.has('person')) {
+    const why = await projectExclusion(cwdOf(p)).catch(() => undefined)
+    throw new UsageError(why !== undefined ? `this folder is ${why}` : 'this folder is no project: pass --project SLUG or --person')
+  }
+  const r = await d.dream(slug !== undefined ? projectRef(slug) : personRef(), { dryRun: p.bools.has('dry-run'), waitMs: 60_000 })
+  out(io, json, r, dreamText(r))
+  return r.skipped === undefined || r.skipped === 'nothing-to-link' || r.skipped === 'disabled' || r.skipped === 'excluded' ? 0 : 2
+}
+
+function dreamText(r: import('../../memory/dream').DreamResult): string {
+  const lines = r.links.map(l => `${r.dryRun ? 'would link' : l.grown ? 'added to' : 'linked'}${l.observation !== undefined ? ` ${l.observation}` : ''} (${l.evidence} session${l.evidence === 1 ? '' : 's'}):\n${l.memories.map(m => `  ${m.id}  ${m.title}`).join('\n')}`)
+  if (r.ran && r.links.length === 0) lines.push(`no two of the ${r.asked} memories shown say the same`)
+  for (const d of r.dropped) lines.push(`left alone: ${d}`)
+  if (r.skipped === 'nothing-to-link') lines.push('nothing to ask: no memories here are close enough, or the model has judged them before')
+  else if (r.skipped !== undefined) lines.push(`stopped: ${r.skipped}${r.detail !== undefined ? ` (${r.detail})` : ''}`)
+  if (!r.dryRun && r.links.length > 0) lines.push(`undo with: buracle mem dream --undo ${r.run}`)
   return lines.join('\n')
 }
 

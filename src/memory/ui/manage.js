@@ -1,6 +1,6 @@
 import { fill, getJson, h, icon } from './dom.js'
 import { fmtDate, num, relTime, t } from './i18n.js'
-import { switchesGroup } from './switches.js'
+import { boolField, enumField, switchesGroup } from './switches.js'
 
 let token = null
 
@@ -317,10 +317,14 @@ function group(g, rows) {
     ...rows)
 }
 
-function modelGroup(m, now) {
+function modelGroup(m, memory, ctx, now) {
   const headroom = m.headroom ?? {}
+  const own = { ...ctx, api: { postJson, errorText } }
+  const rule = typeof m.chosen === 'string' ? t('model.ruleChosen', { harness: m.chosen, h5: num(headroom.max5hPct ?? 0), d7: num(headroom.max7dPct ?? 0) }) : null
   const rows = [
-    props([[t('model.rule'), t('model.ruleLine', { h5: num(headroom.max5hPct ?? 0), d7: num(headroom.max7dPct ?? 0) })]]),
+    // The list below depends on the choice, so a saved one draws the panel again.
+    ...(Array.isArray(memory?.switches) ? memory.switches : []).map(sw => (sw.type === 'enum' ? enumField(sw, own, () => ctx.refresh()) : boolField(sw, own))),
+    props([[t('model.rule'), rule ?? t('model.ruleLine', { h5: num(headroom.max5hPct ?? 0), d7: num(headroom.max7dPct ?? 0) })]]),
     h('h4', null, t('model.now')),
     ...harnessLists(m.harnesses, m.held, now),
   ]
@@ -333,7 +337,7 @@ export function settingsView(body, data, ctx) {
   fill(body,
     h('p', { class: 'lead' }, t('settings.lead')),
     switchesGroup(data.workflow, ctx, { postJson, errorText }),
-    modelGroup(m, now),
+    modelGroup(m, data.memory, ctx, now),
     data.ui && typeof data.ui.port === 'number' ? h('p', { class: 'meta' }, t('settings.port', { port: String(data.ui.port) }), data.file ? h('span', null, ' · ', t('settings.file'), ' ', h('code', null, String(data.file))) : null) : null)
   return { kicker: t('settings.kicker'), title: t('settings.title') }
 }

@@ -16,7 +16,7 @@ export const SKILL_COMMANDS: Readonly<Record<string, CommandSpec>> = {
   project: { subs: ['sync', 'check'] },
   skills: { subs: ['lint', 'list', 'new', 'find', 'add', 'remove', 'update', 'scan', 'share'] },
   rules: { subs: ['lint'] },
-  mem: { subs: ['search', 'get', 'write', 'update', 'remember', 'status', 'context', 'capture', 'finalize', 'doctor', 'ui', 'backup', 'restore'] },
+  mem: { subs: ['search', 'get', 'write', 'update', 'remember', 'status', 'context', 'capture', 'dream', 'finalize', 'doctor', 'ui', 'backup', 'restore'] },
   usage: { subs: null },
   flow: { subs: ['start', 'phase', 'step', 'end'] },
   index: { subs: ['ensure', 'status'] },

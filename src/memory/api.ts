@@ -1,10 +1,12 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import {
-  CONTRADICTED_NOTE_MAX, contradictionNote, FILE_AS_KINDS, hitLine, isMemId, isMemKind, KIND_INFO, memLocked, memoryIdFor, memProtected, rankHits, READ_ONLY_KINDS, searchTerms, similarMemories, WRITABLE_KINDS,
-  type MemConflict, type MemItem, type MemKind, type MemLayer, type MemOrigin,
+  CONTRADICTED_NOTE_MAX, contradictionNote, FILE_AS_KINDS, hitLine, isLive, isMemId, isMemKind, KIND_INFO, memLocked, memoryIdFor, memProtected, rankHits, READ_ONLY_KINDS, searchTerms, similarMemories, WRITABLE_KINDS,
+  type MemConflict, type MemItem, type MemKind, type MemLayer, type MemOrigin, type MemRankInput,
 } from '../core/memory/brain'
 import { memAround, memFilterPath, memMatchesFilter, memMatchesWords, memNewestFirst, memPage, type MemFilter } from '../core/memory/filter'
+import { claimOf, type ObservationView } from '../core/memory/observation'
 import { memQueryWords } from '../core/memory/query'
+import { claimDifference } from '../core/memory/same-claim'
 import { memStemForms } from '../core/memory/stem'
 import { redact } from '../core/memory/redact'
 import { memClip, memOneLine } from '../core/memory/text'
@@ -13,6 +15,7 @@ import { revParse } from '../engine/git'
 import { log } from '../engine/log'
 import { cortexdbBinary } from '../engine/toolchain/cortexdb'
 import { CortexError } from './cortex'
+import { foldLinked, linkedIn, type Linked } from './observations'
 import { gitProvenance, projectExclusion, resolveProject } from './project'
 import { recordRedactions } from './spool'
 import { refreshStatus } from './status'
@@ -154,7 +157,10 @@ export interface SearchInput {
   depth?: number
 }
 
-export interface SearchOutput { rows: MemItem[], text: string, total?: number }
+/** A hit; `linked` when it stands for several memories that say the same. */
+export type SearchRow = MemItem & { linked?: Linked }
+
+export interface SearchOutput { rows: SearchRow[], text: string, total?: number }
 
 function dateBound(v: unknown, field: string, end: boolean): number | undefined {
   const s = str(v)
@@ -188,6 +194,9 @@ function realOr(p: string): string {
   try { return realPath(p) } catch { return resolve(p) }
 }
 
+/** The most hits CortexDB gives for one query. */
+const SEARCH_TOP_MAX = 100
+
 const itemKey = (i: MemItem): string => `${i.layer}:${i.id}`
 
 export async function search(ctx: MemoryCtx, input: SearchInput): Promise<SearchOutput> {
@@ -219,7 +228,19 @@ export async function search(ctx: MemoryCtx, input: SearchInput): Promise<Search
   return guard(async () => {
     const seen = new Map<string, MemItem>()
     const add = (item: MemItem) => { if (!seen.has(itemKey(item))) seen.set(itemKey(item), item) }
-    const topK = Math.min(100, Math.max(30, offset + limit))
+    // Only a plain search is folded: a narrowed one, one of every status or `around` asks for the memories themselves.
+    const views = queries.length > 0 && !narrowed && !any && kinds === undefined && since === undefined && until === undefined
+      ? (await Promise.all(refs.map(async r => (await linkedIn(r, now)).map(view => ({ layer: r.layer, view }))))).flat() : []
+    const folded = views.reduce((n, v) => n + v.view.members.length - 1, 0)
+    const topK = Math.min(SEARCH_TOP_MAX, Math.max(30, offset + limit + folded))
+    const searchPlain = async (r: BrainRef, q: string): Promise<MemRankInput[]> => {
+      const hits = await searchLayer(r, q, topK)
+      // A full answer made of linked memories folds to a few rows and would hide the hits behind them: those come from the bucket.
+      if (folded === 0 || hits.length < topK) return hits
+      const got = new Set(hits.map(h => h.item.id))
+      const rest = (await listAll(r)).filter(i => !got.has(i.id) && memMatchesFilter(i, filter, now) && memMatchesWords(i, q))
+      return [...hits, ...rest.map((item, n) => ({ item, rank: hits.length + n }))]
+    }
     const all = narrowed || queries.length === 0 || any ? (await Promise.all(refs.map(r => listAll(r)))).flat() : []
     if (queries.length === 0) {
       for (const i of all.filter(i => memMatchesFilter(i, filter, now)).sort(memNewestFirst)) add(i)
@@ -238,13 +259,13 @@ export async function search(ctx: MemoryCtx, input: SearchInput): Promise<Search
     } else {
       const retired = all.filter(i => i.status === 'superseded')
       for (const q of queries) {
-        const hits = (await Promise.all(refs.map(r => searchLayer(r, q, topK)))).flat()
+        const hits = (await Promise.all(refs.map(r => searchPlain(r, q)))).flat()
         const words = memQueryWords(q).flatMap(w => [w, ...memStemForms(w)])
         const old = retired.filter(i => { const t = new Set(searchTerms(`${i.title} ${i.summary} ${i.body}`)); return words.some(w => t.has(w)) })
         for (const item of rankHits(q, [...hits, ...old.map((item, n) => ({ item, rank: hits.length + n }))])) add(item)
       }
     }
-    const matched = [...seen.values()].filter(i => memMatchesFilter(i, filter, now))
+    const matched = foldLinked([...seen.values()].filter(i => memMatchesFilter(i, filter, now)), views)
     const page = memPage(matched, offset, limit)
     const rows = page.rows
     const slug = await currentProject(ctx)
@@ -263,7 +284,7 @@ export async function search(ctx: MemoryCtx, input: SearchInput): Promise<Search
     const more = page.to < page.total ? ` More with offset ${page.to}.` : ''
     const head = `${rows.length} result${rows.length === 1 ? '' : 's'} for ${label} (${scope}${queries.length === 0 ? ', newest first' : ''})${window}. Read the best ones with memory_get(ids).${more}`
     const empty = page.total > 0 ? 'Nothing on this page; lower the offset.' : queries.length > 0 ? 'Nothing matched; try other words, the other language, or a broader term.' : 'Nothing matched these filters.'
-    return { rows, total: page.total, text: hitText(head, rows, empty) }
+    return { rows, total: page.total, text: hitText(head, rows, empty, (i, l) => i.linked !== undefined ? `${l} [${linkedText(i.linked)}; memory_get(${i.linked.observation}) lists them]` : l) }
   })
 }
 
@@ -274,7 +295,9 @@ function recordRecall(ctx: MemoryCtx, rows: readonly MemItem[], slug: string | u
   }
 }
 
-function hitText(head: string, rows: readonly MemItem[], empty: string, lineOf: (i: MemItem, l: string) => string = (_i, l) => l): string {
+const linkedText = (l: Pick<Linked, 'memories' | 'evidence'>): string => `${l.memories} memories say this, from ${l.evidence} session${l.evidence === 1 ? '' : 's'}`
+
+function hitText(head: string, rows: readonly SearchRow[], empty: string, lineOf: (i: SearchRow, l: string) => string = (_i, l) => l): string {
   const text = rows.length === 0 ? `${head}\n${empty}` : [head, ...rows.map(i => lineOf(i, hitLine(i)))].join('\n')
   return text.length > SEARCH_TEXT_MAX ? memClip(text, SEARCH_TEXT_MAX) : text
 }
@@ -311,6 +334,30 @@ async function findById(ctx: MemoryCtx, raw: string): Promise<{ ref: BrainRef, s
   return undefined
 }
 
+/** The observation an id names, as long as it links two memories or more. */
+async function findObservation(ctx: MemoryCtx, raw: string, nowMs: number): Promise<ObservationView | undefined> {
+  const m = /^(?:(project|person)[/:])?(observation-.+)$/.exec(raw.trim())
+  if (m === null) return undefined
+  const refs = await readRefs(ctx, m[1] as MemLayer | undefined).catch(() => [] as BrainRef[])
+  for (const ref of refs) {
+    const view = (await linkedIn(ref, nowMs)).find(v => v.observation.id === m[2])
+    if (view !== undefined) return view
+  }
+  return undefined
+}
+
+function renderObservation(v: ObservationView): string {
+  const sessions = (i: MemItem): string => {
+    const cited = i.sources.filter(s => s.startsWith('session:')).map(s => s.slice('session:'.length))
+    return cited.length > 0 ? cited.join(', ') : i.session ?? 'unknown session'
+  }
+  return [
+    `## ${v.members[0]?.title ?? ''}`,
+    `id: ${v.observation.id} · ${linkedText({ memories: v.members.length, evidence: v.evidence })}. A link Buracle Stack made; each memory stands on its own, read one with memory_get(id).`,
+    v.members.map(i => `- ${i.id} · ${i.kind} · ${i.created.slice(0, 10)} · ${sessions(i)}: ${memClip(memOneLine(i.title), 200)}`).join('\n'),
+  ].join('\n\n')
+}
+
 function renderItem(i: MemItem): string {
   const meta: string[] = [
     `id: ${i.id} · ${i.kind} · layer ${i.layer} · version ${i.version}`,
@@ -338,13 +385,15 @@ export async function get(ctx: MemoryCtx, input: Record<string, unknown>): Promi
   const maxTokens = intArg(input['max_tokens'], 'max_tokens', 6000, 200, 20000)
   return guard(async () => {
     const items: MemItem[] = []
+    const chunks: string[] = []
     const missing: string[] = []
     for (const id of ids) {
+      const view = await findObservation(ctx, id, nowOf(ctx))
+      if (view !== undefined) { items.push(...view.members); chunks.push(renderObservation(view)); continue }
       const f = await findById(ctx, id)
-      if (f) items.push(f.stored.item)
+      if (f) { items.push(f.stored.item); chunks.push(renderItem(f.stored.item)) }
       else missing.push(id)
     }
-    const chunks = items.map(renderItem)
     if (missing.length > 0) chunks.push(`Not found (in this project or the person memory): ${missing.join(', ')}`)
     let text = [DATA_NOT_INSTRUCTIONS, ...chunks].join('\n\n---\n\n')
     if (text.length > maxTokens * 4) text = memClip(text, maxTokens * 4)
@@ -385,12 +434,14 @@ export interface TrustedWrite {
   origin?: MemOrigin
   confidence?: number
   review?: 'ok' | 'pending'
+  /** The same text a second time is not stored again: the live memory that already holds it is the answer (`unchanged`). */
+  once?: boolean
   /** Protected memories this one differs from; it is stored apart, marked as contradicting them, and they stay as they are. */
   against?: MemoryConflict[]
 }
 
 export interface WriteResult {
-  action: 'created' | 'replaced' | 'duplicate_suspected'
+  action: 'created' | 'replaced' | 'duplicate_suspected' | 'unchanged'
   id: string
   layer: MemLayer
   similar?: Array<{ id: string, title: string, score: number }>
@@ -464,9 +515,15 @@ export async function write(ctx: MemoryCtx, input: WriteInput, trusted: TrustedW
     const all = await listAll(ref)
     const taken = new Set(all.map(i => i.id))
     const cand = { title: title.text, summary: summary.text, kind }
+    const again = trusted.once === true
+      ? all.find(i => isLive(i, now) && i.kind === kind && i.origin === origin && i.title === title.text && i.summary === summary.text && i.body === body.text)
+      : undefined
+    if (again !== undefined) return { action: 'unchanged', id: again.id, layer } satisfies WriteResult
+    // A claim with another number, name or condition is no duplicate, however alike the words are. An agent reads the
+    // similar memories and decides about a plain word; the session-end capture has no reader, so it keeps such a claim.
     // A deliberate contradiction (against) is not a duplicate: the caller already checked the protected twin.
     if (input.force !== true && trusted.internal !== true && trusted.id === undefined && (trusted.against ?? []).length === 0) {
-      const similar = similarMemories(cand, all, now, 0.6).filter(s => !supersedes.includes(s.item.id) && (s.item.kind === kind || s.score >= 0.9)).slice(0, 3)
+      const similar = similarMemories(cand, all, now, 0.6).filter(s => !supersedes.includes(s.item.id) && (s.item.kind === kind || s.score >= 0.9) && claimDifference(claimOf(s.item), claimOf({ ...cand, body: body.text }), { attended: trusted.author !== 'buracle' }) === undefined).slice(0, 3)
       if (similar.length > 0) {
         return {
           action: 'duplicate_suspected', id: similar[0]?.item.id ?? '', layer,
@@ -733,8 +790,9 @@ export async function remember(ctx: MemoryCtx, text: string): Promise<WriteResul
   const first = memOneLine(t.split('\n')[0] ?? t)
   return write(ctx, {
     kind: 'capture', layer: slug !== undefined ? 'project' : 'person',
-    title: memClip(first, 120), summary: t.length > first.length ? memClip(memOneLine(t), 280) : '', body: t.length > 120 ? t : '',
-  }, { internal: true, author: ctx.agent ? 'agent' : 'user' })
+    // The title is one tidy line; where it is not the text to the letter (long, more lines, spaces in code), the body keeps that.
+    title: memClip(first, 120), summary: t.length > first.length ? memClip(memOneLine(t), 280) : '', body: t.length > 120 || t !== first ? t : '',
+  }, { internal: true, once: true, author: ctx.agent ? 'agent' : 'user' })
 }
 
 export function cliContext(cwd: string, harness = 'human', opts: { agent?: boolean, session?: string } = {}): MemoryCtx {

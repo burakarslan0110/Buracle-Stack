@@ -16,6 +16,13 @@ export function workflowSwitchLeaves(): SwitchLeaf[] {
   return configSchemaLeaves(SWITCH_PREFIX).filter((l): l is SwitchLeaf => (l.t === 'bool' || l.t === 'enum') && !NOT_FROM_THE_PAGE.has(l.key))
 }
 
+/** The memory settings the page changes: who runs the memory's model, and whether the memory dreams by itself. */
+const MEMORY_KEYS: readonly string[] = ['memory.runners.harness', 'memory.dream']
+
+function memoryLeaves(): SwitchLeaf[] {
+  return configSchemaLeaves('memory').filter((l): l is SwitchLeaf => (l.t === 'bool' || l.t === 'enum') && MEMORY_KEYS.includes(l.key)).sort((a, b) => MEMORY_KEYS.indexOf(a.key) - MEMORY_KEYS.indexOf(b.key))
+}
+
 function valueAt(root: unknown, key: string): unknown {
   let cur: unknown = root
   for (const seg of key.split('.')) {
@@ -26,6 +33,14 @@ function valueAt(root: unknown, key: string): unknown {
 }
 
 export function workflowPayload(): Record<string, unknown> {
+  return payloadOf(workflowSwitchLeaves())
+}
+
+export function memorySettingsPayload(): Record<string, unknown> {
+  return payloadOf(memoryLeaves())
+}
+
+function payloadOf(leaves: readonly SwitchLeaf[]): Record<string, unknown> {
   let config: unknown
   let errors: string[] = []
   try {
@@ -38,7 +53,7 @@ export function workflowPayload(): Record<string, unknown> {
   const base = canonicalBase(opsDeps.repoRoot())
   return {
     file: tilde(paths.userConfigFile()),
-    switches: workflowSwitchLeaves().map(l => {
+    switches: leaves.map(l => {
       const description = configDescription(l.key)
       return {
         key: l.key, type: l.t, ...(l.t === 'enum' ? { values: l.values } : {}),
@@ -53,8 +68,8 @@ export function workflowPayload(): Record<string, unknown> {
 export async function saveSetting(body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const key = body['key']
   const value = body['value']
-  const leaf = typeof key === 'string' ? workflowSwitchLeaves().find(l => l.key === key) : undefined
-  if (leaf === undefined) throw new UiApiError(400, 'not_editable', `the page changes only the workflow switches (${workflowSwitchLeaves().map(l => l.key).join(', ')}); use \`buracle config set\` for ${typeof key === 'string' ? key : 'other keys'}`)
+  const leaf = typeof key === 'string' ? [...workflowSwitchLeaves(), ...memoryLeaves()].find(l => l.key === key) : undefined
+  if (leaf === undefined) throw new UiApiError(400, 'not_editable', `the page changes only the workflow switches (${workflowSwitchLeaves().map(l => l.key).join(', ')}) and ${MEMORY_KEYS.join(', ')}; use \`buracle config set\` for ${typeof key === 'string' ? key : 'other keys'}`)
   if (leaf.t === 'bool' && typeof value !== 'boolean') throw new UiApiError(400, 'bad_value', `${leaf.key} is true or false`)
   if (leaf.t === 'enum' && (typeof value !== 'string' || !leaf.values.includes(value))) throw new UiApiError(400, 'bad_value', `${leaf.key} is one of ${leaf.values.join(', ')}`)
   const r = await setConfigValue(leaf.key, value)

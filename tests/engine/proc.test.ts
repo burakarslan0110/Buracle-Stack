@@ -62,6 +62,18 @@ describe('proc.run', () => {
   })
 })
 
+describe('a group that is reaped', () => {
+  test('what a command leaves running ends with it, also after a normal exit', async () => {
+    const r = await run(['sh', '-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { timeoutMs: 5_000, processGroup: true, reapGroup: true })
+    const child = Number(r.stdout.trim())
+    expect(r).toMatchObject({ code: 0, timedOut: false })
+    expect(child).toBeGreaterThan(0)
+    const alive = (): boolean => { try { process.kill(child, 0); return true } catch { return false } }
+    for (let i = 0; i < 40 && alive(); i++) await Bun.sleep(50)
+    expect(alive()).toBe(false)
+  })
+})
+
 describe('versions and detection', () => {
   test('parseVersion handles real-world outputs', () => {
     expect(parseVersion('2.1.293 (Claude Code)')).toBe('2.1.293')

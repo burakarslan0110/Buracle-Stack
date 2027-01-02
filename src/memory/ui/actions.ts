@@ -6,7 +6,7 @@ import { memReasonAdvice } from '../../core/memory/status'
 import { tilde } from '../../engine/update/output'
 import { MemoryError, update as updateMemory, type MemoryCtx, type UpdatePatch } from '../api'
 import { BackupError, backupBrains, backupBytes, backupBuckets, backupHolds, listBackups, type BackupInfo } from '../backup'
-import { chooseHarnesses } from '../model'
+import { chooseForMemory } from '../model'
 import { projectRoot, readProjectsCache } from '../project'
 import { removeProject } from '../project-remove'
 import { computeStatus, memoryMcpHealth, refreshStatus } from '../status'
@@ -229,11 +229,11 @@ export async function deleteMemory(body: Record<string, unknown>, nowMs: number)
 }
 
 export function settingsPayload(nowMs: number): Record<string, unknown> {
-  const choice = chooseHarnesses({ nowMs })
+  const choice = chooseForMemory({ nowMs })
   return {
     file: tilde(paths.userConfigFile()),
     model: {
-      harnesses: choice.picks, held: choice.held,
+      harnesses: choice.picks, held: choice.held, ...(choice.chosen !== undefined ? { chosen: choice.chosen } : {}),
       headroom: { max5hPct: HEADROOM.max5hPct, max7dPct: HEADROOM.max7dPct },
     },
     ui: { port: paths.MEMORY_UI_PORT },

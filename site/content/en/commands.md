@@ -56,6 +56,7 @@ The exit code is the same for every command: `0` success, `1` error, `2` partial
 | `buracle mem capture` | Runs the session-end capture for the newest session of this project now |
 | `buracle mem doctor` | Checks the memory and lists the sessions whose capture waits, with the reason of the last try |
 | `buracle mem capture --pending --limit 50` | Takes up to 50 sessions whose capture waits |
+| `buracle mem dream` | Links the memories that [say the same](memory.md#memories-that-say-the-same); `--dry-run` only shows them, `--undo <run>` takes a run back |
 | `buracle mem backup` | Copies the whole brain file into `~/.buracle/brain/backups/<id>/` and keeps the newest 10 copies |
 | `buracle mem restore <id> --project <slug>` | Restores one project's bucket from a backup and leaves the others alone |
 
@@ -125,8 +126,8 @@ Settings live in `~/.buracle/config.yaml` (`buracle config set <key> <value>`). 
 | `BURACLE_HOME` | Keeps Buracle Stack's state, memory and toolchain in another folder than `~/.buracle` |
 | `BURACLE_NO_MEMORY=1` | The session gets no memory at its start and saves none |
 | `BURACLE_NO_CAPTURE=1` | The session reads the memory but nothing of it is saved |
-| `BURACLE_NO_DISTILL=1` | The memory asks no model for lasting findings when a session ends |
-| `BURACLE_NO_AUTOSTART=1` | Nothing starts in the background: no Console, no code indexing, no waiting capture |
+| `BURACLE_NO_DISTILL=1` | The memory asks no model when a session ends: no lasting findings, no dream |
+| `BURACLE_NO_AUTOSTART=1` | Nothing starts in the background: no Console, no code indexing, no waiting capture, no dream |
 | `BURACLE_NO_NOTICES=1` | Hides the one-time notices of a new release |
 | `BURACLE_NO_TOOLCHAIN=1` | Installs, updates and indexes nothing with the toolchain |
 | `BURACLE_ORCHESTRATED` | Says how a session is orchestrated ([orchestrators](workflows.md#orchestrators-and-several-terminals)) |

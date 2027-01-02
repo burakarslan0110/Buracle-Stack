@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { atomicWriteSync } from '../engine/fsx'
@@ -5,6 +6,7 @@ import { lockSnapshot } from '../engine/lockfile'
 import { cortexdbBinary, cortexdbLaunch } from '../engine/toolchain/cortexdb'
 import { log } from '../engine/log'
 import { brainHoldFile, cortexChildFile, cortexChildrenDir } from './layout'
+import { lockHeld } from './lock'
 
 export const RESTORE_HOLD_STALE_MS = 10 * 60_000
 
@@ -13,12 +15,12 @@ export function pidAlive(pid: number): boolean {
 }
 
 export function restoreHolder(db: string, nowMs: number = Date.now()): number | undefined {
-  const seen = lockSnapshot(brainHoldFile(db))
+  const hold = brainHoldFile(db)
+  const seen = lockSnapshot(hold)
   if (seen === undefined) return undefined
   let pid: number | undefined
   try { const v = JSON.parse(seen.text) as { pid?: unknown }; if (typeof v.pid === 'number') pid = v.pid } catch { pid = undefined }
-  if (pid === undefined || nowMs - seen.mtimeMs > RESTORE_HOLD_STALE_MS || !pidAlive(pid)) return undefined
-  return pid
+  return pid !== undefined && lockHeld(hold, RESTORE_HOLD_STALE_MS, nowMs) ? pid : undefined
 }
 
 export interface CortexChildEntry { v: 1, pid: number, child: number, db: string, at: string }
@@ -92,6 +94,16 @@ export class CortexError extends Error {
   }
 }
 
+const deadlines = new AsyncLocalStorage<number>()
+
+/** Every CortexDB call inside `fn` ends at `at` (epoch ms) at the latest: a call in flight then times out, a later one is not sent. */
+export function withCortexDeadline<T>(at: number, fn: () => Promise<T>): Promise<T> {
+  return deadlines.run(at, fn)
+}
+
+const TIME_IS_UP = 'the time for the memory is up'
+const timeLeft = (): number => (deadlines.getStore() ?? Number.POSITIVE_INFINITY) - Date.now()
+
 export interface CortexOptions {
   timeoutMs?: number
   env?: Record<string, string | undefined>
@@ -112,6 +124,10 @@ export function cortexEnv(dbPath: string, base: Record<string, string | undefine
   env['CORTEXDB_PATH'] = dbPath
   return env
 }
+
+/** How often a child that exited before it was ready is started again, and the base of the jittered wait before it. */
+const START_RETRIES = 2
+const START_RETRY_MS = 100
 
 export class CortexClient {
   readonly dbPath: string
@@ -135,19 +151,42 @@ export class CortexClient {
   call<T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T> {
     const run = async (): Promise<T> => {
       if (this.closed) throw new CortexError('exited', 'the CortexDB client is closed')
+      if (timeLeft() <= 0) throw new CortexError('timeout', TIME_IS_UP)
       const holder = restoreHolder(this.dbPath)
       if (holder !== undefined && holder !== process.pid) {
         this.kill()
         throw new CortexError('busy', 'the memory is being restored from a backup; try again in a moment')
       }
-      await this.start()
+      await this.startRetrying()
       this.lastUsedMs = Date.now()
       const res = await this.request('tools/call', { name, arguments: args })
       return parseToolResult(name, res) as T
     }
     const p = this.chain.then(run, run)
     this.chain = p.catch(() => undefined)
-    return p
+    const left = timeLeft()
+    if (!Number.isFinite(left)) return p
+    // The calls before it may take longer than it may wait; when its turn comes it is not sent any more.
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new CortexError('timeout', TIME_IS_UP)), Math.max(0, left))
+      void p.then(resolve, reject).finally(() => clearTimeout(timer))
+    })
+  }
+
+  /**
+   * Starts the child, and starts it again when it exits before it answered `initialize`. Processes that open one brain
+   * file at the same moment can collide while CortexDB sets up its schema, and the loser exits with code 1. Only the start
+   * is repeated: no request has been sent yet, so nothing can be written twice.
+   */
+  private async startRetrying(): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.start() } catch (e) {
+        if (attempt >= START_RETRIES || this.closed || !(e instanceof CortexError) || e.code !== 'exited') throw e
+        log('debug', 'cortexdb: the child exited before it was ready; starting it again', { db: this.dbPath, attempt: attempt + 1, error: e })
+        await Bun.sleep(START_RETRY_MS * (attempt + 1) * (0.5 + Math.random()))
+      }
+      if (this.closed) throw new CortexError('exited', 'the CortexDB client is closed')
+    }
   }
 
   private start(): Promise<void> {
@@ -233,12 +272,13 @@ export class CortexClient {
     const proc = this.proc
     if (proc === undefined) return Promise.reject(new CortexError('exited', 'cortexdb-mcp is not running'))
     const id = this.nextId++
+    const ms = Math.max(1, Math.min(this.timeoutMs, timeLeft()))
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new CortexError('timeout', `cortexdb ${method} did not answer within ${this.timeoutMs} ms`))
+        reject(new CortexError('timeout', `cortexdb ${method} did not answer within ${Math.round(ms)} ms`))
         this.kill()
-      }, this.timeoutMs)
+      }, ms)
       this.pending.set(id, { resolve, reject, timer })
       try {
         const sink = proc.stdin as unknown as { write(s: string): void, flush?: () => void }

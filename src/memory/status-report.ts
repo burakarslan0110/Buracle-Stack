@@ -11,7 +11,8 @@ import { computeStatus, writeStatus } from './status'
 import { brainExists, bucketCounts, listAll, personRef, projectRef } from './store'
 import { projectCaptureInfo, type ProjectCaptureInfo } from './capture'
 import { runnerHolds } from './runner'
-import { RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from './model'
+import { dreamOn, readDreamState } from './dream'
+import { memoryPolicy, RUNNER_KEEPS_TOOLS_WHY, runnersLeftOut } from './model'
 
 /** The one brain file: where it is, how big, and how many memories each bucket holds (retired ones included). */
 export interface BrainFileInfo { file: string, bytes: number, person: number, projects: Record<string, number> }
@@ -100,6 +101,16 @@ export async function memoryStatusReport(ctx: MemoryCtx, opts: { nowMs?: number 
   if (capture !== undefined && capture.expired > 0) {
     lines.push(`Capture expired: ${capture.expired} session(s) of this project ended over 14 days ago before a model call took them; their session memories stay, \`buracle mem capture --session SID --harness H\` takes one by hand`)
   }
+  const { harness: chosen, broken } = memoryPolicy()
+  const dreamt = readDreamState().last
+  if (broken === undefined && !dreamOn()) lines.push('Dream: off (memory.dream); `buracle mem dream` links memories that say the same on demand')
+  if (dreamt !== undefined) {
+    const by = dreamt.ranBy !== undefined ? ` by ${dreamt.ranBy}${dreamt.model !== undefined ? ` ${dreamt.model}` : ''}` : ''
+    const what = dreamt.skipped === undefined ? `${dreamt.links ?? 0} group(s) of memories that say the same linked${(dreamt.links ?? 0) > 0 ? `, run ${dreamt.run ?? ''}` : ''}` : `stopped, ${dreamt.skipped}${dreamt.detail !== undefined ? `: ${dreamt.detail}` : ''}`
+    lines.push(`Last dream: ${memAge(now - dreamt.at)} ago in ${dreamt.brain}${by}: ${what}`)
+  }
+  if (broken !== undefined) lines.push(`Model runner: none until config.yaml is repaired: ${broken}`)
+  else if (chosen !== 'auto') lines.push(`Model runner: only ${chosen} (memory.runners.harness)`)
   const toolRunners = runnersLeftOut()
   if (toolRunners.length > 0) lines.push(`Model runner off: ${toolRunners.join(', ')}: ${RUNNER_KEEPS_TOOLS_WHY}`)
   const holds = runnerHolds(now)
