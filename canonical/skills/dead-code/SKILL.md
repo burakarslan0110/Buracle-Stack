@@ -35,10 +35,10 @@ candidate looks obvious. Removal is a separate change that the user starts after
 3. **Candidates are not findings.** The helper script and analyzers only propose; independent evidence
    is what makes the report worth trusting.
 4. **Never install tools.** A missing analyzer goes under *Not checked*.
-5. **Route tools strictly.** Structure: codegraph `codegraph_explore`. Intent and look-alikes: semble
-   `search` and `find_related`. Exact text: `rg`. Syntax shapes: `ast-grep` in search mode only (never
-   `--rewrite` or `-U`). Framework conventions: context7 at the installed version. Past decisions:
-   `memory_search`. Never `grep -r` or `find … | xargs grep`.
+5. **Fitting tools.** codegraph `codegraph_explore` shows structure and callers fast, semble `search` and
+   `find_related` find intent and look-alikes, `rg` exact text, `ast-grep` syntax shapes (search mode only,
+   never `--rewrite` or `-U`), context7 framework conventions, `memory_search` past decisions. Another tool
+   that gives the same evidence is fine.
 6. Reply in the user's language. Keep paths, symbols and commands verbatim.
 
 ### Signal families
@@ -73,7 +73,7 @@ current with `buracle flow`; the calls are cheap and best effort, so a failing o
    notes, not in a project file. Outside git, say that the unchanged-tree proof is unavailable and avoid
    every command that might write.
 2. Run `buracle worktree detect --json` so the report names the checkout you audited.
-3. Memory pass, at most 3 queries: `memory_search` for "dead code", "unused", "keep" and the area name.
+3. Memory pass: `memory_search` for "dead code", "unused", "keep" and the area name.
    A note such as "looks unused but is loaded by the plugin registry" is a lead to verify, not a verdict.
 4. Scope: the argument path, else the repository root. For a large repository (thousands of source files)
    with no scope given, offer 2-4 scopes with your structured-question tool, recommended first.
@@ -111,8 +111,8 @@ Track Phases 0-6 with your todo tool.
    each warning into *Not checked* or lower the confidence of the G rows.
 3. Run every project analyzer that is already installed and configured, with the no-write flags from
    [references/signals.md](references/signals.md). Record anything missing.
-4. Merge and de-duplicate by path and name. Check at most 40 items, preferring those that several
-   sources agree on and `unreferenced` hints. List the rest under *Not checked (budget)*.
+4. Merge and de-duplicate by path and name. Start with those that several
+   sources agree on and `unreferenced` hints. List what you did not check under *Not checked*.
 5. Read the text script's `dynamic-usage hints`. Each one is a place where a name or path is built at runtime.
    No candidate that such a site could reach may become `remove-candidate` until you have read the site.
 
@@ -123,7 +123,7 @@ If the script cannot run (no `bun` or `rg`), collect candidates with analyzers a
 `buracle flow phase check`. Collect evidence family by family; stop as soon as the verdict is clear.
 Candidates are independent: with more than ten of them, split the list into lanes of about ten and
 check each lane with a read-only agent launched by your subagent tool (the *Parallel agents* rule),
-briefed with the evidence families below, the tool routing and "return one row per candidate with
+briefed with the evidence families below and "return one row per candidate with
 the family, the command and the `path:line` evidence". Run at most 4 lanes at once, run
 `buracle usage --json` first when you need 3 or more, and re-check two rows of every lane yourself
 before you rank.
@@ -183,7 +183,7 @@ Markdown file only when the user asks (suggest `docs/dead-code/YYYY-MM-DD-<scope
 audit is in the same language, in the ASD-STE100 structural style, like every document under docs.
 
 If you found a non-obvious reason why code that looks dead is alive (loaded by name from config, a
-framework convention), offer to save it as one `gotcha` memory with `memory_write` after the report.
+framework convention), offer to save it as a `gotcha` memory after the report.
 
 ## Phase 6: Postflight
 

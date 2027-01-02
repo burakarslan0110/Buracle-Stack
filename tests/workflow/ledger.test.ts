@@ -9,18 +9,19 @@ import { ledgerPath, loadLedger, resetLedger, updateLedger } from '../../src/wor
 import { withSandbox } from '../helpers/sandbox'
 
 const REPO = join(import.meta.dir, '..', '..')
-const route = (p: Partial<PromptRoute> = {}): PromptRoute => ({ invoked: [], load: [], candidates: [], categories: [], ...p })
-const grep = { harness: 'claude' as const, sessionId: 's1', cwd: '/r', tool: 'Grep', input: { pattern: 'x' }, ...classifyTool('claude', 'Grep', { pattern: 'x' }, '/r') }
+const route = (p: Partial<PromptRoute> = {}): PromptRoute => ({ invoked: [], load: [], candidates: [], ...p })
+const input = { query: 'x' }
+const call = { harness: 'claude' as const, sessionId: 's1', cwd: '/r', tool: 'mcp__plugin_buracle_semble__search', input, ...classifyTool('claude', 'mcp__plugin_buracle_semble__search', input, '/r') }
 
 describe('ledger.json', () => {
   test('missing reads as empty; an update writes it and reads back the same', () => withSandbox(() => {
     expect(loadLedger('claude', 's1')).toEqual(emptyLedger())
     expect(existsSync(ledgerPath('claude', 's1'))).toBe(false)
-    const stored = updateLedger('claude', 's1', l => ledgerCall(ledgerPrompt(l, route({ load: ['plan-build'] }), 5), grep))
+    const stored = updateLedger('claude', 's1', l => ledgerCall(ledgerPrompt(l, route({ load: ['plan-build'] }), 5), call))
     expect(ledgerPath('claude', 's1')).toBe(join(sessionDir('claude', 's1'), 'ledger.json'))
     expect(loadLedger('claude', 's1')).toEqual(stored)
     expect(stored.turn).toBe(1)
-    expect(stored.turnTools.search).toBe(1)
+    expect(stored.mcp['semble']).toEqual({ n: 1, turn: 1 })
     expect(existsSync(`${ledgerPath('claude', 's1')}.lock`)).toBe(false)
   }))
 
@@ -63,8 +64,8 @@ describe('ledger.json', () => {
       `import { classifyTool } from ${JSON.stringify(join(REPO, 'src', 'core', 'events.ts'))}`,
       `import { ledgerCall } from ${JSON.stringify(join(REPO, 'src', 'core', 'policy', 'usage.ts'))}`,
       `import { updateLedger } from ${JSON.stringify(join(REPO, 'src', 'workflow', 'ledger.ts'))}`,
-      "const input = { pattern: 'x' }",
-      "const call = { harness: 'claude', sessionId: 'p', cwd: '/r', tool: 'Grep', input, ...classifyTool('claude', 'Grep', input, '/r') }",
+      "const input = { query: 'x' }",
+      "const call = { harness: 'claude', sessionId: 'p', cwd: '/r', tool: 'mcp__plugin_buracle_semble__search', input, ...classifyTool('claude', 'mcp__plugin_buracle_semble__search', input, '/r') }",
       'for (let i = 0; i < 20; i++) updateLedger(\'claude\', \'p\', l => ledgerCall(l, call), { timeoutMs: 20_000 })',
     ].join('\n')
     const file = join(process.env['HOME'] as string, 'bump.ts')
@@ -76,7 +77,6 @@ describe('ledger.json', () => {
     const failed = codes.some(c => c !== 0)
     expect({ codes, stderr: failed ? await Promise.all(stderrs) : [] }).toEqual({ codes: [0, 0, 0, 0], stderr: [] })
     const l = loadLedger('claude', 'p')
-    expect(l.turnTools.calls).toBe(80)
-    expect(l.turnTools.search).toBe(80)
+    expect(l.mcp['semble']?.n).toBe(80)
   }), 60_000)
 })

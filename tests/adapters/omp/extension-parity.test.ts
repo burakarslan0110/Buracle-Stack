@@ -84,7 +84,7 @@ describe('omp extension: open todos in the H06 handoff note (Claude parity)', ()
 
 describe('omp extension: H20 consent question in the TUI (Claude mod parity)', () => {
   const quietPolicy = (over: Partial<ExtensionDeps['policy']> = {}): ExtensionDeps['policy'] => ({
-    checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' }), capabilityCard: () => '',
+    checkBash: () => ({}), checkWrite: () => ({}), capabilityCard: () => '',
     checkQuestion: () => ({}), detectIntent: () => null, isGuardContinuation: () => false, ...over,
   })
   const push = (id: string) => ({ type: 'tool_call', toolCallId: id, toolName: 'bash', input: { command: 'git push origin main' } })

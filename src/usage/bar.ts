@@ -16,7 +16,6 @@ import { buracleHome, canonicalDir, home, isValidSessionId, memoryStateDir, upda
 import { run } from '../engine/proc'
 import { tildeFrom } from '../engine/update/output'
 import { DEFAULT_FOLD_SEC, bandInputFor } from '../workflow/flow'
-import { roundCapOf } from '../workflow/plan-budget'
 import { loadState } from '../workflow/session-store'
 import { workspaceInfo } from '../workflow/workspace'
 
@@ -282,7 +281,7 @@ export function flowForSession(h: Harness, sid: string | undefined, nowMs: numbe
     for (const root of roots) {
       try { text = readFileSync(join(root, input.plan.path), 'utf8'); break } catch {  }
     }
-    const plan = bandPlanOf(loadState(h, sid), text, roundCapOf(text))
+    const plan = bandPlanOf(loadState(h, sid), text)
     if (plan !== undefined) input.plan = plan
   }
   const view = bandView(input)

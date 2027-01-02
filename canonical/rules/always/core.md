@@ -6,16 +6,16 @@ A workflow skill you run may add stricter steps; for that run the skill wins. Th
 
 - Do the work directly and carry it to verified completion without check-ins. Size is no reason to start a workflow or to ask.
 - The workflows `plan-build`, `goal-build`, `bugfix` and `requirements` start only when the user invokes one (`/<id>`, Codex: `$<id>`) or asks for it by name.
+- Work takes the steps and time it needs. When the same failure comes back with nothing new learned, or only the user can lift the blocker, stop retrying and ask (in a plan: `buracle plan pause --kind decision`).
 - Ask only what the code, docs, memory or a sensible default cannot decide; otherwise decide and record the assumption.
 - "Stop", "wait" or "hold on", in any language, interrupts at once: finish the current atomic step, stop what this session launched, say where you stopped and wait. "Continue" resumes the work; it answers no open question.
 
 ## Buracle Stack's hooks
 
-Hooks enforce these. Follow a denial's redirect; never work around one.
+Hooks enforce these. Never work around a denial.
 
-- Stop guard: while a registered plan is not VERIFIED, your turn goes on. The way out is `buracle plan pause --kind decision|manual|discussion --reason "<why>"` before a real question or a hand-back.
+- Stop guard: while an approved plan is not VERIFIED, your turn goes on. Before a real question or a hand-back: `buracle plan pause --kind decision|manual|discussion --reason "<why>"`. While work runs (CI, a deploy, a long build): `buracle plan pause --for background --reason "<what you wait for>"`, then end the turn without asking whether to go on. When you wake, check the result first. If the command says nothing wakes this session, wait in the foreground.
 - Approvals: the plan, the result, the goal verification and consent to a hard-to-reverse command need the user's clear yes to that question. Never approve for the user.
-- Routing: the built-in web search and fetch are denied; use the tool the denial names.
 - Self-protection: never change or switch off Buracle Stack's files or the harness settings it wrote.
 
 ## Parallel agents

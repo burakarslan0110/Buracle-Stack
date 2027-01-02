@@ -72,7 +72,6 @@ export function ompGeneratedData(canonical: CanonicalBundle, version: string): O
     v: 1,
     buracleVersion: version,
     config: canonical.config,
-    routing: canonical.routing,
     mcp,
     mcpIds: Object.keys(canonical.mcp.servers).sort(),
     skills: catalogSkills(canonical.skills),

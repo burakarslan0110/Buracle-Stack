@@ -14,7 +14,7 @@ type Verdict = { block?: boolean, reason?: string } | undefined
 
 function setup(cwd: string, protect: string[] = [], agent: { kind?: 'main' | 'sub', name?: string } = {}): (toolName: string, input: Record<string, unknown>) => Promise<Verdict> {
   mkdirSync(cwd, { recursive: true })
-  const policy = { ...testDeps().deps.policy!, checkBash, checkWrite, routeTool: () => ({ action: 'allow' as const }) }
+  const policy = { ...testDeps().deps.policy!, checkBash, checkWrite }
   const config = defaultConfig()
   config.guards.write.protect = protect
   const t = testDeps({ policy, evalGuard: defaultDeps().evalGuard, realpath: defaultDeps().realpath })
@@ -76,7 +76,7 @@ describe('omp MCP calls that name a file they write go through H02 (W1.3, G12)',
 
 describe('omp H20: a command that needs several kinds is asked about each (W1.5)', () => {
   test('`git push --no-verify` asks for the skipped hooks, then for the push, and runs after two yeses', () => withSandbox(async ({ root }) => {
-    const policy = { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' as const }) }
+    const policy = { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}) }
     const t = testDeps({ policy })
     const fp = fakePi({ thinking: 'high' })
     createBuracleExtension(testGenerated(), t.deps)(fp.pi)

@@ -30,7 +30,7 @@ Without a terminal, `buracle install` applies only with `--yes`. The [Install](i
 | `buracle update --check` | Compares every part with its newest release. The status line shows how many updates wait |
 | `buracle update` | Applies what is new, one step at a time, and installs again when Buracle Stack itself changed |
 
-`buracle config` reads and writes `~/.buracle/config.yaml`. Keys that change a harness's own settings (`permissions.*`, `agents.teams`, `harnesses.*`, `routing.strictness`, `mcp.off.*`) reach the harness at the next `buracle install`. An agent cannot change the guards, the approvals or the reviews, so you run those `config set` commands yourself. [Update and repair](update.md#update) lists the update kinds.
+`buracle config` reads and writes `~/.buracle/config.yaml`. Keys that change a harness's own settings (`permissions.*`, `agents.teams`, `harnesses.*`, `mcp.off.*`) reach the harness at the next `buracle install`. An agent cannot change the guards, the approvals or the reviews, so you run those `config set` commands yourself. [Update and repair](update.md#update) lists the update kinds.
 
 ## When something is wrong
 
@@ -107,10 +107,9 @@ Your agents and hooks use more commands: `plan`, `flow`, `worktree`, `lanes`, `r
 
 | Example | Result |
 |---|---|
-| `buracle plan status` | The bound plan, its phase and tasks, and the `Budget:`, `Phases:` and `Tree:` lines of its [run budget](workflows.md#run-size-and-budget) |
-| `buracle plan budget` | What the run used against the limits of its run size, and whether the tree changed since the last full-check run |
-| `buracle plan set size large` | Gives the bound plan the `large` run size and its budget. When the agent runs it, the command waits for your yes |
-| `buracle flow budget` | What a `/bugfix` run used against [its budget](workflows.md#the-budget-of-a-bugfix) |
+| `buracle plan status` | The bound plan, its phase and tasks, and the `Tree:` line: whether the code changed since the last run of the full checks |
+| `buracle plan full-check` | Records that the full checks just ran, and the tree they proved |
+| `buracle plan pause --for background --reason "CI run"` | Records that the run [waits for work outside the turn](workflows.md#wait-for-work) |
 | `buracle plan audit` | Compares the files the plan lists with the diff. It exits with code 2 when planned work is missing or a change was not planned |
 | `buracle lanes brief docs/plan-build/2026-11-18-saved-searches.md` | One brief per independent lane, for workers in an orchestrator or in other terminals ([orchestrators](workflows.md#orchestrators-and-several-terminals)) |
 | `buracle worktree status` | Every plan worktree of the repository |

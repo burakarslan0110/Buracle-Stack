@@ -8,11 +8,11 @@ import type { Notice } from '../../../core/notices'
 import type { ConsentKind } from '../../../core/policy/consent'
 import * as corePolicy from '../../../core/policy/index'
 import { offServersFor, withOffServers } from '../../../core/policy/mcp-off'
-import type { McpHealth, RoutingPolicy } from '../../../core/policy/routing'
-import type { PromptRoute } from '../../../core/policy/skill-router'
-import { deliveredDomain, domainState, PROMPT_CONTEXT_MAX_CHARS, routeText } from '../../../core/policy/skill-router'
+import type { McpHealth } from '../../../core/policy/routing'
+import type { PromptRoute, SkillIndex } from '../../../core/policy/skill-router'
+import { PROMPT_CONTEXT_MAX_CHARS, routeText } from '../../../core/policy/skill-router'
 import type { UsageLedger } from '../../../core/policy/usage'
-import { ledgerPrompt, markDomainNamed } from '../../../core/policy/usage'
+import { ledgerPrompt } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import * as corePlan from '../../../core/plan/index'
 import type { SessionState } from '../../../core/plan/index'
@@ -28,7 +28,7 @@ import { refreshWorkspaceInfo, workspaceInfo } from '../../../workflow/workspace
 import type { AdapterContext } from '../../registry'
 import { nodeCheckFs, type CheckFs } from '../checker-scan'
 import { recordDialogGrant } from '../consent-dialog'
-import { fitParts, readWorkspace, saveWorkspace, sessionEnd, sessionStart, postTool, spool, type PipelineDeps } from '../pipeline/index'
+import { fitParts, saveWorkspace, sessionEnd, sessionStart, postTool, spool, type PipelineDeps } from '../pipeline/index'
 import type { AssetsSpawner } from '../project-assets'
 import { realWriteTarget } from '../realpath'
 import { buracleRepoFor } from '../repo-cache'
@@ -36,7 +36,7 @@ import { prepareWorkspace } from '../workspace-start'
 import { liveConfig, mcpHealth, type LiveConfig } from './config'
 import { adapterContext, memoryFns, pipelineCore, uiHooks } from './host'
 import { buracleCli, type MemoryBridge, type SpoolEntry } from './memory'
-import { availableServers, createDepsReader, mergeRoutes, promptRouting, routerData, sessionHealth, type PromptRouting, type RouterData } from './routing'
+import { mergeRoutes, promptRouting, sessionHealth, skillIndex, type PromptRouting } from './routing'
 import { hasTui, withDeadline, type FamilyContext } from './util'
 
 // The in-process host of a Pi-family extension (Oh My Pi, Pi): what the two extensions did the same way. It builds the
@@ -62,7 +62,7 @@ export interface HostDeps {
   now(): number
   config(defaults: BuracleConfig): LiveConfig
   health(): McpHealth
-  policy: Pick<typeof corePolicy, 'checkBash' | 'checkWrite' | 'routeTool' | 'capabilityCard' | 'checkQuestion' | 'detectIntent' | 'isGuardContinuation'>
+  policy: Pick<typeof corePolicy, 'checkBash' | 'checkWrite' | 'capabilityCard' | 'checkQuestion' | 'detectIntent' | 'isGuardContinuation'>
   evalGuard?: EvalGuard | undefined
   realpath?: (p: string) => string | undefined
   plan: Pick<typeof corePlan, 'stopGuardVerdict' | 'promptInteraction' | 'answerReceipt' | 'validatePlan'>
@@ -85,7 +85,6 @@ export interface HostDeps {
   prepareWorkspace(cwd: string, cfg: BuracleConfig, nowMs: number): Promise<WorkspaceInfo>
   workspaceInfo(cwd: string, cfg: BuracleConfig, nowMs: number): Promise<WorkspaceInfo>
   refreshWorkspace(info: WorkspaceInfo, cfg: BuracleConfig, nowMs: number): WorkspaceInfo
-  projectDeps(root: string | undefined): string[] | undefined
   /** Starts the project's link run (H28); the pipeline's own spawner by default. */
   assetsSpawn?: AssetsSpawner
   setEnv(name: string, value: string): void
@@ -124,7 +123,6 @@ export function hostDeps(harness: Harness): Omit<HostDeps, 'memory'> {
     prepareWorkspace: (cwd, cfg, nowMs) => prepareWorkspace(cwd, indexSettings(cfg), nowMs),
     workspaceInfo: (cwd, cfg, nowMs) => workspaceInfo(cwd, indexSettings(cfg), nowMs),
     refreshWorkspace: (info, cfg, nowMs) => refreshWorkspaceInfo(info, indexSettings(cfg), nowMs),
-    projectDeps: createDepsReader(),
     setEnv: (name, value) => { process.env[name] = value },
     home: () => paths.home(),
     timings: { toolCallMs: TOOL_CALL_DEADLINE_MS, toolResultMs: TOOL_RESULT_DEADLINE_MS, maintDelayMs: 15_000 },
@@ -140,7 +138,6 @@ export function hostCli(): string[] | undefined {
 export interface HostData {
   buracleVersion: string
   config: BuracleConfig
-  routing: RoutingPolicy
   mcp: CatalogMcp[]
   mcpIds: string[]
   skills: CatalogSkill[]
@@ -199,7 +196,7 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
   const reported = new Set<string>()
   let currentSid: string | undefined
   let maintScheduled = false
-  let router: { strictness: string, data: RouterData } | undefined
+  let index: SkillIndex | undefined
 
   /** Logs a failure once; the outcome is named in the line only where the extension says it. */
   const report = (what: string, e: unknown, outcome?: 'allowed' | 'blocked'): void => {
@@ -232,10 +229,7 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
     m.slug ??= deps.projectSlug(cwd).then(s => { m.slugValue = s; return s }, e => { report('projectSlug', e); return undefined })
     return m.slug
   }
-  const routerFor = (strictness: BuracleConfig['routing']['strictness']): RouterData => {
-    if (router === undefined || router.strictness !== strictness) router = { strictness, data: routerData(data.skills, data.routing, strictness) }
-    return router.data
-  }
+  const skills = (): SkillIndex => (index ??= skillIndex(data.skills))
   /** The MCP health of a session: the shared record, the session's own ledger, and the servers that are off. */
   const healthFor = (sid: string | undefined, cwd?: string): McpHealth => {
     const health = guarded('health', () => deps.health()) ?? {}
@@ -251,7 +245,7 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
 
   /** What the shared pipeline needs from the host for one session. */
   const pipe = (sid: string, lc: LiveConfig = liveOrDefaults()): PipelineDeps => ({
-    harness: H, ctx: actx(lc), core: coreFns, step, ui, skills: data.skills,
+    harness: H, ctx: actx(lc), core: coreFns, step, ui,
     // The session's capture decision (an injected one in tests) is what the pipeline reads as BURACLE_NO_CAPTURE.
     env: { ...process.env, BURACLE_NO_CAPTURE: sid === '' || captureOn(sid) ? undefined : '1' },
     memory: async name => memFns[name],
@@ -305,17 +299,8 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
     ...(deps.resolveChecker !== undefined ? { resolve: deps.resolveChecker } : {}),
   })
 
-  /** The routing of one prompt: the skills the session loaded and the servers that are up decide what is offered. */
-  const route = (sid: string, text: string, lc: LiveConfig): PromptRouting => {
-    const strictness = lc.config.routing.strictness
-    const ledger = deps.ledger.load(sid)
-    const o2: Parameters<typeof promptRouting>[2] = { harness: H, loaded: Object.keys(ledger.skills), available: availableServers(data.mcp, healthFor(sid)), strictness }
-    const domain = domainState(ledger, lc.config.skills?.autoload)
-    if (domain !== undefined) o2.domain = domain
-    const pd = deps.projectDeps(readWorkspace(actx(lc), H, sid)?.root)
-    if (pd !== undefined) o2.deps = pd
-    return promptRouting(text, routerFor(strictness), o2)
-  }
+  /** The skills one prompt names; the ones the session loaded already are not offered again. */
+  const route = (sid: string, text: string): PromptRouting => promptRouting(text, skills(), { harness: H, loaded: Object.keys(deps.ledger.load(sid).skills) })
 
   /**
    * A prompt reaches the model at the next `before_agent_start`, and several can arrive together: their routes are
@@ -332,21 +317,15 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
     if (guarded('H10 isGuardContinuation', () => coreFns.isGuardContinuation(prompt)) === true) return undefined
     m.queued = undefined
     const now = deps.now()
-    const rd = routerFor(liveOrDefaults().config.routing.strictness)
     const routes = batch.flatMap(p => (p.route !== undefined ? [p.route] : []))
     let routed: string | undefined
-    let merged: PromptRoute | undefined
     if (routes.length > 0) {
-      const route = mergeRoutes(routes, rd.compiled)
-      merged = route
+      const route = mergeRoutes(routes, skills())
       guarded('H24 ledger turn', () => deps.ledger.update(sid, l => ledgerPrompt(l, route, now)))
-      routed = guarded('H22 routeText', () => routeText(route, H, rd.policy, { triggers: rd.compiled }))
+      routed = guarded('H22 routeText', () => routeText(route, H, { index: skills() }))
     }
     const parts = [...new Set([...batch.flatMap(p => p.before), ...(routed !== undefined ? [routed] : []), ...batch.flatMap(p => p.after)])]
     const lines = fitParts(parts, PROMPT_CONTEXT_MAX_CHARS)
-    // A domain skill counts as named only when its line survived the context budget.
-    const named = deliveredDomain(merged, routed, lines)
-    if (named.length > 0) guarded('H24 domain skills named', () => deps.ledger.update(sid, l => markDomainNamed(l, named)))
     const text = lines.length > 0 ? lines.join('\n\n') : undefined
     m.delivered = { prompt, text }
     return text
@@ -422,7 +401,7 @@ export function createInProcessHost<M extends BaseMemo>(o: InProcessHostOptions)
   }
 
   return {
-    memos, memo, report, guarded, step, live, liveOrDefaults, captureOn, slugOf, routerFor, healthFor, coreFns, actx, pipe, started, spoolTo,
+    memos, memo, report, guarded, step, live, liveOrDefaults, captureOn, slugOf, healthFor, coreFns, actx, pipe, started, spoolTo,
     fileChecks, route, deliver, enqueue, scheduleMaint, endSession, openSession, enter,
     current: (): string | undefined => currentSid,
   }

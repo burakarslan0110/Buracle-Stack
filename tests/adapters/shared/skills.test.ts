@@ -75,9 +75,9 @@ describe('neutral skill render (harness/agents-skills)', () => {
     for (const p of ['ab-test/SKILL.md', 'dead-code/SKILL.md']) expect((byPath.get(p) as { content: string }).content).not.toContain('CLAUDE_SKILL_DIR')
     expect((byPath.get('research/SKILL.md') as { content: string }).content).not.toContain('ToolSearch')
     expect((byPath.get('ab-test/SKILL.md') as { content: string }).content).toContain('`<skill-dir>` below means this skill\'s folder:\n`$HOME/.agents/skills/ab-test`\nIf that path does not exist, use the folder that holds this SKILL.md.')
-    expect((byPath.get('plan-build/references/plan.md') as { content: string }).content).toContain('one structured-question tool call per round')
+    expect((byPath.get('plan-build/references/plan.md') as { content: string }).content).toContain('into one structured-question tool call')
     expect((byPath.get('inspect/SKILL.md') as { content: string }).content).toContain('suggest the `bugfix` skill')
-    expect((byPath.get('project-rules/SKILL.md') as { content: string }).content).toContain('Quick memory pass (the `memory` skill)')
+    expect((byPath.get('project-rules/SKILL.md') as { content: string }).content).toContain('Quick memory pass: `memory_search`')
     for (const f of rendered.files) if (f.path.endsWith('.md')) expect({ path: f.path, toolName: /request_user_input|update_plan|todowrite|EnterPlanMode|ToolSearch/.exec(f.content)?.[0] }).toEqual({ path: f.path, toolName: undefined })
     expect(renderNeutralSkills({ mcp: canonical.mcp, skills: [skill({ name: 'x', description: 'd' }, [{ path: 'references/a.md', content: 'ok\n<!-- harness:codex -->\n', mode: 0o644 }], 'Ask with {{ask_user}}.\n')] }).warnings).toEqual([
       'skills/x/SKILL.md:1: {{ask_user}} is not rendered; write harness-neutral wording',

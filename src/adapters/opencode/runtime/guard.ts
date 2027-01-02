@@ -9,7 +9,7 @@ import * as paths from '../../../engine/paths'
 import { loadState } from '../../../workflow/session-store'
 import { stop, type PipelineDeps } from '../../shared/pipeline/index'
 import type { BackgroundJob } from './background'
-import { waitsInBackground } from './background'
+import { runningJobs, waitsInBackground } from './background'
 import type { PromptInput } from './types'
 
 const HARNESS = 'opencode' as const
@@ -180,7 +180,7 @@ export class StopGuard {
     }
     if (claim !== undefined && !claimEvent(claim)) return
     const session = this.host.session(sid)
-    const input: StopInput = { harness: HARNESS, sessionId: sid, cwd, hookActive: chain.chain > 0, now }
+    const input: StopInput = { harness: HARNESS, sessionId: sid, cwd, hookActive: chain.chain > 0, now, liveWork: runningJobs(session?.background, now).length > 0 }
     if (session?.lastAssistantText !== undefined) input.lastMessage = session.lastAssistantText
     if (waitsInBackground(session?.background, session?.lastAssistantText, now)) input.backgroundWait = true
     let readOnly = false

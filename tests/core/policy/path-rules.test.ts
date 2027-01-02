@@ -98,12 +98,12 @@ describe('pathRuleNote', () => {
 
   test('inlines the rule texts while they fit and points to the files of the rest', () => {
     const bodies: Record<string, string> = { typescript: body(3000), backend: body(3000), mobile: body(3000) }
-    const n = pathRuleNote('deny', 'src/api/a.ts', ['typescript', 'backend', 'mobile'], { rules: RULES, dir: '/h/.buracle/rules/paths', body: id => bodies[id] })
+    const n = pathRuleNote('edit', 'src/api/a.ts', ['typescript', 'backend', 'mobile'], { rules: RULES, dir: '/h/.buracle/rules/paths', body: id => bodies[id] })
     expect(n?.inlined).toEqual(['typescript', 'backend'])
     expect(n?.pointed).toEqual(['mobile'])
     expect(n?.delivered).toEqual(['typescript', 'backend', 'mobile'])
     expect(n?.text.startsWith('Buracle Stack: src/api/a.ts matches the path rules `typescript`, `backend`, `mobile`')).toBe(true)
-    expect(n?.text).toContain('retry the edit; the retry is allowed')
+    expect(n?.text).toContain('Nothing was held back')
     expect(n?.text).toContain('`/h/.buracle/rules/paths/mobile.md`')
     expect(n?.text).not.toContain('paths: []')
     expect(n?.text.length).toBeLessThan(7000)
@@ -121,8 +121,8 @@ describe('pathRuleNote', () => {
   })
 
   test('the pointer shows the folder the way the user knows it', () => {
-    const n = pathRuleNote('deny', 'a.ts', ['typescript', 'backend'], { rules: RULES, dir: '/h/.buracle/rules/paths', shownDir: '~/.buracle/rules/paths', maxChars: 10, body: () => body(50) })
-    expect(n?.text).toContain('Read this rule file before the edit: `~/.buracle/rules/paths/backend.md`.')
+    const n = pathRuleNote('edit', 'a.ts', ['typescript', 'backend'], { rules: RULES, dir: '/h/.buracle/rules/paths', shownDir: '~/.buracle/rules/paths', maxChars: 10, body: () => body(50) })
+    expect(n?.text).toContain('For the rest, read this rule file: `~/.buracle/rules/paths/backend.md`.')
   })
 })
 

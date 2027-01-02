@@ -1,9 +1,5 @@
 version: 1
 
-routing:
-  strictness: enforce
-  reminders: true
-
 guards:
   bash:
     extraDeny: []
@@ -25,7 +21,6 @@ plan:
   goalVerification: true
   modelSwitch: "off"
   nativePlanMode: "off"
-  size: standard
 
 checkers:
   enabled: true
@@ -48,15 +43,13 @@ skills:
   sources:
     - name: buracle
       path: canonical/skills
-  # Name the fitting domain skill (testing-quality, security-engineering, ...) from the prompt and the files the
-  # session edits, once per skill and session. false: the agent picks skills from their descriptions only.
-  autoload: true
   # off: no automatic question; the user shares a skill added to one harness from outside Buracle Stack with the
   # share-skill command. ask: a session start also asks once about each such skill.
   share: off
 
 update:
-  minReleaseAgeDays: 0
+  # Days an npm or PyPI release must be out before it is installed: a hijacked release is usually pulled within days.
+  minReleaseAgeDays: 3
 
 permissions:
   bypass: true

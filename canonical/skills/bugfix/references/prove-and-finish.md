@@ -21,7 +21,7 @@
 
 ## Quality gate
 
-1. Run the full test suite, the type check, lint and the build once, while the review below runs. Keep each command with its result for the report. A review fix afterwards runs the tests that cover it, then the full suite once more for all fixes together; nothing else runs twice. A measurement of more than about ten minutes runs once here, on the final code (SKILL.md, *Budget*).
+1. Run the full test suite, the type check, lint and the build once, while the review below runs. Keep each command with its result for the report. A review fix afterwards runs the tests that cover it, then the full suite once more for all fixes together; nothing else runs twice. A long measurement runs here on the final code.
 2. **Unrelated failures:** reproduce them on the unmodified code in a throwaway checkout (`git worktree add --detach "${TMPDIR:-/tmp}/base-<slug>" HEAD`, run the same command, then `git worktree remove --force` that path). Pre-existing failures are reported, never silently fixed or hidden.
 3. **Diff checks:** `git diff --stat`, then read the diff. It holds only the fix, the test and any sibling fixes with the same root cause.
    - The root-cause file appears in `git diff --name-only`. If it does not, the fix sits at a symptom: go back to the fix.
@@ -30,7 +30,7 @@
    - Least that works: no abstraction, dependency or boilerplate the fix did not strictly need. A deliberate shortcut carries a `SHORTCUT:` comment that names its ceiling and the trigger for upgrading it; list those markers in the report (`git diff -U0 | rg -n '(#|//) ?SHORTCUT:'`).
 4. **Changes review** for every proven fix, a one-line fix included, whatever `plan.reviews.changes` says (that switch is for feature work; a fix always gets its review):
    - `buracle review-scope --json` gives `base_ref`, `diff_range` and possibly a `warning` (resolve a warning first; if the fix is already committed on the default branch, add `--base <commit before the fix>`; in a worktree run, add `--slug <slug>`; on a branch made with `buracle worktree branch`, review-scope already diffs against its recorded base).
-   - Count the launch with `buracle flow budget --review`, then launch the reviewer with your subagent tool, in the background when the harness supports it, while you run step 1; the block's first line names the agent (where the harness lists Buracle Stack's agents under a prefix, as in `buracle:changes-review`, use the listed name) and the rest is its prompt. There is no plan file, so pass `goal` instead:
+   - Launch the reviewer with your subagent tool, in the background when the harness supports it, while you run step 1; the block's first line names the agent (where the harness lists Buracle Stack's agents under a prefix, as in `buracle:changes-review`, use the listed name) and the rest is its prompt. There is no plan file, so pass `goal` instead:
 
      ```text
      changes-review
@@ -47,7 +47,7 @@
 
    - Second opinion: when `buracle config get plan` shows `reviews.companion` not `off`, also run `buracle plan review companion start --role changes --goal "<the goal line>" --input -` with the other lines of that block on stdin, as a heredoc. It runs the same review read-only on another installed harness. Collect it before the triage (`buracle plan review companion collect --role changes --wait 90 --json`, again while it says `running`) and triage its findings with the same rules, weighed equally. When it says `unavailable` or `failed`, carry on and say so in the report's Review line.
    - Its final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with "goal"), `findings` (each with `severity` `must_fix`, `should_fix` or `suggestion`, plus `category`, `title`, `evidence`, `suggested_fix` and optional `file` and `line`), optional `goal_score` (0–100), and `truths` (each `verified`, `failed` or `unverified`, with `evidence`). If it is missing or malformed, relaunch once (the same review, so do not count it again), then review the diff yourself and say so. Check each finding against the code; fix `must_fix` and `should_fix` in code this fix touched; list everything else (including its sibling-pattern suggestions) as follow-ups. A `failed` truth means the bug is not fixed yet.
-   - One fix round follows the review: count it with `buracle flow budget --fix-round` and make all its fixes together. The tests that cover them prove them, not another review. What is still open after this round goes to the user (SKILL.md, *Budget*).
+   - Make the fixes of the review together. The tests that cover them prove them; another review is worth it only when a fix added a code path. What only the user can decide, or what fails again with nothing new learned, goes to the user.
 5. **Docs:** did the fix change documented behavior, a flag, a default or an error message the docs quote? Update those docs in the same change, or record "no doc impact".
 
 ## Finish
@@ -67,14 +67,14 @@
    Options:
    - **Commit as `fix: <summary>`** (recommended on a `bugfix/<slug>` branch and in a worktree). The commit holds the test and the fix together: `git commit -m "fix: <summary>" -m "Root cause: <path:line> — <statement>"`, so `git log` carries the confirmed cause.
    - **Leave uncommitted** (not offered in a worktree run, whose work must be merged).
-   - **Request changes:** the user describes the problem. It is new evidence and a round the user asked for: record it with `buracle flow budget --grant`, go back to Investigate, *Trace to the source*, then RED onward; the review re-runs on the files changed since the last one.
+   - **Request changes:** the user describes the problem. It is new evidence: go back to Investigate, *Trace to the source*, then RED onward; the review re-runs on the files changed since the last one.
    - **Explain the fix in more detail** (the first time you ask only): the causal chain from the trigger to the root cause, why that boundary is the right place to fix, what the diff does line by line, and the alternatives you rejected. Change no code, then ask again without this option.
 3. **Worktree run: merge.** In the worktree, stage everything (`git -C <worktree> add -A`) and make one commit as above, so that `git -C <worktree> status --porcelain` prints nothing. Make exactly one: the merge commit reuses its subject and its `Root cause:` body. Then squash-merge with git in the main checkout, on the base branch (the CLI does not merge): `git merge --squash <branch>`, then `git commit -C <branch>`, which reuses that commit's message. Then:
    - **Merged**: `git diff --quiet <branch> HEAD` exits 0 when the merged tree is the tree the gate proved: nothing runs again. Otherwise run the full suite once in the main checkout. When it fails there, fix it on the base branch and re-run; never report success over a red base. Then `buracle worktree cleanup <slug>` (no `--force` needed after the merge).
    - **A conflict or an error**: undo the attempt with `git reset --merge`; never stash or discard the user's own changes. If the base moved on, merge it into the worktree branch (`git -C <worktree> merge <base>`; never rebase), re-run the checks and merge once more. Still failing: report it as blocked and keep the worktree.
 
    No stop guard holds a bugfix run, so finish the merge in the same turn as the answer.
-4. **Memory.** When the root cause was non-obvious, write one `gotcha` memory with `memory_write`: the symptom, the root cause at `file:line`, the fix, and the test that guards it. Run `memory_search` first and update instead of duplicating. Never store secrets or logs.
+4. **Memory.** The session is captured on its own. Write one `gotcha` by hand (after a `memory_search`) only when a non-obvious root cause would be lost otherwise: the symptom, the root cause at `file:line`, the fix, and the test that guards it. Never store secrets or logs.
 5. **Report:**
 
    ```text
@@ -86,7 +86,7 @@
    Checks: suite <passed/total> · types · lint · build
    Review: <changes-review: n findings, all resolved | no reviewer answer: the diff reviewed by hand>
    Docs: <files updated | no doc impact>
-   Budget: <active time, reviews, fix rounds and long runs, from `buracle flow budget`>
+
    Unverified: <items, or "none">
    Follow-ups: <look-alikes, pre-existing failures, open SHORTCUT markers, or "none">
    Follow-up (architectural): <only when real: what would have prevented this bug>

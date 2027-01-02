@@ -89,6 +89,16 @@ function wakes(task: unknown): boolean {
   return type === 'shell' && typeof t['command'] === 'string' && finiteRunner(t['command'])
 }
 
+/**
+ * Whether the harness's list of background work holds anything that runs, whatever it is; undefined when the harness
+ * sent no list. A pause that names what it waits for (`buracle plan pause --for background`) is checked against this.
+ */
+export function liveWork(tasks: unknown, crons?: unknown): boolean | undefined {
+  if (!Array.isArray(tasks) && !Array.isArray(crons)) return undefined
+  if (Array.isArray(tasks) && tasks.some(t => LIVE.has(text(rec(t)?.['status'])))) return true
+  return Array.isArray(crons) && crons.some(c => rec(c) !== undefined && rec(c)?.['enabled'] !== false)
+}
+
 export function backgroundWait(lastMessage: string | undefined, tasks: unknown, crons?: unknown): boolean {
   if (typeof lastMessage !== 'string' || endsWithQuestion(lastMessage) || !reportsWaiting(lastMessage)) return false
   if (Array.isArray(tasks) && tasks.some(wakes)) return true

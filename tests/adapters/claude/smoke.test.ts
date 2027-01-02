@@ -214,7 +214,7 @@ smoke(`Claude Code ${OVERRIDE !== undefined ? '(BURACLE_CLAUDE_BIN)' : (GATE?.ve
         const asked = await claude(w, '$plan-build add rate limiting')
         expect(asked.code, asked.stderr).toBe(0)
         const ups = hookOutputs(asked, 'UserPromptSubmit')[0] ?? {}
-        expect(contextOf(ups)).toContain('Buracle Stack routing for this prompt:')
+        expect(contextOf(ups)).toContain('Buracle Stack: the skills this prompt asks for:')
         expect(contextOf(ups)).toContain(`read ${join(w.plugin, 'skills', 'plan-build', 'SKILL.md')}`)
         expect(String(ups['systemMessage'])).toContain('permission mode, not bypassPermissions')
         const stops = hookOutputs(asked, 'Stop')

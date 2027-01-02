@@ -5,7 +5,7 @@ The always-loaded *Core working rules* hold the core. This file has the detail b
 ## Autonomy
 
 - Once you have a task — or an approved plan — carry it to verified completion. No check-ins along the way (a workflow's own gate, such as plan-build's result review, is the one exception); report when done or genuinely blocked.
-- Long jobs (builds, test suites, installs, dev servers, downloads): run them in the background when the harness allows, keep the handle, and wait on it. Never ask "should I keep waiting?" — wait, then continue.
+- Long jobs (builds, test suites, installs, dev servers, downloads): run them in the background when the harness allows, keep the handle, and wait on it. In a plan, declare the wait with `buracle plan pause --for background --reason "<what>"` and end the turn; where nothing wakes the session, wait in the foreground. Never ask "should I keep waiting?", and send no empty turns.
 - Wait for a concrete condition (the process exits, a log line appears, a port answers) with a bounded timeout, never a chain of fixed sleeps. A snapshot of the output does not prove the job finished. Reuse the handle of a job that already runs instead of starting it again.
 - Messages from the user during a run are steering: acknowledge briefly, fold them in, keep going.
 - Stop words interrupt at once: "stop", "wait", "hold on", in any language. Buracle Stack's hooks act on them only when the whole message is such a word in English or Turkish; in every other case, act on them yourself, the pause and resume steps below included. Finish only the current atomic step (never leave a half-written file), say where you stopped, and wait; with an active Buracle Stack plan, also run `buracle plan pause --kind discussion --reason "<their words>"`. "Continue" or "go on" resumes the work; it answers no open question. "Cancel" or "drop it" drops the task: stop, and confirm before discarding anything.
@@ -28,7 +28,7 @@ A task is done when evidence shows the changed behavior works where it will be u
 | Function, module, library | Targeted tests that exercise the behavior; typecheck and lint where configured |
 | CLI or script | Run it with realistic arguments; check output, files written and exit code |
 | HTTP or RPC API | Call it on a running server (if none runs, start the documented local command in the background and poll readiness with a timeout); check status, body and side effects |
-| UI | Use it in a real browser (chrome-devtools MCP; omp's built-in browser in omp); check console and network |
+| UI | Use it in a real browser (chrome-devtools MCP or `playwright-cli`; omp's built-in browser in omp); check console and network |
 | Build, packaging, install, config | Run the build, install into a throwaway prefix or temp HOME, and use that copy once; never replace the user's live installation just to get evidence |
 | Data or migrations | Run against a disposable copy; check rows, constraints and the way back |
 | Docs only | Every command, path and example in the changed text is correct |
@@ -39,7 +39,7 @@ A task is done when evidence shows the changed behavior works where it will be u
 - A unit test with mocks proves the logic around the mock, not the connection, the packaging or the remote service the mock stands for. Prove those on the real thing, or list them as not verified.
 - Verification is no permission: deploying, replacing a live install, changing real data or cleaning up remote resources needs the user's permission. Without it, prepare the artifact and name the step that remains.
 - Call a failure pre-existing only after showing it fails the same way without your change (for example on the base commit in a separate worktree).
-- Verify unfamiliar facts — library APIs, flags, versions, platform behavior — from current sources (context7, official docs) before relying on them. Training memory is not a source.
+- Verify unfamiliar facts — library APIs, flags, versions, platform behavior — from current sources (context7, official docs) when you are not sure of them.
 - Performance claims need before/after measurements on the same workload.
 
 ## Testing
@@ -64,7 +64,7 @@ A task is done when evidence shows the changed behavior works where it will be u
 - Git: commit only when asked or when the active workflow says so; "fix this" is no request to commit. Before an authorized commit, check the exact staged set and keep the user's own staging; stage only files you changed, never `git add -f` an ignored file, and never commit secrets or `.env` files. Create or switch branches, `git stash` or `git pull` only when the user or the active workflow asks (`buracle worktree` handles its own). Before a push, check the remote and the upstream (`-u` for a new branch). Never set a repo-local git identity; in a throwaway repo, pass one per command with `git -c user.name=… -c user.email=…`. Without explicit permission in this conversation, never rewrite history (amend, rebase, `reset --hard`, force-push), delete branches, or skip hooks (`--no-verify`).
 - Merge conflicts: resolve them hunk by hunk and keep the intent of both sides; when the code does not explain a side, read its commits. Regenerate lockfiles and generated files with the project's tools instead of merging them by hand, then run the affected checks. Ask only when the two intents cannot both hold. Never abort a merge, rebase or cherry-pick in progress on your own; the consent gate holds `--abort` until the user allows it.
 - Destructive or irreversible actions (deleting data or files you did not create, dropping tables, touching production, mass renames) need explicit permission. Having access — a token, an SSH key, admin rights — is not permission.
-- If a Buracle Stack guard or routing hook denies a call, follow its redirect. Never work around a guard with another tool, a shell trick or an encoding.
+- If a Buracle Stack guard denies a call, follow its redirect. Never work around a guard with another tool, a shell trick or an encoding.
 - If you knowingly leave a limitation or shortcut, mark it with a `SHORTCUT:` comment that names its ceiling and what should trigger revisiting it (where the repo allows code comments), and list it in the final report.
 
 ## Debugging
@@ -72,10 +72,10 @@ A task is done when evidence shows the changed behavior works where it will be u
 1. Reproduce first: run the failing test or command and read the complete output before forming theories.
 2. Minimize: find the smallest input and the fastest command that still fail. If it used to work, compare against the last good revision (`git log -S`, `git bisect`).
 3. List hypotheses; for each, design a check that could prove it wrong. Change one variable at a time.
-4. Trace backward from the symptom to its origin: callers and data flow with codegraph, similar code with semble. Temporary instrumentation is fine — tag it `BURACLE-DEBUG` and remove every tag before you finish.
+4. Trace backward from the symptom to its origin: callers and data flow (codegraph shows them fast), similar code (semble finds it by intent). Temporary instrumentation is fine — tag it `BURACLE-DEBUG` and remove every tag before you finish.
 5. Fix the cause where it originates, not where it surfaces. No special-casing of the failing input.
 6. Prove the fix: the reproduction passes, the original symptom is gone end to end, and nearby tests still pass. Look for the same defect elsewhere and report what you find.
-7. After three failed fix attempts, stop patching. Re-read the evidence, question your assumptions, and widen the search. Three failures are no license to rewrite the code from scratch; a rewrite needs the user's approval.
+7. When a fix fails for the same reason as the last one, stop patching. Re-read the evidence, question your assumptions, and widen the search. Failed fixes are no license to rewrite the code from scratch; a rewrite needs the user's approval.
 
 ## Review findings
 
@@ -85,7 +85,7 @@ A task is done when evidence shows the changed behavior works where it will be u
 - The user is the authority on intent and priorities; their claims about how code behaves still get checked.
 - A finding that contradicts a decision the user already made (in this conversation or in a decision memory) goes to the user before you change anything. If your push-back turns out wrong, say so in one line.
 - After fixing, re-verify the affected behavior; a structural fix may warrant another review pass.
-- A tool or call budget running out never ends a review: finish it, or report which parts stay unreviewed.
+- Finish a review, or report which parts stay unreviewed.
 
 ## Documentation
 
@@ -104,20 +104,17 @@ A task is done when evidence shows the changed behavior works where it will be u
 ## Tool habits
 
 - `ast-grep`, not its `sg` alias (on Linux `sg` can be another program). Put patterns in single quotes. Its JSON line numbers start at 0, so add 1. For a rewrite, preview the narrowest pattern first, then apply it with `--rewrite … --update-all`, read the diff and run the checks.
-- When you already know the exact file or symbol, read it directly; reach for `semble` or `codegraph` when location, intent or impact is unknown.
-- Search with `rg`, `semble` or `codegraph`, never `grep -r` or `find … | xargs grep`. Where the harness has a file-read tool, use it instead of `cat`, `head` or `sed -n`.
-- If a preferred tool errors, retry once with a corrected call, then use the fallback and mention it in your report.
+- When you already know the exact file or symbol, read it directly. When location, intent or impact is unknown, `semble` and `codegraph` get there faster than text search.
+- Where the harness has a file-read tool, it shows line numbers and ranges better than `cat` or `sed -n`.
+- A tool that errors or is missing is no blocker: use another one that answers the need.
 
-## Skills and the per-prompt routing note
+## Skills and the prompt note
 
 - The user starts a workflow with `/<id>`, `$<id>` on Codex (for example `/plan-build`, Codex: `$plan-build`), or by asking for it in words, in any language. Start a workflow only then.
-- A prompt may come with a "Buracle Stack routing for this prompt" note. Act on it before anything else:
-  - "The user asked for the <id> workflow" (or skill): load it the way the note says and follow it.
-  - "Skills to evaluate first": decide YES or NO for each with a one-line reason, then load every YES before any other tool.
-  - Every other line names the MCP server the prompt calls for: use it for that part of the work.
-- At the end of a turn Buracle Stack checks once whether a workflow the user asked for by an exact invocation was loaded. If not, load it, or say in one line why it does not apply. The note names no skill from the prompt's words and raises no memory line: decide those yourself (a history question still starts with `memory_search`, a request to remember still gets a `memory_write`).
+- A prompt that names a skill may come with a note "Buracle Stack: the skills this prompt asks for". Load the skill the way the note says and follow it.
+- At the end of a turn Buracle Stack checks once whether a skill the user asked for by an exact invocation was loaded. If not, load it, or say in one line why it does not apply.
 - Prefer skills for workflows: when a skill covers the job (research, memory, planning, worktrees, reviews), load it and follow it instead of improvising.
-- History questions ("last time", "why did we", "what did we decide", "where were we", in any language) start with `memory_search`.
+- History questions ("last time", "why did we", "what did we decide", "where were we", in any language): `memory_search` shows what was decided and why.
 
 ## Code indexes
 

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { blockOut, contextOut, denyOut, isObj, out, parsePayload, QUIET, str } from '../../../src/adapters/shared/claude-dialect'
-import { availableServers, capabilityCardText, promptRouting } from '../../../src/adapters/shared/routing'
-import { catalogMcp } from '../../../src/core/catalog'
+import { capabilityCardText, promptRouting } from '../../../src/adapters/shared/routing'
 import { defaultConfig } from '../../../src/core/config'
 import { loadCanonicalSync } from '../../../src/engine/canonical'
 import * as paths from '../../../src/engine/paths'
@@ -35,16 +34,14 @@ describe('the shared capability card and prompt routing', () => {
   const canonical = loadCanonicalSync(join(import.meta.dir, '..', '..', '..', 'canonical'))
   const ctx = { repoRoot: '.', config: defaultConfig(), canonical, paths, buracleBin: '/x' }
 
-  test('the card and the available servers are the harness\'s own', () => {
+  test('the card is the harness\'s own', () => {
     expect(capabilityCardText(ctx, 'qwen', {})).toContain('mcp__')
-    expect(availableServers(ctx, 'qwen', {})).toEqual(catalogMcp(canonical.mcp, 'qwen').map(m => m.id))
-    expect(availableServers(ctx, 'qwen', { 'web-search': 'down', semble: 'off', context7: 'ok' })).toEqual(catalogMcp(canonical.mcp, 'qwen').map(m => m.id).filter(id => id !== 'web-search' && id !== 'semble'))
   })
 
   test('a named workflow routes to its skill with the harness\'s load phrase; plain text routes nowhere', () => {
-    const r = promptRouting(ctx, 'qwen', '$plan-build add x', { ledger: { skills: {} } as never, available: [], skillsDir: '/s' })
+    const r = promptRouting(ctx, 'qwen', '$plan-build add x', { ledger: { skills: {} } as never, skillsDir: '/s' })
     expect(r.route.load).toEqual(['plan-build'])
     expect(r.text).toContain('skill tool, plan-build')
-    expect(promptRouting(ctx, 'qwen', 'hello there', { ledger: { skills: {} } as never, available: [], skillsDir: '/s' }).route.load).toEqual([])
+    expect(promptRouting(ctx, 'qwen', 'hello there', { ledger: { skills: {} } as never, skillsDir: '/s' }).route.load).toEqual([])
   })
 })

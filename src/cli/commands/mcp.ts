@@ -34,17 +34,14 @@ run <id>  A server with a shared backend (context7, semble, web-search, web-fetc
           it builds, so the server usually starts with the index in place and still answers within
           the 5 s Claude Code gives an always-loaded server. A server that cannot start, or exits
           with an error while starting, is marked down in ~/.buracle/state/health.json for 10
-          minutes, so routing sends the built-in tool it stands in for to the next fallback until
-          then (web-fetch: the built-in fetch; web-search: web-fetch, then the built-in web
-          search).
+          minutes, and the capability card does not list it until then.
 install <id>  Installs package server <id> into ~/.buracle/toolchain, as \`buracle install\`
           would (the background install of \`run\` uses it). Quiet; BURACLE_NO_TOOLCHAIN=1 skips it.
           Exit codes: 0 installed or already there, 1 error, 2 the install failed.
 disable <id> [--harness <h>]  Turns server <id> off in every harness it ships to, or in <h>
           only: mcp.off.<harness> in config.yaml, then \`buracle install\` of those harnesses writes
           each one's own setting. Their next session lists none of its tools and starts no
-          process for it, and routing allows the built-in tool it stands in for. Exit codes: 0
-          done or nothing to change, 1 bad input, 2 a harness was running or a file conflicts.
+          process for it. Exit codes: 0 done or nothing to change, 1 bad input, 2 a harness was running or a file conflicts.
 enable <id> [--harness <h>]   Turns it on again, the same way.
 list      Every server, its state per harness (on, off, - when it does not ship there) and
           the command that starts it now.

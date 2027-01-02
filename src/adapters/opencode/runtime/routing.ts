@@ -1,9 +1,6 @@
-import type { BuracleConfig } from '../../../core/config'
 import { flowDef } from '../../../core/flow/catalog'
-import type { McpHealth, RoutingPolicy } from '../../../core/policy/routing'
-import { mcpUnavailable } from '../../../core/policy/routing'
-import type { CompiledTriggers, DomainState, PromptRoute } from '../../../core/policy/skill-router'
-import { compileTriggers, PROMPT_CONTEXT_MAX_CHARS, routePrompt, routeText } from '../../../core/policy/skill-router'
+import type { PromptRoute, SkillIndex } from '../../../core/policy/skill-router'
+import { indexSkills, PROMPT_CONTEXT_MAX_CHARS, routePrompt, routeText } from '../../../core/policy/skill-router'
 import { fitParts } from '../../shared/pipeline/index'
 import type { BakedData } from './baked'
 
@@ -19,17 +16,13 @@ export function withinBudget(parts: ReadonlyArray<string | undefined>, max = PRO
   return fitParts(parts.filter((p): p is string => p !== undefined), max)
 }
 
-export function availableServers(baked: Pick<BakedData, 'mcp'>, health: McpHealth): string[] {
-  return baked.mcp.map(m => m.id).filter(id => !mcpUnavailable(health[id])).sort()
-}
+const indexCache = new WeakMap<BakedData, SkillIndex>()
 
-const compiledCache = new WeakMap<BakedData, CompiledTriggers>()
-
-export function compiledTriggers(baked: BakedData): CompiledTriggers {
-  let c = compiledCache.get(baked)
+export function bakedSkills(baked: BakedData): SkillIndex {
+  let c = indexCache.get(baked)
   if (c === undefined) {
-    c = compileTriggers(baked.skills, baked.routing)
-    compiledCache.set(baked, c)
+    c = indexSkills(baked.skills)
+    indexCache.set(baked, c)
   }
   return c
 }
@@ -60,11 +53,7 @@ export interface PromptRouteInput {
   command?: string
   attached: readonly string[]
   loaded: readonly string[]
-  available: readonly string[]
-  deps?: readonly string[]
   known: ReadonlySet<string> | undefined
-  /** The session's domain-skill state; absent when `skills.autoload` is off. */
-  domain?: DomainState
 }
 
 export interface PromptRouteResult {
@@ -82,11 +71,9 @@ function uniq(xs: readonly string[]): string[] {
   return [...new Set(xs)]
 }
 
-export function routeUserPrompt(input: PromptRouteInput, baked: BakedData, cfg: Pick<BuracleConfig, 'routing'>): PromptRouteResult {
-  const compiled = compiledTriggers(baked)
-  const policy: RoutingPolicy = { ...baked.routing, strictness: cfg.routing.strictness }
-  const opts = { harness: HARNESS, loaded: input.loaded, available: input.available, ...(input.deps !== undefined ? { deps: input.deps } : {}), ...(input.domain !== undefined ? { domain: input.domain } : {}) }
-  let route = routePrompt(routeInputText(input.text, input.command), compiled, opts)
+export function routeUserPrompt(input: PromptRouteInput, baked: BakedData): PromptRouteResult {
+  const index = bakedSkills(baked)
+  let route = routePrompt(routeInputText(input.text, input.command), index, { harness: HARNESS, loaded: input.loaded })
   const command = input.command
   if (command !== undefined && !input.attached.includes(command)) {
     route = { ...route, invoked: route.invoked.filter(id => id !== command), load: [command] }
@@ -94,7 +81,7 @@ export function routeUserPrompt(input: PromptRouteInput, baked: BakedData, cfg: 
   const invoked = uniq([...route.invoked, ...input.attached])
   const attach = route.load.filter(id => input.known?.has(id) === true && !invoked.includes(id))
   const stored: PromptRoute = { ...route, invoked: uniq([...invoked, ...attach]), load: route.load.filter(id => !attach.includes(id)) }
-  const text = routeText({ ...stored, load: [...attach, ...stored.load] }, HARNESS, policy, { triggers: compiled, attached: attach })
+  const text = routeText({ ...stored, load: [...attach, ...stored.load] }, HARNESS, { index, attached: attach })
   const started = uniq([...(command !== undefined ? [command] : []), ...stored.invoked, ...stored.load])
   const out: PromptRouteResult = { attach, route: stored, workflows: started.filter(id => flowDef(id) !== undefined) }
   if (text !== undefined) out.text = text

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createBuracleExtension, defaultDeps, type ExtensionDeps } from '../../../src/adapters/omp/runtime/extension'
 import { FLOW_WIDGET_KEY } from '../../../src/adapters/omp/runtime/flow-widget'
@@ -12,8 +12,6 @@ import { CONTROL_GUIDANCE, detectIntent, isGuardContinuation } from '../../../sr
 import { applyIntent, stopGuardVerdict, type StopWhy } from '../../../src/core/plan/state'
 import type { WorkspaceInfo } from '../../../src/core/workspace'
 import { contextWarning } from '../../../src/core/status/context'
-import { routeTool } from '../../../src/core/policy/routing'
-import { loadCanonicalSync } from '../../../src/engine/canonical'
 import * as paths from '../../../src/engine/paths'
 import { loadLedger } from '../../../src/workflow/ledger'
 import { readFlow } from '../../../src/workflow/flow'
@@ -26,7 +24,7 @@ const ESC = String.fromCharCode(27)
 const plain = (s: string) => s.split(ESC).map((part, i) => (i === 0 ? part : part.replace(/^\[[0-9;]*m/, ''))).join('')
 
 function realPolicy(over: Partial<ExtensionDeps['policy']> = {}): ExtensionDeps['policy'] {
-  return { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' }), capabilityCard: () => '', checkQuestion: () => ({}), detectIntent, isGuardContinuation, ...over }
+  return { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), capabilityCard: () => '', checkQuestion: () => ({}), detectIntent, isGuardContinuation, ...over }
 }
 
 function setup(sb: Sandbox, overrides: Partial<ExtensionDeps> = {}, ctxOpts: Partial<Parameters<typeof fakeCtx>[0]> = {}, data: OmpGenerated = testGenerated()) {
@@ -58,7 +56,7 @@ describe('omp H22 route.prompt and H23 route.audit', () => {
     const { fp, ctx } = setup(sb)
     await fp.emit('input', input('$plan-build add rate limiting'), ctx)
     const text = await hidden(fp, ctx, '$plan-build add rate limiting')
-    expect(text).toBe('Buracle Stack routing for this prompt:\n- The user asked for the plan-build skill: load it before any other step and follow it (read skill://plan-build); the rest of the prompt is its input.')
+    expect(text).toBe('Buracle Stack: the skills this prompt asks for:\n- The user asked for the plan-build skill: load it before any other step and follow it (read skill://plan-build); the rest of the prompt is its input.')
     expect(loadLedger('omp', SID).prompt?.route.load).toEqual(['plan-build'])
     const held = await fp.emit('session_stop', stop, ctx) as { decision: string, reason: string }
     expect(held).toEqual({ decision: 'block', reason: 'Buracle Stack routing check: the user asked for plan-build and it was not loaded. Load it now and follow it, or say in one line why it does not apply.' })
@@ -66,15 +64,12 @@ describe('omp H22 route.prompt and H23 route.audit', () => {
     expect(await fp.emit('session_stop', { ...stop, stop_hook_active: true }, ctx)).toBeUndefined()
   }))
 
-  test('the stop goes through once the model read skill://<id>; routing.strictness off never audits', () => withSandbox(async sb => {
+  test('the stop goes through once the model read skill://<id>', () => withSandbox(async sb => {
     const { fp, ctx } = setup(sb)
     await fp.emit('input', input('$plan-build add rate limiting'), ctx)
     await fp.emit('tool_call', toolCall('read', { path: 'skill://plan-build' }), ctx)
     expect(loadLedger('omp', SID).skills['plan-build']?.n).toBe(1)
     expect(await fp.emit('session_stop', stop, ctx)).toBeUndefined()
-    const off = setup(sb, { config: d => ({ config: { ...d, routing: { ...d.routing, strictness: 'off' } }, vault: '/v', shim: '/s', source: 'defaults' }) }, { sid: '01a118a8-8d01-740c-9360-cccccccccccc' })
-    await off.fp.emit('input', input('$plan-build now'), off.ctx)
-    expect(await off.fp.emit('session_stop', { ...stop, session_id: '01a118a8-8d01-740c-9360-cccccccccccc' }, off.ctx)).toBeUndefined()
   }))
 
   test('H23 runs only where the plan does not hold the session (core routeAuditAllowed): never after the user paused it, while it waits for the user, or after a runaway release', () => withSandbox(async sb => {
@@ -159,7 +154,7 @@ describe('omp H22 prompt delivery: input at submission, before_agent_start when 
     await fp.emit('input', input('$plan-build plan the migration'), ctx)
     const text = await hidden(fp, ctx, '$research compare bun and deno') as string
     expect(text).toContain('- The user asked for the research skill')
-    expect(text).toContain('- Skills to evaluate first: plan-build (')
+    expect(text).toContain('- The user also named plan-build (')
     expect(loadLedger('omp', SID).prompt?.route).toMatchObject({ load: ['research'], candidates: ['plan-build'] })
   }))
 
@@ -211,7 +206,7 @@ describe('omp H22 prompt delivery: input at submission, before_agent_start when 
 
   test('print mode does not expand /skill:<id>: the literal command is an ask to read the skill (held by the audit), and its run starts when the skill is read', () => withSandbox(async sb => {
     const { fp, ctx } = setup(sb, {}, { mode: 'print' })
-    expect(await hidden(fp, ctx, '/skill:plan-build add rate limiting')).toBe('Buracle Stack routing for this prompt:\n- The user asked for the plan-build skill: load it before any other step and follow it (read skill://plan-build); the rest of the prompt is its input.')
+    expect(await hidden(fp, ctx, '/skill:plan-build add rate limiting')).toBe('Buracle Stack: the skills this prompt asks for:\n- The user asked for the plan-build skill: load it before any other step and follow it (read skill://plan-build); the rest of the prompt is its input.')
     const l = loadLedger('omp', SID)
     expect(l.skills['plan-build']).toBeUndefined()
     expect(l.prompt?.route).toMatchObject({ invoked: [], load: ['plan-build'] })
@@ -242,9 +237,7 @@ describe('omp H24 usage ledger and the deny-once gates (reported as H03)', () =>
 })
 
 describe('omp H24 MCP results: the session failure rule (tool_result isError) and the session\'s health', () => {
-  const routing = loadCanonicalSync(paths.canonicalDir()).routing
   const data = testGenerated({
-    routing: { ...routing, strictness: 'enforce' },
     mcp: [
       ...testGenerated().mcp,
       { id: 'web-fetch', description: 'Web fetch', transport: 'stdio', critical: true, routing: ['web-fetch'], harnesses: ['omp'] },
@@ -254,54 +247,19 @@ describe('omp H24 MCP results: the session failure rule (tool_result isError) an
   const result = (toolName: string, isError: boolean, inputArgs: Record<string, unknown> = { query: 'bun 1.4 release notes' }) => ({ type: 'tool_result', toolCallId: '1', toolName, input: inputArgs, content: [{ type: 'text', text: isError ? 'MCP failure: search index unavailable' : 'results' }], isError })
   const search = async (fp: ReturnType<typeof fakePi>, ctx: FakeCtx) => await fp.emit('tool_call', toolCall('web_search', { query: 'bun 1.4 release notes' }), ctx) as { block?: boolean, reason?: string, additionalContext?: string } | undefined
 
-  test('two failing web-search calls send the built-in web_search to web-fetch, two failing web-fetch calls let it through with the fallback note; a success resets the count', () => withSandbox(async sb => {
-    const { fp, ctx } = setup(sb, { policy: realPolicy({ routeTool }) }, {}, data)
-    await fp.emit('tool_result', result('mcp__web_search_search', true), ctx)
-    expect((await search(fp, ctx))?.reason).toContain('mcp__web_search_search')
-    await fp.emit('tool_result', result('mcp__web_search_search', true), ctx)
+  test('failing calls of a server are counted in a row and a success resets them; the built-in web_search passes without a note all along', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, { policy: realPolicy() }, {}, data)
+    expect(await search(fp, ctx)).toBeUndefined()
+    for (let i = 0; i < 2; i++) await fp.emit('tool_result', result('mcp__web_search_search', true), ctx)
     expect(loadLedger('omp', SID).mcpErrors).toEqual({ 'web-search': 2 })
-    const redirected = await search(fp, ctx)
-    expect(redirected?.block).toBe(true)
-    expect(redirected?.reason).toContain('mcp__web_fetch_fetch_url')
     for (let i = 0; i < 2; i++) await fp.emit('tool_result', result('mcp__web_fetch_fetch_url', true, { url: 'https://html.duckduckgo.com/html/?q=bun' }), ctx)
-    const allowed = await search(fp, ctx)
-    expect(allowed?.block).toBeUndefined()
-    expect(allowed?.additionalContext).toContain('MCP server is down, so the built-in web search is allowed as a fallback; mention the fallback in your report.')
+    expect(await search(fp, ctx)).toBeUndefined()
     await fp.emit('tool_result', result('mcp__web_search_search', false), ctx)
     expect(loadLedger('omp', SID).mcpErrors).toEqual({ 'web-fetch': 2 })
-    expect((await search(fp, ctx))?.reason).toContain('mcp__web_search_search')
-  }))
-
-  test('servers in mcp.off.omp are unavailable for good: web_search goes to web-fetch, and with both off it is allowed with an "off" note', () => withSandbox(async sb => {
-    const snapshot = join(sb.buracleHome, 'state', 'runtime-config.json')
-    const writeOff = (omp: string[], when: number) => {
-      mkdirSync(join(sb.buracleHome, 'state'), { recursive: true })
-      writeFileSync(snapshot, JSON.stringify({ v: 1, config: { mcp: { off: { omp, codex: ['web-fetch'] } } } }))
-      utimesSync(snapshot, when, when)
-    }
-    writeOff(['web-search'], 1_000)
-    const { fp, ctx } = setup(sb, { policy: realPolicy({ routeTool }) }, {}, data)
-    const redirected = await search(fp, ctx)
-    expect(redirected?.block).toBe(true)
-    expect(redirected?.reason).toContain('mcp__web_fetch_fetch_url')
-    writeOff(['web-search', 'web-fetch'], 2_000)
-    const allowed = await search(fp, ctx)
-    expect(allowed?.block).toBeUndefined()
-    expect(allowed?.additionalContext).toContain('MCP server is off, so the built-in web search is allowed as a fallback')
-  }))
-
-  test('Oh My Pi\'s own disabledServers count too, in the user\'s agent MCP file', () => withSandbox(async sb => {
-    const { fp, ctx } = setup(sb, { policy: realPolicy({ routeTool }) }, {}, data)
-    expect((await search(fp, ctx))?.reason).toContain('mcp__web_search_search')
-    mkdirSync(paths.ompAgentDir(), { recursive: true })
-    writeFileSync(join(paths.ompAgentDir(), 'mcp.json'), JSON.stringify({ disabledServers: ['web-search', 'web-fetch'] }))
-    const allowed = await search(fp, ctx)
-    expect(allowed?.block).toBeUndefined()
-    expect(allowed?.additionalContext).toContain('MCP server is off')
   }))
 
   test('the outer device write of an MCP call is not counted (the inner mcp__ call is)', () => withSandbox(async sb => {
-    const { fp, ctx } = setup(sb, { policy: realPolicy({ routeTool }) }, {}, data)
+    const { fp, ctx } = setup(sb, { policy: realPolicy() }, {}, data)
     await fp.emit('tool_result', result('write', true, { path: 'xd://mcp__web_search_search', content: '{"query":"x"}' }), ctx)
     expect(loadLedger('omp', SID).mcpErrors).toBeUndefined()
   }))

@@ -36,15 +36,13 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
 
 - `canonical/` is the single source of truth: YAML data and English prose (rules, skills, agents). It names no
   harness. `mcp.yaml` ships a server to every harness unless it says `except:`, and `buracle.yaml` (config defaults)
-  holds no harness names, because per-harness keys come from the profiles. `skill-triggers.yaml` has the MCP routing
-  trigger phrases, `notices.yaml` the one-time release notices, `tips.yaml` the usage tips (Claude Code's spinner,
-  OpenCode's home screen, Qwen Code's loading phrases, Pi's working message). `skill-triggers.yaml` also has the
-  `domains:` section that names the 12 domain skills.
+  holds no harness names, because per-harness keys come from the profiles. `notices.yaml` has the one-time release notices, `tips.yaml` the usage tips (Claude Code's spinner,
+  OpenCode's home screen, Qwen Code's loading phrases, Pi's working message).
 - `src/core/` is pure logic, copied verbatim into the Claude plugin (`harness/claude/hooks/core/`).
   `src/core/events.ts` defines the seven canonical events; `src/core/harness/` holds one `HarnessProfile` per harness,
   and the `Harness` type, tool tables, MCP name shapes, event maps, labels, skill syntax and path tables derive from it.
-  `src/core/plan/budget.ts` holds the run sizes and their budgets (`BUDGETS`), `src/core/flow/budget.ts` the budget of
-  a workflow without a plan file (bugfix), and `src/core/plan/clock.ts` what counts as active time in both.
+  `src/core/plan/state.ts` decides whether a turn may end (the stop guard, pauses and declared waits), and
+  `src/core/plan/background.ts` reads the live work a harness reports.
   `src/core/skill-share.ts` classifies the skills in the user-level skill folders, and
   `src/core/policy/orchestrator.ts` reads `BURACLE_ORCHESTRATED` and the orchestrator markers.
 - `src/engine/` is IO: paths, files, processes, git, log, config and canonical loaders, the transaction engine, merge.
@@ -55,8 +53,8 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
   Code and AGY CLI call it from command hooks; OpenCode, Oh My Pi and Pi from in-process runtimes. An adapter only
   decodes its host's payload and encodes its host's answer.
 - `src/workflow/` has plans, flows, worktrees, review scope, project sync and check, skill and rule lint, the session
-  store, the usage ledger, code indexes, lane briefs (`lane-brief.ts`), the plan budget (`plan-budget.ts`), the
-  hooks' side of both budgets (`run-clock.ts`), skill sharing (`skill-share.ts`, `skill-share-apply.ts`, `skill-audit.ts`) and the second opinion (`companion*`).
+  store, the usage ledger, code indexes, lane briefs (`lane-brief.ts`), the tree a plan's last full check
+  proved (`plan-run.ts`), skill sharing (`skill-share.ts`, `skill-share-apply.ts`, `skill-audit.ts`) and the second opinion (`companion*`).
   `src/workflow/non-project.ts` holds the one "never a project" rule.
 - `src/memory/` is the memory on CortexDB: one `brain.db` with a bucket per project and one for the person; prefixed ids
   live in `src/memory/store.ts` only. Three detached processes: the session-end `mem finalize`, one quiet finalizer per
@@ -106,7 +104,7 @@ job has to pass. CI also parses the install script: run `bash -n scripts/install
   hook texts), user docs, CLI output, status lines, the mod and the web UI (one dictionary in `src/memory/ui/i18n.js`,
   no language switch). Agents still reply in the user's language, and the workflow documents under `docs/` follow it,
   with the markers Buracle Stack reads in English. The one exception is category D, text that recognizes the user's
-  language (control words, consent replies, memory stopwords, redaction, case folding, MCP trigger phrases): its
+  language (control words, consent replies, memory stopwords, redaction, case folding): its
   Turkish words stay as matching data behind English identifiers, and a new file with such data needs an entry, with
   its reason, in the allowlist of `tests/workflow/language-guard.test.ts`. Keep `README.tr.md` in step with
   `README.md`, and `site/content/tr/` with `site/content/en/`.

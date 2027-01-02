@@ -4,7 +4,7 @@ description: What Buracle Stack's hooks deny, what they ask you about first, wha
 order: 6
 ---
 
-Buracle Stack sets every harness to run without approval prompts (`permissions.bypass`), and its hooks do the guarding instead. The checks run before each tool call, on every harness. A denial starts with `Buracle Stack H<nn>:`, which names the hook that denied the call.
+Buracle Stack can set every harness to run without approval prompts (`permissions.bypass`), while its hooks do the guarding. The first install asks you in a terminal. With `--yes` or without a terminal the setting is on. The checks run before each tool call, on every harness. A denial starts with `Buracle Stack H<nn>:`, which names the hook that denied the call.
 
 ## Denied commands
 
@@ -32,14 +32,14 @@ The write guard (H02) denies writes to:
 The agent cannot switch Buracle Stack off. The shell guard denies these commands when the agent runs them:
 
 - `buracle uninstall`
-- `buracle config set` or `unset` of the guards, the permissions, the harnesses, the routing, the stop guard and the approval, review and verification switches
+- `buracle config set` or `unset` of the guards, the permissions, the harnesses, the stop guard and the approval, review and verification switches
 - a command that removes or disables Buracle Stack's harness plugin
 
 Run them yourself, in a terminal or as `! <command>` in the harness.
 
 ## Asked first
 
-Hard-to-undo commands, and the choice of the largest run budget, wait for your answer (H20):
+Hard-to-undo commands wait for your answer (H20):
 
 | Kind | Examples |
 |---|---|
@@ -52,13 +52,12 @@ Hard-to-undo commands, and the choice of the largest run budget, wait for your a
 | Publish outside this machine | `npm publish`, `cargo publish`, `gh release create`, `gh pr merge`, `docker push` |
 | Delete database data | `dropdb`, `prisma migrate reset`, `rails db:drop`, `DROP TABLE` in a SQL client |
 | Delete a folder tree | `rm -r` of a folder that is not a build or cache folder such as `node_modules` or `dist` |
-| Choose the largest run size | `buracle plan set size large`, `buracle config set plan.size large` |
 
 Where the harness has a dialog, the command waits in it. In Claude Code you choose Allow once, Allow for this session or Refuse. Codex shows its own approval prompt, OpenCode shows a dialog in its TUI, and Oh My Pi and Pi show a select dialog.
 
 In Qwen Code and AGY CLI, and in sessions without a dialog such as `codex exec`, the denial tells the agent to ask you. Reply with "yes", "ok" or "go ahead" to allow the command. The [host limits](harnesses.md#host-limits) list each case.
 
-A session marked `BURACLE_ORCHESTRATED=worker` never opens a dialog. The command is denied, and the denial tells the worker to send the request to its coordinator. See [orchestrators and several terminals](workflows.md#orchestrators-and-several-terminals).
+A lane worker (a session that got a lane brief, or one marked `BURACLE_ORCHESTRATED=worker`) never opens a dialog. The command is denied, and the denial tells the worker to send the request to its coordinator. See [orchestrators and several terminals](workflows.md#orchestrators-and-several-terminals).
 
 ## Masking
 

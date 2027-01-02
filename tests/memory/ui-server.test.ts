@@ -251,6 +251,19 @@ describe('the server tied to the harness sessions (memory.ui.autostart)', () => 
 })
 
 describe('the server closes by itself', () => {
+  test('`mem ui --serve` that starts after the home was removed serves nothing and does not bring it back; `mem ui` makes the home it needs', () => withSandbox(async ({ buracleHome }) => {
+    rmSync(buracleHome, { recursive: true, force: true })
+    const late = await cli(['mem', 'ui', '--serve', '--port', String(freePort())])
+    expect(late.code).toBe(1)
+    expect(late.stderr).toContain('does not exist')
+    expect(existsSync(buracleHome)).toBe(false)
+    try {
+      const opened = await cli(['mem', 'ui', '--json', '--port', String(freePort())])
+      expect(opened.code).toBe(0)
+      expect(existsSync(paths.memoryUiStateFile())).toBe(true)
+    } finally { await stopRecorded() }
+  }), 60_000)
+
   test('`mem ui --serve` exits once no request came for BURACLE_UI_IDLE_MS: its record is cleared and no CortexDB reader outlives it', () => withSandbox(async ({ root }) => {
     const port = freePort()
     const repo = join(root, 'shop')

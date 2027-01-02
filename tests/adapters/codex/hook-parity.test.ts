@@ -10,7 +10,7 @@ import { handoffNote } from '../../../src/core/compact'
 import { projectIdentity } from '../../../src/engine/git'
 import { saveState } from '../../../src/workflow/session-store'
 import { withSandbox } from '../../helpers/sandbox'
-import { allow, canonical, ctx, deps, keys, payload, plan, planState, quiet, SID } from './hook-helpers'
+import { canonical, ctx, deps, keys, payload, plan, planState, quiet, SID } from './hook-helpers'
 
 const AWS_KEY = 'AKIA' + 'IOSFODNN7EXAMPLE'
 
@@ -86,7 +86,7 @@ describe('G11: exec_command workdir for H01', () => {
     const cwd = join(root, 'proj')
     mkdirSync(cwd)
     writeFileSync(rollout, callLine('exec_command', 'call_h', { cmd: 'rm -rf .buracle', workdir: home }) + '\n')
-    const core: Partial<CoreFns> = { routeTool: allow, checkQuestion: () => ({}) }
+    const core: Partial<CoreFns> = { checkQuestion: () => ({}) }
     const inProject = await handleCodexHook('PreToolUse', payload('PreToolUse', { cwd, tool_name: 'Bash', tool_use_id: 'call_x', tool_input: { command: 'rm -rf .buracle' } }), ctx(), deps(core))
     expect(inProject.stdout).not.toContain('Buracle Stack H01')
     const inHome = await handleCodexHook('PreToolUse', payload('PreToolUse', { cwd, transcript_path: rollout, tool_name: 'Bash', tool_use_id: 'call_h', tool_input: { command: 'rm -rf .buracle' } }), ctx(), deps(core))

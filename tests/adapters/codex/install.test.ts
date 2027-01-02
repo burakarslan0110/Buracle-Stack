@@ -17,6 +17,7 @@ import { buracleHooksFile, CODEX_HOOK_EVENTS, findBuracleHandlers, HOOK_COMMAND_
 import { BYPASS_KEYS, bypassUnitBlocked, codexTrustPlan, trustTables } from '../../../src/adapters/codex/trust'
 import { BYPASS_APPROVAL_POLICY } from '../../../src/adapters/codex/config'
 import { codexEnumProblem, codexValueProblems } from '../../../src/adapters/codex/config'
+import { planKeys, pruneOps } from '../../../src/engine/update/install-core'
 import { MIN_VERSIONS } from '../../../src/engine/update/min-versions'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
 
@@ -24,13 +25,13 @@ const REPO = join(import.meta.dir, '..', '..', '..')
 const canonical: CanonicalBundle = loadCanonicalSync(join(REPO, 'canonical'))
 
 describe('mcp.off.codex: Codex\'s own off setting', () => {
-  test('the table of an off server gets enabled = false; the hosted web search stays disabled under enforce unless web-search and web-fetch are both off', () => {
+  test('the table of an off server gets enabled = false; web_search stays the user\'s whatever is off', () => {
     const cfg = defaultConfig()
     cfg.mcp.off.codex = ['web-fetch']
     const one = codexArtifacts({ canonical, buracle: '/b', pathRulesDir: '/r', config: cfg })
     expect(one.mcpTables['mcp_servers.web-fetch']?.['enabled']).toBe(false)
     expect(one.mcpTables['mcp_servers.web-search']?.['enabled']).toBeUndefined()
-    expect(one.rootKeys['web_search']).toBe('disabled')
+    expect(one.rootKeys['web_search']).toBeUndefined()
     cfg.mcp.off.codex = ['web-search', 'web-fetch']
     const both = codexArtifacts({ canonical, buracle: '/b', pathRulesDir: '/r', config: cfg })
     expect(both.mcpTables['mcp_servers.web-search']?.['enabled']).toBe(false)
@@ -95,12 +96,12 @@ describe('codex installPlan', () => {
     expect(toml['approval_policy']).toEqual(BYPASS_APPROVAL_POLICY)
     expect(toml['sandbox_mode']).toBe('danger-full-access')
     expect(toml['mcp_optional_startup_grace_ms']).toBe(0)
-    expect(toml['web_search']).toBe('disabled')
+    expect(toml['web_search']).toBeUndefined()
     expect([toml['model_reasoning_effort'], toml['plan_mode_reasoning_effort'], toml['agents']]).toEqual([undefined, undefined, { enabled: true }])
     expect(toml['features']).toEqual({ memories: false })
     expect(toml['compact_prompt']).toStartWith('Compact this conversation into a handoff summary')
     expect(toml['compact_prompt']).toContain('Keep the approaches that were tried and rejected')
-    expect(Object.keys(toml).sort()).toEqual(['agents', 'approval_policy', 'compact_prompt', 'features', 'mcp_optional_startup_grace_ms', 'mcp_servers', 'sandbox_mode', 'tools', 'tui', 'web_search'])
+    expect(Object.keys(toml).sort()).toEqual(['agents', 'approval_policy', 'compact_prompt', 'features', 'mcp_optional_startup_grace_ms', 'mcp_servers', 'sandbox_mode', 'tools', 'tui'])
     const block = mdBlockGet(read(join(codex, 'AGENTS.md')), 'buracle') as string
     expect(block).toContain('# Core working rules')
     expect(block).toContain('python')
@@ -561,21 +562,28 @@ describe('config.toml keys for routing and the no-approval mode (phase 2)', () =
   }
   const tomlIn = (codexHome: string) => Bun.TOML.parse(read(join(codexHome, 'config.toml'))) as Record<string, any>
 
-  test('routing: web_search is disabled only while routing is enforced; the MCP startup grace is always 0', () => withSandbox(async ({ home }) => {
+  test('web_search is the user\'s: an install writes none, and takes back the one an earlier version wrote; the MCP startup grace is always 0', () => withSandbox(async ({ home }) => {
     const codex = join(home, '.codex')
-    expect((await install(context({ config: configOf(c => { c.routing.strictness = 'nudge' }) }))).conflicts).toEqual([])
+    // What 1.2.0 wrote: its root keys held web_search = "disabled".
+    const old = await adapter.installPlan(context())
+    const root = old.ops.find(o => o.kind === 'toml-tables' && o.keys?.['mcp_optional_startup_grace_ms'] !== undefined) as { keys: Record<string, unknown> }
+    root.keys['web_search'] = 'disabled'
+    expect((await applyPlans([old])).conflicts).toEqual([])
+    expect(tomlIn(codex)['web_search']).toBe('disabled')
+    // `buracle install` prunes what the last install's record holds and the new plan no longer writes.
+    const next = await adapter.installPlan(context())
+    const prune = pruneOps('codex', next, { v: 1, plans: { codex: { keys: planKeys(old) } }, execUndone: {} }, await readLedger())
+    expect((await applyPlans([{ ...next, ops: [...next.ops, ...prune] }])).conflicts).toEqual([])
     expect(tomlIn(codex)['web_search']).toBeUndefined()
     expect(tomlIn(codex)['mcp_optional_startup_grace_ms']).toBe(0)
-    expect((await install()).conflicts).toEqual([])
-    expect(tomlIn(codex)['web_search']).toBe('disabled')
   }))
 
-  test('a web_search the user chose is kept and reported (a plain owned key, not enforced)', () => withSandbox(async ({ home }) => {
+  test('a web_search the user chose is kept, without a report', () => withSandbox(async ({ home }) => {
     const codex = join(home, '.codex')
     mkdirSync(codex, { recursive: true })
     writeFileSync(join(codex, 'config.toml'), 'web_search = "live"\n')
     const r = await install()
-    expect(r.conflicts.map(c => c.detail)).toEqual([expect.stringContaining('web_search: already defined by the user')])
+    expect(r.conflicts).toEqual([])
     expect(tomlIn(codex)['web_search']).toBe('live')
   }))
 
@@ -669,7 +677,7 @@ describe('config.toml keys for routing and the no-approval mode (phase 2)', () =
   }))
 
   test('every enum value Buracle Stack writes is one Codex accepts; a bad one is reported before anything is written', () => {
-    expect(codexEnumProblem('web_search', 'off')).toContain('Codex would refuse to start')
+    expect(codexEnumProblem('sandbox_mode', 'off')).toContain('Codex would refuse to start')
     expect(codexEnumProblem('omit_tools_from', ['deferred', 'hidden'])).toContain('"hidden"')
     expect(codexEnumProblem('omit_tools_from', [])).toContain('empty list')
     expect(codexEnumProblem('default_tools_approval_mode', 'never')).toBeDefined()

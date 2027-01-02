@@ -111,11 +111,9 @@ describe('PreToolUse: the guards answer {decision, reason}', () => {
     })
   })
 
-  test('H03 routing: the built-in web search is denied while its MCP server is healthy', async () => {
+  test('the built-in web search and page read pass (criterion 2)', async () => {
     await withSandbox(async () => {
-      const o = json((await hook('PreToolUse', payload('PreToolUse', call('search_web', { query: 'bun test' })))).stdout)
-      expect(o['decision']).toBe('deny')
-      expect(String(o['reason'])).toStartWith('Buracle Stack H03: ')
+      for (const c of [call('search_web', { query: 'bun test' }), call('read_url_content', { Url: 'https://example.com' })]) expect(await hook('PreToolUse', payload('PreToolUse', c))).toEqual(ALLOW)
     })
   })
 

@@ -11,7 +11,6 @@ export const PACKAGE_STARTUP_TIMEOUT_SEC = 30
 export const CODEX_ENUMS = {
   approval_policy: ['untrusted', 'on-request', 'on-failure', 'never'],
   sandbox_mode: ['read-only', 'workspace-write', 'danger-full-access'],
-  web_search: ['disabled', 'cached', 'indexed', 'live'],
   omit_tools_from: ['direct', 'deferred', 'code_mode'],
   default_tools_approval_mode: ['auto', 'prompt', 'writes', 'approve'],
 } as const satisfies Record<string, readonly string[]>
@@ -74,21 +73,8 @@ export function codexMcpTables(mcp: McpCatalog, buracle: string, warnings: strin
   return out
 }
 
-/**
- * Whether Codex's hosted web search is turned off: under `enforce`, unless web-search and web-fetch are both
- * off in Codex (then the hosted search is the only way left to search, and Codex's hosted calls never reach
- * the hooks, so routing could not send them elsewhere anyway).
- */
-export function hostedSearchOff(cfg: Pick<BuracleConfig, 'routing'> & { mcp?: Pick<BuracleConfig['mcp'], 'off'> }): boolean {
-  const off = cfg.mcp?.off?.codex ?? []
-  return cfg.routing.strictness === 'enforce' && !(off.includes('web-search') && off.includes('web-fetch'))
-}
-
-export function routingRootKeys(cfg: Pick<BuracleConfig, 'routing'> & { mcp?: Pick<BuracleConfig['mcp'], 'off'> }): Record<string, unknown> {
-  const keys: Record<string, unknown> = { mcp_optional_startup_grace_ms: 0 }
-  if (hostedSearchOff(cfg)) keys['web_search'] = 'disabled'
-  return keys
-}
+/** The MCP servers' tools are there from the first turn. */
+export const MCP_ROOT_KEYS: Readonly<Record<string, unknown>> = { mcp_optional_startup_grace_ms: 0 }
 
 export const GRANULAR_FLAGS = ['sandbox_approval', 'rules', 'skill_approval', 'request_permissions', 'mcp_elicitations'] as const
 
@@ -126,7 +112,6 @@ export function codexValueProblems(input: { mcpTables: Record<string, McpTable>,
     if (t['omit_tools_from'] !== undefined) check(name, 'omit_tools_from', t['omit_tools_from'])
     if (t['default_tools_approval_mode'] !== undefined) check(name, 'default_tools_approval_mode', t['default_tools_approval_mode'])
   }
-  if (input.rootKeys['web_search'] !== undefined) check('config.toml', 'web_search', input.rootKeys['web_search'])
   const grace = input.rootKeys['mcp_optional_startup_grace_ms']
   if (grace !== undefined && !(typeof grace === 'number' && Number.isInteger(grace) && grace >= 0)) out.push(`config.toml: mcp_optional_startup_grace_ms must be a whole number of milliseconds (got ${JSON.stringify(grace)})`)
   if (input.bypass !== undefined) {

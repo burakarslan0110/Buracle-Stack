@@ -4,21 +4,12 @@ import { indexExclusion, isPathWithin, pathKey } from '../workspace'
 import { patchDeletes, patchEdits } from './code-facts'
 import type { PathRuleSource } from './path-rules'
 import { matchPathRules, pathRuleNote, projectRelative, ruleFileId } from './path-rules'
-import type { McpHealth, RoutingPolicy } from './routing'
-import { isDocsUrl } from './routing'
+import type { McpHealth } from './routing'
 import type { PromptRoute } from './skill-router'
-import { categoryReminder, domainKey } from './skill-router'
 import type { ShellWord } from './shell'
 import { commandName, DYN, HOME, parseShell, simpleCommands, unwrap } from './shell'
 
 export interface UsageCount { n: number; turn: number }
-export interface TurnTools {
-  calls: number
-  search: number
-  read: string[]
-  graph: number
-  memory: number
-}
 export interface LedgerPrompt { turn: number; at: number; route: PromptRoute; audited?: boolean }
 export interface UsageLedger {
   v: 1
@@ -26,23 +17,15 @@ export interface UsageLedger {
   prompt?: LedgerPrompt
   mcp: Record<string, UsageCount>
   skills: Record<string, UsageCount>
-  turnTools: TurnTools
-  streak: { search: number }
-  shown: Record<string, { turn: number; n: number }>
   usedOnce: string[]
   mcpErrors?: Record<string, number>
 }
 
 const LIST_MAX = 200
-const READ_MAX = 64
 const MAP_MAX = 64
 
-export function emptyTurn(): TurnTools {
-  return { calls: 0, search: 0, read: [], graph: 0, memory: 0 }
-}
-
 export function emptyLedger(): UsageLedger {
-  return { v: 1, turn: 0, mcp: {}, skills: {}, turnTools: emptyTurn(), streak: { search: 0 }, shown: {}, usedOnce: [] }
+  return { v: 1, turn: 0, mcp: {}, skills: {}, usedOnce: [] }
 }
 
 function isObj(x: unknown): x is Record<string, unknown> {
@@ -60,12 +43,7 @@ function counts(x: unknown): Record<string, UsageCount> {
 
 function routeOf(x: unknown): PromptRoute | undefined {
   if (!isObj(x)) return undefined
-  const r: PromptRoute = {
-    invoked: strList(x['invoked'], 8), load: strList(x['load'], 1), candidates: strList(x['candidates'], 4), categories: strList(x['categories'], 4),
-  }
-  const libs = strList(x['libs'], 8)
-  if (libs.length > 0) r.libs = libs
-  return r
+  return { invoked: strList(x['invoked'], 8), load: strList(x['load'], 1), candidates: strList(x['candidates'], 4) }
 }
 
 export function parseLedger(raw: unknown): UsageLedger {
@@ -79,17 +57,6 @@ export function parseLedger(raw: unknown): UsageLedger {
   }
   l.mcp = counts(raw['mcp'])
   l.skills = counts(raw['skills'])
-  const t = raw['turnTools']
-  if (isObj(t)) {
-    l.turnTools = {
-      calls: isNum(t['calls']) ? t['calls'] : 0, search: isNum(t['search']) ? t['search'] : 0, read: strList(t['read'], READ_MAX),
-      graph: isNum(t['graph']) ? t['graph'] : 0, memory: isNum(t['memory']) ? t['memory'] : 0,
-    }
-  }
-  if (isObj(raw['streak']) && isNum(raw['streak']['search'])) l.streak = { search: raw['streak']['search'] }
-  if (isObj(raw['shown'])) {
-    for (const [k, v] of Object.entries(raw['shown']).slice(0, MAP_MAX)) if (isObj(v) && isNum(v['turn']) && isNum(v['n'])) l.shown[k] = { turn: v['turn'], n: v['n'] }
-  }
   l.usedOnce = strList(raw['usedOnce'], LIST_MAX)
   if (isObj(raw['mcpErrors'])) {
     const errors: Record<string, number> = {}
@@ -121,18 +88,7 @@ export function ledgerPrompt(l: UsageLedger, route: PromptRoute, now: number): U
   const turn = l.turn + 1
   let skills = l.skills
   for (const id of route.invoked) skills = bump(skills, id, turn)
-  return { ...l, turn, skills, prompt: { turn, at: now, route }, turnTools: emptyTurn() }
-}
-
-/**
- * Records domain skills a note named, so the session is told about each one once (H22, H24). The caller marks them
- * only when the note reached the model: after the prompt context was fitted, or when a tool call's verdict was applied.
- */
-export function markDomainNamed(l: UsageLedger, ids: readonly string[]): UsageLedger {
-  if (!Array.isArray(ids) || ids.length === 0) return l
-  const shown = { ...l.shown }
-  for (const id of ids) if (typeof id === 'string' && id !== '') shown[domainKey(id)] = { turn: l.turn, n: (shown[domainKey(id)]?.n ?? 0) + 1 }
-  return { ...l, shown }
+  return { ...l, turn, skills, prompt: { turn, at: now, route } }
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -196,17 +152,6 @@ export function skillOf(call: Pick<ToolCall, 'tool' | 'input' | 'kind' | 'comman
   return undefined
 }
 
-const SHELL_SEARCH = new Set(['rg', 'grep', 'egrep', 'fgrep', 'rgrep', 'ag', 'ack', 'find', 'fd', 'fdfind'])
-
-function searchesText(command: string): boolean {
-  return shellArgv(command).some(a => SHELL_SEARCH.has(a[0] as string) || (a[0] === 'git' && a[1] === 'grep'))
-}
-
-function isTextSearch(call: ToolCall): boolean {
-  if (call.kind === 'search') return !['LS', 'list', 'ls'].includes(call.tool)
-  return call.kind === 'bash' && typeof call.command === 'string' && searchesText(call.command)
-}
-
 function memoryCliOps(call: ToolCall): string[] {
   if (call.kind !== 'bash' || typeof call.command !== 'string') return []
   return shellArgv(call.command).filter(a => a[0] === 'buracle' && a[1] === 'mem').map(a => a[2] ?? '')
@@ -218,19 +163,12 @@ function isMemoryCli(call: ToolCall): boolean {
 
 export function ledgerCall(l: UsageLedger, call: ToolCall): UsageLedger {
   const turn = l.turn
-  const t: TurnTools = { ...l.turnTools, calls: l.turnTools.calls + 1, read: [...l.turnTools.read] }
-  const next: UsageLedger = { ...l, turnTools: t, streak: { ...l.streak } }
+  const next: UsageLedger = { ...l }
   const skill = skillOf(call, call.harness)
   if (skill !== undefined) next.skills = bump(l.skills, skill, turn)
   const server = call.kind === 'mcp' ? call.mcp?.server : undefined
-  if (server !== undefined && server !== '') {
-    next.mcp = bump(l.mcp, server, turn)
-    if (server === 'semble' || server === 'codegraph') { t.graph++; next.streak.search = 0 }
-    if (server === 'buracle-memory') t.memory++
-  }
-  if (isMemoryCli(call)) { next.mcp = bump(next.mcp, 'buracle-memory', turn); t.memory++ }
-  if (isTextSearch(call)) { t.search++; next.streak.search++ }
-  if (call.kind === 'read') for (const p of call.paths ?? []) if (!t.read.includes(p) && t.read.length < READ_MAX) t.read.push(p)
+  if (server !== undefined && server !== '') next.mcp = bump(l.mcp, server, turn)
+  if (isMemoryCli(call)) next.mcp = bump(next.mcp, 'buracle-memory', turn)
   return next
 }
 
@@ -266,7 +204,6 @@ export interface WorkspaceFacts {
   home?: string
   excluded?: readonly string[]
   caseInsensitive?: boolean
-  codegraphIndexed?: boolean
   cwd?: string
   children?: readonly string[]
   exclusion?: IndexExclusionContext
@@ -274,41 +211,19 @@ export interface WorkspaceFacts {
   realpath?: (path: string) => string | undefined
 }
 
-export interface ReminderContext {
-  strictness: RoutingPolicy['strictness']
-  reminders?: boolean
-  available: readonly string[]
-  policy?: RoutingPolicy
+/** What the check of one call needs: the workspace for the index roots, and the path rules with the edits they match. */
+export interface CallContext {
   facts?: WorkspaceFacts
   edits?: ReadonlyArray<{ file: string, removed: string, added: string }>
   pathRules?: PathRuleSource
 }
 
-export interface ReminderResult {
+export interface CallCheck {
   context?: string
+  /** The path rules `context` delivers; the ledger records them, so a call that never ran gives them back (`ledgerForgetRules`). */
+  rules?: string[]
   deny?: { reason: string; key: string }
   next: UsageLedger
-}
-
-function reminderText(ctx: ReminderContext, category: string): string {
-  return categoryReminder(ctx.policy, category) ?? ''
-}
-
-interface ShowRule { perTurn?: boolean; cooldownTurns?: number; max: number; topic?: string }
-
-function canShow(l: UsageLedger, id: string, rule: ShowRule): boolean {
-  const s = l.shown[id]
-  if (s === undefined) return true
-  if (s.turn === l.turn && (rule.perTurn === true || rule.topic !== undefined)) return false
-  if (rule.topic !== undefined && l.prompt?.turn === l.turn && l.prompt.route.categories.includes(rule.topic)) return true
-  if (s.n >= rule.max) return false
-  if (rule.perTurn === true && s.turn === l.turn) return false
-  return rule.cooldownTurns === undefined || l.turn - s.turn >= rule.cooldownTurns
-}
-
-function markShown(l: UsageLedger, id: string): UsageLedger {
-  const prev = l.shown[id]
-  return { ...l, shown: { ...l.shown, [id]: { turn: l.turn, n: (prev?.n ?? 0) + 1 } } }
 }
 
 function str(x: unknown): string | undefined {
@@ -322,7 +237,7 @@ function patchText(call: ToolCall): string | undefined {
   return [input['patchText'], input['patch'], input['input'], input['diff'], input['command']].find((v): v is string => typeof v === 'string' && PATCH_TEXT.test(v))
 }
 
-function editsOf(call: ToolCall, ctx: ReminderContext): Array<{ file: string, removed: string, added: string }> {
+function editsOf(call: ToolCall, ctx: CallContext): Array<{ file: string, removed: string, added: string }> {
   if (ctx.edits !== undefined) return [...ctx.edits]
   const input = isObj(call.input) ? call.input : {}
   const file = call.paths[0] ?? str(input['file_path']) ?? str(input['filePath']) ?? str(input['path']) ?? ''
@@ -383,11 +298,6 @@ export function rootCheckText(server: string, key: string, value: string, why: s
   return `${server} \`${key}\` is ${value.trim()}, ${why}; indexing it is slow and searches the wrong tree. ${rootFix(facts)}`
 }
 
-function urlIn(input: Record<string, unknown>): string | undefined {
-  for (const k of ['url', 'uri', 'href']) { const v = input[k]; if (typeof v === 'string' && /^https?:\/\//i.test(v)) return v }
-  return undefined
-}
-
 function rootArgument(call: ToolCall): { server: string, key: string } | undefined {
   const server = call.kind === 'mcp' ? call.mcp?.server : undefined
   if (server === 'semble') return { server, key: 'repo' }
@@ -401,7 +311,13 @@ function markRules(l: UsageLedger, ids: readonly string[]): UsageLedger {
   return { ...l, usedOnce: pushUnique(l.usedOnce, ids.map(ruleKey)) }
 }
 
-function caseInsensitiveOf(ctx: ReminderContext): boolean {
+/** The edit that carried these rules did not run, so the session has not seen them: the next matching edit gets them again. */
+export function ledgerForgetRules(l: UsageLedger, ids: readonly string[]): UsageLedger {
+  const gone = new Set(ids.map(ruleKey))
+  return { ...l, usedOnce: l.usedOnce.filter(k => !gone.has(k)) }
+}
+
+function caseInsensitiveOf(ctx: CallContext): boolean {
   return ctx.facts?.exclusion?.caseInsensitive ?? ctx.facts?.caseInsensitive === true
 }
 
@@ -423,11 +339,11 @@ function ruleFileReads(call: ToolCall, src: PathRuleSource, ci: boolean): string
   return out
 }
 
-function relBase(call: ToolCall, ctx: ReminderContext): { root?: string, cwd: string, caseInsensitive: boolean } {
+function relBase(call: ToolCall, ctx: CallContext): { root?: string, cwd: string, caseInsensitive: boolean } {
   return { ...(ctx.facts?.root !== undefined ? { root: ctx.facts.root } : {}), cwd: call.cwd, caseInsensitive: caseInsensitiveOf(ctx) }
 }
 
-function pendingRules(l: UsageLedger, call: ToolCall, ctx: ReminderContext, src: PathRuleSource, files: readonly string[]): { file: string, ids: string[] } | undefined {
+function pendingRules(l: UsageLedger, call: ToolCall, ctx: CallContext, src: PathRuleSource, files: readonly string[]): { file: string, ids: string[] } | undefined {
   const base = relBase(call, ctx)
   const ids: string[] = []
   let first: string | undefined
@@ -443,7 +359,7 @@ function pendingRules(l: UsageLedger, call: ToolCall, ctx: ReminderContext, src:
   return first !== undefined ? { file: first, ids } : undefined
 }
 
-function editTargets(call: ToolCall, ctx: ReminderContext): string[] {
+function editTargets(call: ToolCall, ctx: CallContext): string[] {
   const input = isObj(call.input) ? call.input : {}
   const edited = editsOf(call, ctx).map(e => e.file)
   const more: unknown[] = [call.command, ...(Array.isArray(input['command']) ? input['command'] : [])]
@@ -456,68 +372,32 @@ function editTargets(call: ToolCall, ctx: ReminderContext): string[] {
   return [...new Set(files)]
 }
 
-function naturalLanguage(pattern: string): boolean {
-  const p = pattern.trim()
-  if (p.length < 12 || p.length > 200 || /[\\^$.*+?()[\]{}|]/.test(p)) return false
-  const words = p.split(/\s+/)
-  return words.length >= 3 && words.every(w => /^[A-Za-z][A-Za-z'-]*[,!?]?$/.test(w))
-}
-
-export function reminders(l: UsageLedger, call: ToolCall, ctx: ReminderContext): ReminderResult {
+/**
+ * Count one call in the ledger and judge it. It denies one thing: semble or codegraph on the home folder, the file system
+ * root or another folder that is no project. A file's path rules come with the first call that touches such a file, as a
+ * note beside the call. Which tool the agent uses is its own choice.
+ */
+export function checkCall(l: UsageLedger, call: ToolCall, ctx: CallContext): CallCheck {
   const counted = ledgerCall(l, call)
-  if (ctx.strictness === 'off') return { next: counted }
-  const enforce = ctx.strictness === 'enforce'
-  const remind = ctx.reminders !== false
-  const available = new Set(ctx.available)
   const input = isObj(call.input) ? call.input : {}
   const rules = ctx.pathRules
   const ruleReads = rules !== undefined ? ruleFileReads(call, rules, caseInsensitiveOf(ctx)) : []
   const recorded = ruleReads.length > 0 ? markRules(counted, ruleReads) : counted
 
-  const server = call.kind === 'mcp' ? call.mcp?.server : undefined
   const root = rootArgument(call)
   if (root !== undefined) {
     const value = input[root.key]
     const why = typeof value === 'string' ? rootProblem(value, ctx.facts) : undefined
     if (why !== undefined && typeof value === 'string') {
-      const reason = `Buracle Stack: ${rootCheckText(root.server, root.key, value, why, ctx.facts)}`
-      if (enforce) return { deny: { reason, key: 'root' }, next: l }
-      if (remind) return { context: reason, next: recorded }
+      return { deny: { reason: `Buracle Stack: ${rootCheckText(root.server, root.key, value, why, ctx.facts)}`, key: 'root' }, next: l }
     }
   }
-
-  if (call.kind === 'edit' || call.kind === 'write' || call.kind === 'patch') {
-    const hit = rules !== undefined && (enforce || remind) ? pendingRules(l, call, ctx, rules, editTargets(call, ctx)) : undefined
-    const note = rules !== undefined && hit !== undefined ? pathRuleNote(enforce ? 'deny' : 'edit', hit.file, hit.ids, rules) : undefined
-    if (note !== undefined && enforce) return { deny: { reason: note.text, key: ruleKey(note.delivered[0] as string) }, next: markRules(l, note.delivered) }
-    const base = note !== undefined ? markRules(recorded, note.delivered) : recorded
-    if (note !== undefined) return { context: note.text, next: base }
-  }
-
-  const readHit = rules?.onRead === true && call.kind === 'read' && ruleReads.length === 0 ? pendingRules(l, call, ctx, rules, call.paths) : undefined
-  const readNote = (): ReminderResult | undefined => {
-    const n = rules !== undefined && readHit !== undefined ? pathRuleNote('read', readHit.file, readHit.ids, rules) : undefined
-    return n !== undefined ? { context: n.text, next: markRules(recorded, n.delivered) } : undefined
-  }
-  if (!remind) return (enforce ? readNote() : undefined) ?? { next: recorded }
-  const ruleNote = readNote()
-  if (ruleNote !== undefined) return ruleNote
-  const pattern = str(input['pattern']) ?? str(input['query'])
-  if (call.kind === 'search' && pattern !== undefined && available.has('semble') && naturalLanguage(pattern) && canShow(l, 'semble-intent', { cooldownTurns: 3, max: 3, topic: 'code-search' })) {
-    return { context: `Buracle Stack: "${pattern.trim().slice(0, 80)}" reads like a question about intent: ${reminderText(ctx, 'code-search')}.`, next: markShown(recorded, 'semble-intent') }
-  }
-  const t = recorded.turnTools
-  if (t.read.length >= 5 && t.graph === 0 && available.has('codegraph') && canShow(l, 'read-fanout', { perTurn: true, max: 2, topic: 'code-structure' })) {
-    return { context: `Buracle Stack: ${t.read.length} files read this turn without codegraph; to map how they connect, ${reminderText(ctx, 'code-structure')}.`, next: markShown(recorded, 'read-fanout') }
-  }
-  if (t.search >= 4 && t.graph === 0 && (available.has('semble') || available.has('codegraph')) && canShow(l, 'search-streak', { perTurn: true, max: 3, topic: 'code-search' })) {
-    return { context: `Buracle Stack: ${t.search} text searches this turn and no semble or codegraph call; ${reminderText(ctx, 'code-search')}, and ask codegraph for definitions and callers.`, next: markShown(recorded, 'search-streak') }
-  }
-  const url = server === 'web-fetch' ? [urlIn(input)].find((u): u is string => u !== undefined && isDocsUrl(u)) : undefined
-  if (url !== undefined && available.has('context7') && canShow(l, 'docs-fetch', { cooldownTurns: 1, max: 3, topic: 'library-docs' })) {
-    return { context: `Buracle Stack: this is a library documentation page; for docs at the installed version, ${reminderText(ctx, 'library-docs')}.`, next: markShown(recorded, 'docs-fetch') }
-  }
-  return { next: recorded }
+  if (rules === undefined) return { next: recorded }
+  const edit = call.kind === 'edit' || call.kind === 'write' || call.kind === 'patch'
+  const files = edit ? editTargets(call, ctx) : rules.onRead === true && call.kind === 'read' && ruleReads.length === 0 ? call.paths : []
+  const hit = files.length > 0 ? pendingRules(l, call, ctx, rules, files) : undefined
+  const note = hit !== undefined ? pathRuleNote(edit ? 'edit' : 'read', hit.file, hit.ids, rules) : undefined
+  return note !== undefined ? { context: note.text, rules: note.delivered, next: markRules(recorded, note.delivered) } : { next: recorded }
 }
 
 export function turnAudit(l: UsageLedger): StopDecision {

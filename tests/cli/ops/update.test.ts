@@ -83,8 +83,7 @@ function registryRoutes() {
   }
 }
 
-// These checks run with a 3-day release wait (update.minReleaseAgeDays), the setting that holds young releases back;
-// by default there is none.
+// These checks run with a 3-day release wait (update.minReleaseAgeDays), the setting that holds young releases back.
 function releaseWait(buracleHome: string, days = 3): void {
   mkdirSync(buracleHome, { recursive: true })
   writeFileSync(join(buracleHome, 'config.yaml'), `update:\n  minReleaseAgeDays: ${days}\n`)

@@ -109,7 +109,7 @@ describe('stop guard (H08) in an orchestrated session', () => {
 
 function preDeps(o: FakeOptions = {}, ports: Partial<PreToolPorts> = {}) {
   return {
-    ...fakeDeps({ ...o, core: { checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' as const }), reminders: l => ({ next: l }), ...o.core } }),
+    ...fakeDeps({ ...o, core: { checkBash: () => ({}), checkWrite: () => ({}), checkCall: l => ({ next: l }), ...o.core } }),
     writeTargets: () => undefined,
     nativeOff: () => [],
     usage: () => undefined,

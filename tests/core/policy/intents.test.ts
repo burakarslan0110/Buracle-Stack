@@ -222,13 +222,13 @@ describe('H10 guidance (CONTROL_GUIDANCE, controlGuidance)', () => {
     expect(controlGuidance('resume', { hasPlan: false, interaction: { state: 'paused', kind: 'decision' } })).toBeUndefined()
   })
 
-  test('a continue after the criteria-only hand-back resumes without another round; other hand-backs get one more round', () => {
+  test('a continue after the criteria-only hand-back resumes without another round; other hand-backs go on with what they left open', () => {
     const done = controlGuidance('resume', { hasPlan: true, interaction: { state: 'paused', kind: 'decision', reason: VERIFICATION_OFF_REASON } }) ?? ''
     expect(done).toContain('no round is left to do')
     expect(done).toContain(`buracle plan pause --kind decision --reason "${VERIFICATION_OFF_REASON}"`)
-    expect(done).not.toContain('do one more round')
-    const limit = controlGuidance('resume', { hasPlan: true, interaction: { state: 'paused', kind: 'decision', reason: 'build hand-back: round limit' } }) ?? ''
-    expect(limit).toContain('do one more round')
+    expect(done).not.toContain('what the hand-back left open')
+    const stuck = controlGuidance('resume', { hasPlan: true, interaction: { state: 'paused', kind: 'decision', reason: 'build hand-back: stuck' } }) ?? ''
+    expect(stuck).toContain('work on what the hand-back left open')
   })
 })
 

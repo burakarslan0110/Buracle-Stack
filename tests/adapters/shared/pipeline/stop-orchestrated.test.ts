@@ -9,7 +9,7 @@ import { fakeDeps, NOW, SID } from './helpers'
 
 // The prompt router said to load plan-build and the turn ended without it: the turn audit (H23) would block.
 function pendingRoute(h: Harness): void {
-  updateLedger(h, SID, l => ledgerPrompt(l, { invoked: [], load: ['plan-build'], candidates: [], categories: [] }, NOW))
+  updateLedger(h, SID, l => ledgerPrompt(l, { invoked: [], load: ['plan-build'], candidates: [] }, NOW))
 }
 
 async function stopOn(h: Harness, env: Record<string, string | undefined>, over: Partial<StopInput> = {}) {

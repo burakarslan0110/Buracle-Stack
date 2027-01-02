@@ -7,7 +7,6 @@ import {
 } from '../../../src/adapters/claude/hook'
 import type { AdapterContext } from '../../../src/adapters/registry'
 import { compactFile } from '../../../src/adapters/shared/pipeline/index'
-import { hookBundle } from '../../../src/cli/hook-data'
 import type { BuracleConfig } from '../../../src/core/config'
 import { defaultConfig } from '../../../src/core/config'
 import type { CanonicalBundle } from '../../../src/core/catalog'
@@ -27,11 +26,9 @@ function fixture(name: string, patch: Record<string, unknown> = {}): string {
   return JSON.stringify({ ...(JSON.parse(readFileSync(join(FIX, name), 'utf8')) as Record<string, unknown>), ...patch })
 }
 
-function routingOnly(): CanonicalBundle {
-  const routing = hookBundle(paths.repoRoot(), () => { throw new Error('the classic hooks must not load the canonical bundle') }).routing
+function noCanonical(): CanonicalBundle {
   return new Proxy({}, {
     get: (_t, key) => {
-      if (key === 'routing') return routing
       throw new Error(`the classic hooks must not read canonical.${String(key)}`)
     },
   }) as CanonicalBundle
@@ -43,7 +40,7 @@ function ctxWith(config: BuracleConfig = defaultConfig()): AdapterContext {
     config,
     paths,
     buracleBin: paths.shimPath(),
-    get canonical(): CanonicalBundle { return routingOnly() },
+    get canonical(): CanonicalBundle { return noCanonical() },
   }
 }
 
@@ -53,7 +50,7 @@ function core(over: Partial<HookCore> = {}): HookCore {
   return {
     checkBash: unexpected('checkBash'),
     checkWrite: unexpected('checkWrite'),
-    routeTool: unexpected('routeTool'),
+    checkCall: l => ({ next: l }),
     validatePlan: unexpected('validatePlan'),
     stopGuardVerdict: unexpected('stopGuardVerdict'),
     handoffNote: unexpected('handoffNote'),
@@ -189,25 +186,25 @@ describe('PreToolUse (Bash): H01 then H03', () => {
     })
   })
 
-  test('H03: deny, nudge context, failure (open) and allow', async () => {
+  test('H03 and H24: the usage step denies, adds its note, fails open and stays quiet', async () => {
     await withSandbox(async () => {
       const input = fixture('pretooluse-bash.json', { tool_input: { command: 'grep -r foo .' } })
       const allowBash = { checkBash: () => ({}) }
       let call: Record<string, unknown> | undefined
       const denied = await claudeHook('PreToolUse', input, ctxWith(), deps({}, {
         ...allowBash,
-        routeTool: c => { call = c as unknown as Record<string, unknown>; return { action: 'deny', reason: 'use rg', hook: 'H03' } },
+        checkCall: (l, c) => { call = c as unknown as Record<string, unknown>; return { next: l, deny: { reason: 'no project here', key: 'k' } } },
       }))
-      expect(json(denied.stdout)['hookSpecificOutput']).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Buracle Stack H03: use rg' })
+      expect(json(denied.stdout)['hookSpecificOutput']).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Buracle Stack H03: no project here' })
       expect(call).toMatchObject({ harness: 'claude', sessionId: SID, cwd: '/tmp/project', tool: 'Bash', kind: 'bash', command: 'grep -r foo .' })
 
-      const nudged = await claudeHook('PreToolUse', input, ctxWith(), deps({}, { ...allowBash, routeTool: () => ({ action: 'allow', context: ['prefer rg', 'or semble'] }) }))
-      expect(json(nudged.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'prefer rg\nor semble' } })
+      const noted = await claudeHook('PreToolUse', input, ctxWith(), deps({}, { ...allowBash, checkCall: l => ({ next: l, context: 'a note' }) }))
+      expect(json(noted.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'a note' } })
 
-      const failed = await claudeHook('PreToolUse', input, ctxWith(), deps({}, { ...allowBash, routeTool: () => { throw new Error('x') } }))
+      const failed = await claudeHook('PreToolUse', input, ctxWith(), deps({}, { ...allowBash, checkCall: () => { throw new Error('x') } }))
       expect(failed).toEqual(QUIET)
 
-      const allowed = await claudeHook('PreToolUse', input, ctxWith(), deps({}, { ...allowBash, routeTool: () => ({ action: 'allow' }) }))
+      const allowed = await claudeHook('PreToolUse', input, ctxWith(), deps({}, { ...allowBash, checkCall: l => ({ next: l }) }))
       expect(allowed).toEqual(QUIET)
     })
   })
@@ -354,7 +351,7 @@ describe('Stop: H08 + H11 through stopGuardVerdict', () => {
       }))
       expect(json(r.stdout)).toEqual(feedback('plan not VERIFIED'))
       expect(args).toEqual([
-        { harness: 'claude', sessionId: SID, cwd: '/tmp/project', now: NOW, hookActive: true, lastMessage: 'Task 2 is done; continuing with task 3.' },
+        { harness: 'claude', sessionId: SID, cwd: '/tmp/project', now: NOW, liveWork: false, hookActive: true, lastMessage: 'Task 2 is done; continuing with task 3.' },
         defaultConfig().plan,
         { exists: false, findings: [] },
       ])
@@ -610,7 +607,7 @@ describe('PreToolUse SubagentHandback: H19 in auto mode', () => {
 })
 
 describe('PreToolUse Bash: reviewers stay read-only (H01)', () => {
-  const reviewer = (command: string, agent = 'buracle:changes-review') => claudeHook('PreToolUse', fixture('pretooluse-bash.json', { agent_id: 'r1', agent_type: agent, tool_input: { command } }), ctxWith(), deps({}, { checkBash: () => ({}), routeTool: () => ({ action: 'allow' }) }))
+  const reviewer = (command: string, agent = 'buracle:changes-review') => claudeHook('PreToolUse', fixture('pretooluse-bash.json', { agent_id: 'r1', agent_type: agent, tool_input: { command } }), ctxWith(), deps({}, { checkBash: () => ({}) }))
   const reason = (r: { stdout: string }): string => (r.stdout === '' ? '' : String((json(r.stdout) as Record<string, any>)['hookSpecificOutput']?.['permissionDecisionReason'] ?? ''))
 
   test('a reviewer\'s git commit, sed -i, git stash and redirect are denied; git diff and rg pass; another agent is not affected', async () => {

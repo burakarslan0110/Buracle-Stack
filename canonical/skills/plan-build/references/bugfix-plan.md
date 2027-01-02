@@ -34,7 +34,7 @@ Each sibling you find either joins Expected (so the Task 1 test covers it) or go
 
 ## B3. Create the plan file
 
-`buracle plan init --type bugfix --title "Fix: <symptom>" --json` (with `--slug` when the title has no Latin letters, as in the feature plan), then `buracle plan register <absolute path> --phase plan`. A bugfix plan is a `small` run unless the fix spans several modules (`buracle plan set size standard`). Write the behavior contract into `## Behavior Contract` immediately and add findings as you go.
+`buracle plan init --type bugfix --title "Fix: <symptom>" --json` (with `--slug` when the title has no Latin letters, as in the feature plan), then `buracle plan register <absolute path> --phase plan`. Write the behavior contract into `## Behavior Contract` immediately and add findings as you go.
 
 ## B4. Reproduce first
 
@@ -81,7 +81,6 @@ approved: false
 worktree: false
 type: Bugfix
 iterations: 0
-size: small
 ---
 # Fix: invoice totals drop the last line item
 
@@ -149,4 +148,4 @@ Reproduction: `bun test tests/invoice.test.ts -t "three items"` → `expected 35
 
 ## B7. Validate, review, approve
 
-Follow [plan.md](plan.md) P7 to P9 unchanged: `buracle plan validate <path> --strict` until exit 0, one round of the `plan-build-review` agent launched with your subagent tool (add `notes: check the root cause at <path:line> against the code, and that Task 1 reproduces the Actual symptom`; `reviews.plan: false` replaces it with your own check, as in P8), then the approval gate and the on-approval steps, the model-switch pause included. Continue with [implement.md](implement.md); its bugfix rules apply.
+Follow [plan.md](plan.md) P7 to P9 unchanged: `buracle plan validate <path> --strict` until exit 0, the `plan-build-review` agent launched with your subagent tool (add `notes: check the root cause at <path:line> against the code, and that Task 1 reproduces the Actual symptom`; `reviews.plan: false` replaces it with your own check, as in P8), then the approval gate and the on-approval steps, the model-switch pause included. Continue with [implement.md](implement.md); its bugfix rules apply.

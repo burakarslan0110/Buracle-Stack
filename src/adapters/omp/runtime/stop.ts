@@ -53,7 +53,8 @@ export function registerStopGuard(pi: OmpExtensionAPI, host: StopGuardHost): voi
       const now = host.deps.now()
       const last = messageText(event.last_assistant_message)
       if (last.trim() !== '') await host.spool(sid, [{ ts: now, ev: 'stop', excerpt: clip(last, 2000) }])
-      const input: StopInput = { harness: 'omp', sessionId: sid, cwd: ctx.cwd, now }
+      // omp sends session_stop only when no background work is left that could wake the session.
+      const input: StopInput = { harness: 'omp', sessionId: sid, cwd: ctx.cwd, now, liveWork: false }
       if (typeof event.stop_hook_active === 'boolean') input.hookActive = event.stop_hook_active
       if (last !== '') input.lastMessage = last
       const r = await stop(input, {

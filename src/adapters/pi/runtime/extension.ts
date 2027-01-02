@@ -2,7 +2,6 @@ import './bun-shim'
 import { join } from 'node:path'
 import type { HookId, StopInput, ToolCall, ToolKind } from '../../../core/events'
 import { classifyTool } from '../../../core/events'
-import { laneWorker } from '../../../core/policy/orchestrator'
 import { mcpUnavailable } from '../../../core/policy/routing'
 import { subagentCodeDenial } from '../../../core/policy/subagent-guard'
 import { skillOf } from '../../../core/policy/usage'
@@ -11,11 +10,12 @@ import { log } from '../../../engine/log'
 import {
   bashOptions, compactRestore, denyReason, guardFailed, postTool, preCompact, preTool, prompt as promptEvent, stop, writeGuardContext, type PipelineDeps, type UsagePlan,
 } from '../../shared/pipeline/index'
+import { laneWorkerSession } from '../../shared/lane-session'
 import { judgeWithConsent, type ConsentNeed } from '../../shared/pi-family/consent-ask'
 import { heldConsentNeed } from '../../shared/pi-family/consent-held'
 import { contextBlock, createInProcessHost, type BaseMemo } from '../../shared/pi-family/inprocess-host'
 import type { SpoolEntry } from '../../shared/pi-family/memory'
-import { availableServers, type PromptRouting } from '../../shared/pi-family/routing'
+import { type PromptRouting } from '../../shared/pi-family/routing'
 import { runawayNotice, stopReason } from '../../shared/pi-family/stop'
 import { clip, hasTui, messageText, numAt, sessionOf, withDeadline } from '../../shared/pi-family/util'
 import { pathRuleSource } from '../../shared/path-rules'
@@ -73,7 +73,7 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
     const denied = new Set<string>()
     const consentHolds = new Map<string, ConsentNeed>()
 
-    // ---- tool_call: the guards (H01, H02, H03, H09, H20) and the usage reminders (H24) ----
+    // ---- tool_call: the guards (H01, H02, H03, H09, H20) and the usage ledger (H24) ----
 
     const codeDenial = async (event: PiToolCallEvent, ctx: PiContext, input: Record<string, unknown>, d: PipelineDeps): Promise<{ reason: string, hook: HookId } | undefined> => {
       if (!CODE_EXECUTION_TOOLS.has(event.toolName)) return undefined
@@ -84,8 +84,8 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
         const verdict = deps.evalGuard(code, 'js', await writeGuardContext(d, ctx.cwd), extraDeny !== undefined ? { extraDeny } : {})
         const hook = verdict.hook === 'H02' ? 'H02' : 'H01'
         if (verdict.deny) return { reason: denyReason(hook, verdict.deny), hook }
-        // Pi runs no subagents; a session marked as a dispatched lane worker keeps the lane guard in its code cells too.
-        const lane = laneWorker(process.env) ? subagentCodeDenial(code, 'js', 'worker') : undefined
+        // Pi runs no subagents; a dispatched lane worker keeps the lane guard in its code cells too.
+        const lane = laneWorkerSession(H, sessionOf(ctx), process.env) ? subagentCodeDenial(code, 'js', 'worker') : undefined
         return lane !== undefined ? { reason: lane, hook: 'H01' } : undefined
       } catch (e) {
         report('H01 guard', e)
@@ -121,10 +121,9 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
         writeTargets: c => (edit && c.paths.length > 0
           ? { paths: c.paths, contents: guard => { try { return guardedContents(piChanges(c.tool, c.input, c.paths), c.paths, guard.home, guard.realpath !== undefined ? { realpath: guard.realpath } : {}) } catch { return {} } } }
           : undefined),
-        nativeOff: () => piOffServers(ctx.cwd),
-        usage: (c, health) => {
+        usage: c => {
           if (sid === undefined) return undefined
-          const plan: UsagePlan = { call: c, ledgerId: sid, available: availableServers(data.mcp, health) }
+          const plan: UsagePlan = { call: c, ledgerId: sid }
           if (change !== undefined) plan.edits = [change]
           const rules = guarded('path rules', () => pathRuleSource(data.pathRules, join(deps.buracleHome(), 'rules', 'paths'), { home: deps.home() }))
           if (rules !== undefined) plan.pathRules = rules
@@ -205,7 +204,7 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
       }
     })
 
-    // ---- input and before_agent_start: prompt routing (H10, H22) and the session's context (H13, H15, H21) ----
+    // ---- input and before_agent_start: intents and named skills (H10, H22) and the session's context (H13, H15, H21) ----
 
     pi.on('input', async (event: PiInputEvent, ctx: PiContext): Promise<undefined> => {
       try {
@@ -221,7 +220,7 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
           ...pipe(sid, lc),
           routePrompt: async () => {
             if (text === '') return undefined
-            routed = host.route(sid, text, lc)
+            routed = host.route(sid, text)
             return { route: routed.route, deferred: true, ...(routed.text !== undefined ? { text: routed.text } : {}) }
           },
           readOnly: () => false,
@@ -267,8 +266,7 @@ export function createBuracleExtension(data: PiGenerated = emptyGenerated(), ove
 
     const card = (ctx: PiContext, sid: string): string => {
       const health = host.healthFor(sid, ctx.cwd)
-      const policy = { ...data.routing, strictness: liveOrDefaults().config.routing.strictness }
-      return deps.policy.capabilityCard({ policy, mcp: data.mcp.filter(s => !mcpUnavailable(health[s.id])), plugins: [], harness: H })
+      return deps.policy.capabilityCard({ mcp: data.mcp.filter(s => !mcpUnavailable(health[s.id])), plugins: [], harness: H })
     }
 
     const openSession = (sid: string, ctx: PiContext, source: string): Promise<void> => host.openSession(sid, ctx, source, {

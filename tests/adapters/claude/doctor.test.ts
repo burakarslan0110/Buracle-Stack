@@ -326,12 +326,11 @@ describe('permission mode, code indexes and the prompt router', () => {
     })
   })
 
-  test('router: the canonical category triggers are loaded; skills load from an exact invocation only', () => {
+  test('router: every skill loads from an exact invocation only', () => {
     const withCanonical = (dir: string): AdapterContext => ({ repoRoot: REPO, config: defaultConfig(), paths, buracleBin: paths.shimPath(), canonical: loadCanonicalSync(dir) })
     const found = routerFinding(withCanonical(join(REPO, 'canonical')))
     expect(found.level).toBe('ok')
-    expect(found.detail).toMatch(/^\d+ MCP categories with triggers; skills load from an exact invocation only$/)
-    expect(routerFinding(withCanonical(join(import.meta.dir, 'fixtures', 'canonical-mini')))).toMatchObject({ level: 'warn', detail: expect.stringContaining('skill-triggers.yaml was not loaded') })
+    expect(found.detail).toMatch(/^\d+ skills; each loads from an exact invocation only$/)
     expect(routerFinding(ctx())).toMatchObject({ level: 'warn', detail: expect.stringContaining('could not be loaded') })
   })
 })

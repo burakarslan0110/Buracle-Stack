@@ -10,7 +10,6 @@ import {
 import { loadConfigSync } from '../engine/config'
 import { realPath } from '../engine/fsx'
 import { git, mergeBase, porcelain, repoFacts } from './gitx'
-import { BUDGET_HANDBACK, budgetView, updateTally } from './plan-budget'
 import { readPlanFile } from './plan-file'
 import { reviewScope } from './review-scope'
 import type { ResolvedSession } from './session-store'
@@ -191,17 +190,12 @@ export async function planReview(action: string | undefined, o: { role?: string,
     const replaced = reviewOf(state, role)
     const next = updateState(s.harness, s.sessionId, st => (st.plan?.path === p.path ? reviewStarted(st, { role, ...how }, ctx.now) : st))
     const rec = reviewOf(next, role)
-    updateTally(p.path, ctx.now, next, t => ({ ...t, reviews: t.reviews + 1 }))
-    const pr = readPlanFile(p.path)
-    const v = budgetView(p.path, p.type, pr.ok ? pr.info : undefined, next, ctx.now)
-    const warnings = v.used.reviews > v.limits.reviews
-      ? [`budget: review launch ${v.used.reviews} is past the ${v.limits.reviews} of a ${v.size} run; a further review is only for a fix that added a code path, otherwise ${BUDGET_HANDBACK}`]
-      : []
+    const warnings: string[] = []
     if (o.also !== true && replaced?.state === 'running' && replaced.handle !== undefined && replaced.handle !== rec?.handle) {
       warnings.push(`this replaces ${reviewLabel(replaced)}, which was still running: when both run side by side, start the second one with --also so that neither report gets lost`)
     }
-    return ok({ ok: true, review: rec !== undefined ? recordView(rec) : null, reviews: { used: v.used.reviews, limit: v.limits.reviews } }, [
-      `Recorded: ${rec !== undefined ? reviewLabel(rec) : REVIEW_AGENT_OF[role]} is running (review launch ${v.used.reviews} of ${v.limits.reviews}, ${v.size} run).`,
+    return ok({ ok: true, review: rec !== undefined ? recordView(rec) : null }, [
+      `Recorded: ${rec !== undefined ? reviewLabel(rec) : REVIEW_AGENT_OF[role]} is running.`,
       `After a compaction, collect its report instead of launching it again; after triage run 'buracle plan review done --role ${role} --verdict <verdict>'.`,
     ], warnings)
   }

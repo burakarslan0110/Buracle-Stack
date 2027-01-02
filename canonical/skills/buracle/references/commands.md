@@ -129,7 +129,7 @@ buracle lsp check [<id>…] [--json]
 
 ## plan
 
-Plan contract and state machine (init, capture, validate, register, prepare-native, status, budget, set, pause, resume, complete, approve-result, verify, review, audit, notes)
+Plan contract and state machine (init, capture, validate, register, prepare-native, status, full-check, set, pause, resume, complete, approve-result, verify, review, audit, notes)
 
 ```text
 buracle plan <subcommand> [args…] [--json]
@@ -137,13 +137,12 @@ buracle plan <subcommand> [args…] [--json]
 
 ## flow
 
-Record the progress of a running workflow (start, phase, step, budget, end)
+Record the progress of a running workflow (start, phase, step, end)
 
 ```text
 buracle flow start <workflow> [--title "<t>"] [--json]
 buracle flow phase <phase> [--note "<text>"] [--json]
 buracle flow step "<text>" [--done <n>] [--total <m>] [--json]
-buracle flow budget [--review | --fix-round | --long-run | --grant] [--json]
 buracle flow end [--outcome done|failed|cancelled] [--json]
 ```
 
@@ -198,7 +197,7 @@ buracle skills <subcommand> [--json]
 
 ## rules
 
-Lint rules (size budget, references, routing list)
+Lint rules (size budget, references, tool list)
 
 ```text
 buracle rules lint [<rules-dir>] [--strict] [--json]

@@ -30,7 +30,7 @@ Terminal olmadan `buracle install` yalnızca `--yes` ile uygular. Kurulum betiğ
 | `buracle update --check` | Her parçayı en yeni sürümüyle karşılaştırır. Bekleyen güncelleme sayısını durum satırı gösterir |
 | `buracle update` | Yenilikleri adım adım uygular, Buracle Stack'in kendisi değiştiyse yeniden kurar |
 
-`buracle config`, `~/.buracle/config.yaml` dosyasını okuyup yazar. Harness'ların ayar dosyalarına yazılan anahtarlar (`permissions.*`, `agents.teams`, `harnesses.*`, `routing.strictness`, `mcp.off.*`) harness'a bir sonraki `buracle install` ile ulaşır. Korumaları, onayları ve incelemeleri bir ajan değiştiremez, bu `config set` komutlarını kendin çalıştırırsın. Güncelleme türleri [Güncelleme ve onarım](update.md#güncelleme) sayfasında.
+`buracle config`, `~/.buracle/config.yaml` dosyasını okuyup yazar. Harness'ların ayar dosyalarına yazılan anahtarlar (`permissions.*`, `agents.teams`, `harnesses.*`, `mcp.off.*`) harness'a bir sonraki `buracle install` ile ulaşır. Korumaları, onayları ve incelemeleri bir ajan değiştiremez, bu `config set` komutlarını kendin çalıştırırsın. Güncelleme türleri [Güncelleme ve onarım](update.md#güncelleme) sayfasında.
 
 ## Bir şeyler ters gittiğinde
 
@@ -107,10 +107,9 @@ Ajanların ve hook'ların kullandığı başka komutlar da var: `plan`, `flow`, 
 
 | Örnek | Sonuç |
 |---|---|
-| `buracle plan status` | Bağlı plan, aşaması ve görevleri, ayrıca [çalışma bütçesinin](workflows.md#çalışma-boyutu-ve-bütçe) `Budget:`, `Phases:` ve `Tree:` satırları |
-| `buracle plan budget` | Çalışmanın, boyutunun sınırlarına karşı ne kadar harcadığı ve son tüm kontrol turundan bu yana ağacın değişip değişmediği |
-| `buracle plan set size large` | Bağlı plana `large` boyutunu ve onun bütçesini verir. Ajan çalıştırdığında komut senin onayını bekler |
-| `buracle flow budget` | Bir `/bugfix` çalışmasının [kendi bütçesinden](workflows.md#bugfix-bütçesi) ne kadar harcadığı |
+| `buracle plan status` | Bağlı plan, aşaması ve görevleri, ayrıca `Tree:` satırı: tüm kontrollerin son çalışmasından bu yana kodun değişip değişmediği |
+| `buracle plan full-check` | Tüm kontrollerin az önce çalıştığını ve kanıtladıkları ağacı kaydeder |
+| `buracle plan pause --for background --reason "CI run"` | Çalışmanın [turun dışındaki bir işi beklediğini](workflows.md#bir-işi-beklemek) kaydeder |
 | `buracle plan audit` | Planda listelenen dosyaları diff ile karşılaştırır. Planlı bir iş eksikse ya da planlanmamış bir değişiklik varsa 2 koduyla çıkar |
 | `buracle lanes brief docs/plan-build/2026-11-18-saved-searches.md` | Bir orkestratördeki ya da başka terminallerdeki işçiler için her bağımsız kulvara bir özet ([orkestratörler](workflows.md#orkestratörler-ve-birden-çok-terminal)) |
 | `buracle worktree status` | Deponun bütün plan worktree'leri |

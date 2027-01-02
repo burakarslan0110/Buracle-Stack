@@ -1,111 +1,49 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse as parseYaml } from 'yaml'
 import type { CatalogSkill } from '../../../src/core/catalog'
 import { catalogSkills } from '../../../src/core/catalog'
 import type { Harness, ToolCall } from '../../../src/core/events'
 import { HARNESSES } from '../../../src/core/events'
 import { isGuardContinuation } from '../../../src/core/policy/intents'
-import type { RoutingPolicy } from '../../../src/core/policy/routing'
-import { parseRouteRef } from '../../../src/core/policy/routing'
 import type { PromptRoute } from '../../../src/core/policy/skill-router'
-import {
-  ROUTE_HEADER, ROUTE_TEXT_MAX_BYTES, compileTriggers, parseSkillTriggers, routePrompt, routeText, utf8Bytes, validateSkillTriggers,
-} from '../../../src/core/policy/skill-router'
+import { ROUTE_HEADER, ROUTE_TEXT_MAX_BYTES, indexSkills, routePrompt, routeText, utf8Bytes } from '../../../src/core/policy/skill-router'
 import { emptyLedger, ledgerCall, ledgerPrompt, turnAudit } from '../../../src/core/policy/usage'
 import { loadCanonicalSync } from '../../../src/engine/canonical'
 import * as paths from '../../../src/engine/paths'
 
 const CANON = paths.canonicalDir()
-const BUNDLE = loadCanonicalSync(CANON)
-const SKILLS = catalogSkills(BUNDLE.skills)
-const POLICY = BUNDLE.routing
-const T = compileTriggers(SKILLS, POLICY)
-const ALL_SERVERS = Object.keys(BUNDLE.mcp.servers)
+const SKILLS = catalogSkills(loadCanonicalSync(CANON).skills)
+const T = indexSkills(SKILLS)
 const EXPLICIT = SKILLS.filter(s => s.invocation === 'explicit').map(s => s.id)
-const TURKISH = /[ğüşıöçĞÜŞİÖÇ]/
+const NOTHING: PromptRoute = { invoked: [], load: [], candidates: [] }
 
-const route = (text: string, o: Partial<{ harness: Harness, loaded: string[], available: string[], deps: string[] }> = {}): PromptRoute =>
-  routePrompt(text, T, { harness: o.harness ?? 'claude', loaded: o.loaded ?? [], available: o.available ?? ALL_SERVERS, ...(o.deps !== undefined ? { deps: o.deps } : {}) })
+const route = (text: string, o: Partial<{ harness: Harness, loaded: string[] }> = {}): PromptRoute =>
+  routePrompt(text, T, { harness: o.harness ?? 'claude', loaded: o.loaded ?? [] })
 const offered = (r: PromptRoute): string[] => [...r.load, ...r.candidates]
 
-function categoryOf(server: string): string | undefined {
-  return POLICY.categories.find(c => { const r = parseRouteRef(c.prefer[0] ?? ''); return r?.kind === 'mcp' && r.server === server })?.id
-}
-
-interface EvalCase { id: string, prompt: string, tags: string[], expect: Record<string, unknown> }
-function evalCases(): Array<{ skill: string, c: EvalCase }> {
-  const out: Array<{ skill: string, c: EvalCase }> = []
-  for (const id of readdirSync(join(CANON, 'skills')).sort()) {
-    const f = join(CANON, 'skills', id, 'evals', 'cases.json')
-    if (!existsSync(f)) continue
-    for (const c of (JSON.parse(readFileSync(f, 'utf8')) as { cases: EvalCase[] }).cases) out.push({ skill: id, c })
-  }
-  return out
-}
-const EVALS = evalCases()
-
-describe('canonical/skill-triggers.yaml', () => {
-  const raw = parseYaml(readFileSync(join(CANON, 'skill-triggers.yaml'), 'utf8')) as unknown
-
-  test('validates against the canonical tree and loads without warnings', () => {
-    const known = { skills: BUNDLE.skills.map(s => ({ id: s.id, invocation: s.frontmatter['invocation'] as string, userInvocable: s.frontmatter['user-invocable'] !== false })), categories: POLICY.categories.map(c => c.id) }
-    expect(validateSkillTriggers(raw, known)).toEqual([])
-    expect(BUNDLE.warnings).toEqual([])
-    expect(parseSkillTriggers(raw).errors).toEqual([])
-  })
-
-  test('the file holds no skill phrases: a skill loads from an exact invocation only (PRD follow-up 2026-11-06)', () => {
-    expect((raw as Record<string, unknown>)['skills']).toBeUndefined()
-    expect(EXPLICIT.sort()).toEqual(['bugfix', 'dead-code', 'goal-build', 'inspect', 'plan-build', 'requirements', 'share-skill'])
-    for (const s of T.skills) expect({ id: s.id, ask: s.ask, topic: s.topic, not: s.not }).toEqual({ id: s.id, ask: undefined, topic: undefined, not: undefined })
-  })
-
-  test('the loader attaches the category triggers to the routing categories (routing.yaml holds no vocabulary)', () => {
-    expect(POLICY.categories.find(c => c.id === 'library-docs')?.triggers?.deps?.length).toBeGreaterThan(0)
-    const yaml = parseYaml(readFileSync(join(CANON, 'routing.yaml'), 'utf8')) as RoutingPolicy
-    for (const c of yaml.categories) expect(c.triggers).toBeUndefined()
-    expect(readFileSync(join(CANON, 'routing.yaml'), 'utf8')).not.toMatch(TURKISH)
-  })
-
-  test('validation reports unknown ids, bad phrases and topics on explicit skills', () => {
-    const errs = validateSkillTriggers({
-      version: 1, extra: true,
-      skills: { ghost: { ask: ['x'] }, 'plan-build': { ask: { en: ['Use Plan-build'], tr: ['plan-build ile'] }, topic: ['plan'] }, bugfix: { ask: { en: ['re:(unclosed', 'a*b'] } } },
-      categories: { nowhere: { topic: ['x'] }, 'library-docs': { deps: 'api' } },
-    }, { skills: [{ id: 'plan-build', invocation: 'explicit' }, { id: 'bugfix', invocation: 'explicit' }], categories: ['library-docs'] }).join('\n')
-    for (const needle of ['(root).extra: unknown key', 'skills.ghost: no canonical skill', 'lower case', 'skills.plan-build.topic: plan-build is explicit-only', 'invalid regular expression', '* may only end a word', 'skills.bugfix: skill phrase triggers were removed', 'categories.nowhere: no routing category', 'categories.library-docs.deps: expected a list']) {
-      expect(errs).toContain(needle)
-    }
-    expect(parseSkillTriggers(null).errors).toEqual(['(root): expected a mapping with version, categories and domains'])
-  })
+/** Every prompt of the skills' own evals: plain requests in words, positives and near misses. */
+const EVALS: Array<{ skill: string, id: string, prompt: string }> = readdirSync(join(CANON, 'skills')).sort().flatMap(skill => {
+  const f = join(CANON, 'skills', skill, 'evals', 'cases.json')
+  if (!existsSync(f)) return []
+  return (JSON.parse(readFileSync(f, 'utf8')) as { cases: Array<{ id: string, prompt: string }> }).cases.map(c => ({ skill, id: c.id, prompt: c.prompt }))
 })
 
-describe('the skill evals as routing fixtures', () => {
-  test('there are fixtures with positives and near-miss negatives', () => {
+describe('a plain prompt gets no note', () => {
+  test('the skill evals: no prompt in words loads or suggests a skill, and none names a tool or an MCP server', () => {
     expect(EVALS.length).toBeGreaterThanOrEqual(30)
-    expect(EVALS.filter(e => e.c.tags.includes('negative')).length).toBeGreaterThanOrEqual(8)
+    for (const h of HARNESSES) for (const e of EVALS) expect({ h, e, route: route(e.prompt, { harness: h }) }).toEqual({ h, e, route: NOTHING })
   })
 
-  for (const { skill, c } of EVALS) {
-    test(`${skill}/${c.id}: ${c.prompt.slice(0, 60)}`, () => {
-      for (const h of HARNESSES) {
-        const r = route(c.prompt, { harness: h })
-        for (const [probe, want] of Object.entries(c.expect)) {
-          const [kind, rest] = [probe.slice(0, probe.indexOf(':')), probe.slice(probe.indexOf(':') + 1)]
-          const yes = want === true || (typeof want === 'string' && want.startsWith('>='))
-          // Plain prompts never load or suggest a skill and never raise a memory line: the agent decides.
-          if (kind === 'skill' || (kind === 'cmd' && rest.startsWith('buracle '))) expect({ h, probe, offered: offered(r) }).toEqual({ h, probe, offered: [] })
-          else if (kind === 'mcp' && rest === 'buracle-memory') expect({ h, probe, offered: offered(r), memory: 'memory' in r }).toEqual({ h, probe, offered: [], memory: false })
-          else if (kind === 'mcp') {
-            const cat = categoryOf(rest)
-            expect({ h, probe, routed: cat !== undefined && r.categories.includes(cat) }).toEqual({ h, probe, routed: yes })
-          }
-        }
-      }
-    })
-  }
+  test('questions that once named an MCP server get no line on any harness', () => {
+    for (const text of ['Check the official docs for the retry option.', 'What changed in the bun changelog for 1.3?', 'Who calls routePrompt?', 'Open the settings page in the browser and check the console errors.', 'Fix the type errors in src/app.ts', 'What did we decide last time?', 'Sayfayı tarayıcıda aç ve konsol hatalarına bak.']) {
+      for (const h of HARNESSES) expect({ text, h, note: routeText(route(text, { harness: h }), h, { index: T }) }).toEqual({ text, h, note: undefined })
+    }
+  })
+
+  test('the workflows that start on request only', () => {
+    expect([...EXPLICIT].sort()).toEqual(['bugfix', 'dead-code', 'goal-build', 'inspect', 'plan-build', 'requirements', 'share-skill'])
+  })
 })
 
 describe('T1: a request in words loads no workflow; only an exact invocation does', () => {
@@ -175,11 +113,6 @@ describe('T1: a request in words loads no workflow; only an exact invocation doe
     })
   }
 
-  test('explicit-only skills never become candidates through topics', () => {
-    const r = route('How does the router work? Where is the config loaded?')
-    expect(offered(r)).toEqual([])
-    expect(r.categories).toContain('code-search')
-  })
 })
 
 describe('typed skill syntax per harness', () => {
@@ -195,15 +128,15 @@ describe('typed skill syntax per harness', () => {
     expect(route('$plan-build add login', { harness: 'claude' })).toMatchObject({ invoked: [], load: ['plan-build'] })
     expect(route('/plan-build add login', { harness: 'codex' })).toMatchObject({ invoked: [], load: ['plan-build'] })
     expect(route('/buracle:bugfix the crash', { harness: 'omp' })).toMatchObject({ invoked: [], load: ['bugfix'] })
-    expect(routeText(route('/plan-build add login', { harness: 'claude' }), 'claude', POLICY)).toBeUndefined()
+    expect(routeText(route('/plan-build add login', { harness: 'claude' }), 'claude')).toBeUndefined()
   })
 
   test('a bare /<id> names only user-invocable skills (/memory is Claude Code\'s own command)', () => {
-    const t = compileTriggers([
+    const t = indexSkills([
       { id: 'memory', description: 'Memory protocol', userInvocable: false, invocation: 'implicit' },
       { id: 'plan-build', description: 'Spec workflow', userInvocable: true, invocation: 'explicit' },
-    ], { strictness: 'enforce', categories: [] })
-    const r = (text: string, harness: Harness) => routePrompt(text, t, { harness, loaded: [], available: [] })
+    ])
+    const r = (text: string, harness: Harness) => routePrompt(text, t, { harness, loaded: [] })
     expect(r('/memory', 'claude')).toMatchObject({ invoked: [], load: [] })
     expect(r('/buracle:memory', 'claude').invoked).toEqual(['memory'])
     expect(r('<command-name>/memory</command-name>', 'claude').invoked).toEqual([])
@@ -218,23 +151,21 @@ describe('typed skill syntax per harness', () => {
   })
 })
 
-describe('caps, dedupe and availability', () => {
-  test('at most one load, two candidates and two categories', () => {
-    const r = route('Use the research skill and the ab-test skill. Compare zod vs valibot, check the latest release notes, who calls parse, find examples on github, take a screenshot.')
+describe('caps and dedupe', () => {
+  test('at most one load and two candidates', () => {
+    const r = route('$research $ab-test $project-rules $new-skill', { harness: 'claude' })
     expect(r.load.length).toBeLessThanOrEqual(1)
     expect(r.candidates.length).toBeLessThanOrEqual(2)
-    expect(r.categories.length).toBeLessThanOrEqual(2)
   })
 
   test('skills already loaded this session are not offered again', () => {
-    expect(route('Research this: is zod still maintained?', { loaded: ['research'] }).load).toEqual([])
-    expect(offered(route('Is the request npm package still maintained?', { loaded: ['research'] }))).not.toContain('research')
+    expect(route('$research is zod still maintained?', { loaded: ['research'] }).load).toEqual([])
   })
 
   test('a new request for a workflow loaded earlier in the session loads it again (each request starts a run)', () => {
     expect(route('$goal-build the goal is a green lint run', { harness: 'claude', loaded: ['goal-build'] }).load).toEqual(['goal-build'])
     expect(route('/plan-build add an audit log', { harness: 'codex', loaded: ['plan-build'] }).load).toEqual(['plan-build'])
-    expect(routeText(route('$bugfix the parser crashes.', { loaded: ['bugfix', 'research'] }), 'claude', POLICY, { triggers: T })).toContain('The user asked for the bugfix workflow')
+    expect(routeText(route('$bugfix the parser crashes.', { loaded: ['bugfix', 'research'] }), 'claude', { index: T })).toContain('The user asked for the bugfix workflow')
   })
 
   test('H23 holds the second request to a new load of the workflow, through the usage ledger', () => {
@@ -246,132 +177,9 @@ describe('caps, dedupe and availability', () => {
     expect(turnAudit(ledgerCall(l, read)).action).toBe('allow')
   })
 
-  test('categories need their preferred server; a history question raises no memory line', () => {
-    const text = 'Express 5: verify in the docs whether async errors reach the error middleware.'
-    expect(route(text).categories).toContain('library-docs')
-    expect(route(text, { available: ALL_SERVERS.filter(s => s !== 'context7') }).categories).not.toContain('library-docs')
-    expect(route('What did we decide last time about the plan file format?', { available: [] })).toEqual({ invoked: [], load: [], candidates: [], categories: [] })
-  })
-
-  test('type and compile errors call for the lsp server, and only where it is installed (Codex and OpenCode)', () => {
-    for (const text of ['Fix the type errors in src/app.ts', 'Why does this give a compile error?', "What's the type of user in handler.go?", 'src/app.ts dosyasındaki tip hatalarını düzelt']) {
-      expect({ text, routed: route(text).categories.includes('language-server') }).toEqual({ text, routed: true })
-      expect({ text, routed: route(text, { available: ALL_SERVERS.filter(s => s !== 'lsp') }).categories.includes('language-server') }).toEqual({ text, routed: false })
-    }
-    expect(route('Rename the type in the docs').categories).not.toContain('language-server')
-    expect(routeText(route('Fix the type errors in src/app.ts'), 'codex', POLICY)).toContain("- Language server: check an edited Python, TypeScript, Go, Rust, C# or Java file with the lsp server's diagnostics")
-  })
-
   test('a running workflow drives the turn: no candidates beside it', () => {
-    expect(route('/buracle:plan-build compare zod vs valibot for the forms').candidates).toEqual([])
+    expect(route('/buracle:plan-build compare zod vs valibot, then $research').candidates).toEqual([])
   })
-})
-
-describe('project dependencies call for their docs', () => {
-  const deps = ['zod', 'express', 'next', '@tanstack/react-query', 'yaml']
-  test('a dependency named next to an API word', () => {
-    const r = route("How do I configure zod's error map for nested objects?", { deps })
-    expect(r.categories).toContain('library-docs')
-    expect(r.libs).toEqual(['zod'])
-    expect(route('Next.js app router config for redirects', { deps }).libs).toEqual(['next'])
-    expect(route('Use react-query hooks with suspense in the list page', { deps }).libs).toEqual(['@tanstack/react-query'])
-  })
-  test('no API word, an ordinary word or no dependency: nothing', () => {
-    expect(route('zod is great', { deps }).categories).toEqual([])
-    expect(route('What is the next step to configure this?', { deps }).libs).toBeUndefined()
-    expect(route('How do I configure the error map?', { deps: [] }).categories).not.toContain('library-docs')
-  })
-
-  test('library questions in English and Turkish, by the names people use for a dependency (R6-05)', () => {
-    const LIB: Array<[string[], string, string]> = [
-      [['react', 'react-dom', 'next'], 'How does React useEffect cleanup work?', 'react'],
-      [['@tanstack/react-query'], 'What options does tanstack query useQuery take for staleTime?', '@tanstack/react-query'],
-      [['@tanstack/react-query'], 'Does react query refetch on window focus by default?', '@tanstack/react-query'],
-      [['tailwindcss'], 'tailwind v4 config dosyasında dark mode nasıl açılır', 'tailwindcss'],
-      [['@prisma/client'], 'Prisma ile soft delete nasıl yapılır?', '@prisma/client'],
-      [['fastapi', 'pydantic', 'sqlalchemy'], "pydantic v2'de field validator nasıl yazılır?", 'pydantic'],
-      [['fastapi', 'pydantic', 'sqlalchemy'], 'sqlalchemy 2.0 select syntax for joins', 'sqlalchemy'],
-      [['react'], "React'te useEffect cleanup nasıl çalışır?", 'react'],
-      [['github.com/gin-gonic/gin'], 'gin middleware for request ids', 'github.com/gin-gonic/gin'],
-      [['github.com/go-chi/chi/v5', 'github.com/redis/go-redis/v9'], 'How do I set a timeout on the redis client?', 'github.com/redis/go-redis/v9'],
-      [['laravel/framework'], 'How does Laravel queue retry work?', 'laravel/framework'],
-    ]
-    for (const [d, text, lib] of LIB) {
-      const r = route(text, { deps: d })
-      expect({ text, first: r.categories[0], libs: r.libs }).toEqual({ text, first: 'library-docs', libs: [lib] })
-    }
-    expect(route('How do I create a refund with the Stripe SDK?', { deps: [] }).categories).toContain('library-docs')
-  })
-
-  test('a library named as the subject of a how-does-it-work question gets the docs line first; local code keeps semble', () => {
-    expect(route('How does React useEffect cleanup work?', { deps: ['react'] }).categories).toEqual(['library-docs', 'code-search'])
-    expect(route('How does our auth middleware work?', { deps: ['react'] }).categories).toEqual(['code-search'])
-  })
-
-  test('one dependency per mention: the longer spelling, then the one named in full', () => {
-    expect(route('Does react query refetch on window focus by default?', { deps: ['react', '@tanstack/react-query'] }).libs).toEqual(['@tanstack/react-query'])
-    expect(route('How do I set up prisma migrations for a new table?', { deps: ['prisma', '@prisma/client', 'zod'] }).libs).toEqual(['prisma'])
-    expect(route('How do I use react with zod?', { deps: ['react', '@tanstack/react-query', 'zod'] }).libs).toEqual(['react', 'zod'])
-  })
-
-  test('ordinary words never stand for a dependency (Go path segments, scopes, short names)', () => {
-    const d = ['golang.org/x/sync', 'github.com/pkg/errors', 'golang.org/x/net', '@types/node', 'symfony/console']
-    for (const text of ['How do I handle the errors in the sync code?', 'What does the net config option do?', 'How do I configure the types here?', 'How does the console output work?']) {
-      expect({ text, libs: route(text, { deps: d }).libs }).toEqual({ text, libs: undefined })
-    }
-  })
-})
-
-describe('trigger words in everyday coding prompts (R6-08)', () => {
-  type Want = { skill?: string, category?: string }
-  const check = (text: string, w: Want, yes: boolean): void => {
-    const r = route(text, { deps: ['react', 'zod'] })
-    if (w.skill !== undefined) expect({ text, offered: offered(r).includes(w.skill) }).toEqual({ text, offered: yes })
-    if (w.category !== undefined) expect({ text, routed: r.categories.includes(w.category) }).toEqual({ text, routed: yes })
-  }
-  const NOISE: Array<[string, Want]> = [
-    ['the assertion fails: actual vs expected differ by one', { skill: 'research' }],
-    ['follow best practices when writing the tests', { skill: 'research' }],
-    ['check that the handler really calls the API', { skill: 'ab-test' }],
-    ['show the before/after diff of the refactor', { skill: 'ab-test' }],
-    ['Do a before and after comparison of the bundle size.', { skill: 'ab-test' }],
-    ['webhook tetikleniyor mu kontrol et', { skill: 'ab-test' }],
-    ['add a usage limit to the free plan API', { skill: 'buracle' }],
-    ['add a weekly limit to free accounts', { skill: 'buracle' }],
-    ['kullanım limiti ekle', { skill: 'buracle' }],
-    ['5 saatlik bir önbellek süresi ekle', { skill: 'buracle' }],
-    ['the plan status endpoint returns 500', { skill: 'buracle' }],
-    ['add a review scope option to the CLI', { skill: 'buracle' }],
-    ['add a section in the docs about the new flag', { category: 'library-docs' }],
-    ['fix the broken link in the docs folder', { category: 'library-docs' }],
-    ['check the docs folder for broken links', { category: 'library-docs' }],
-    ['check the docs/ directory for broken links', { category: 'library-docs' }],
-    ['Build a client SDK for our public API.', { category: 'library-docs' }],
-    ['add the fix to the changelog', { category: 'web-search' }],
-    ['this is a known issue in our parser, work around it', { category: 'web-search' }],
-    ['this code runs in the browser, not in node', { category: 'browser' }],
-    ['bu kod tarayıcıda çalışıyor, node tarafında değil', { category: 'browser' }],
-  ]
-  for (const [text, w] of NOISE) test(`no ${w.skill ?? w.category}: ${text}`, () => check(text, w, false))
-
-  const STILL: Array<[string, Want]> = [
-    ['What are the best practices for error handling in Go?', { skill: 'research' }],
-    ['Is mocking fetch in unit tests a best practice?', { skill: 'research' }],
-    ['How do I add a webhook with the OpenAI Python SDK?', { category: 'library-docs' }],
-    ['Should we use zod vs valibot for the forms?', { skill: 'research' }],
-    ['Does the agent really call context7 after the skill change?', { skill: 'ab-test' }],
-    ['Do a before/after comparison of the memory skill description.', { skill: 'ab-test' }],
-    ['How close am I to my weekly limit?', { skill: 'buracle' }],
-    ['What is the plan status?', { skill: 'buracle' }],
-    ['Kullanım limitim ne durumda?', { skill: 'buracle' }],
-    ['Check the official docs for the retry option.', { category: 'library-docs' }],
-    ['Look it up in the docs before you change the config.', { category: 'library-docs' }],
-    ['What changed in the bun changelog for 1.3?', { category: 'web-search' }],
-    ['Is this a known issue in bun 1.2?', { category: 'web-search' }],
-    ['Open the settings page in the browser and check the console errors.', { category: 'browser' }],
-    ['Sayfayı tarayıcıda aç ve konsol hatalarına bak.', { category: 'browser' }],
-  ]
-  for (const [text, w] of STILL) test(`${w.skill !== undefined ? 'no skill phrase routing' : 'still'} ${w.skill ?? w.category}: ${text}`, () => check(text, w, w.skill === undefined))
 })
 
 describe('text the user did not write is never routed', () => {
@@ -393,81 +201,50 @@ describe('text the user did not write is never routed', () => {
 })
 
 describe('routeText', () => {
-  const r = (p: Partial<PromptRoute>): PromptRoute => ({ invoked: [], load: [], candidates: [], categories: [], ...p })
+  const r = (p: Partial<PromptRoute>): PromptRoute => ({ ...NOTHING, ...p })
 
-  test('T3: nothing matched, no text', () => {
-    expect(routeText(r({}), 'claude', POLICY)).toBeUndefined()
-    expect(routeText(route('Refactor the parser to use a switch.'), 'codex', POLICY, { triggers: T })).toBeUndefined()
+  test('nothing named, no text', () => {
+    expect(routeText(r({}), 'claude')).toBeUndefined()
+    expect(routeText(route('Refactor the parser to use a switch.'), 'codex', { index: T })).toBeUndefined()
   })
 
-  test('T1 load instructions per harness', () => {
+  test('load instructions per harness', () => {
     const spec = r({ load: ['plan-build'] })
-    expect(routeText(spec, 'claude', POLICY, { triggers: T, skillFile: id => `/plugins/buracle/skills/${id}/SKILL.md` })).toContain('read /plugins/buracle/skills/plan-build/SKILL.md')
-    expect(routeText(r({ load: ['research'] }), 'claude', POLICY, { triggers: T })).toContain('Skill tool, buracle:research')
-    expect(routeText(spec, 'codex', POLICY, { triggers: T })).toContain('read ~/.agents/skills/plan-build/SKILL.md')
-    expect(routeText(spec, 'opencode', POLICY, { triggers: T })).toContain('skill tool, plan-build')
-    expect(routeText(spec, 'omp', POLICY, { triggers: T })).toContain('read skill://plan-build')
-    expect(routeText(spec, 'claude', POLICY, { triggers: T })).toContain('the plan-build workflow: load it before any other step')
+    expect(routeText(spec, 'claude', { index: T, skillFile: id => `/plugins/buracle/skills/${id}/SKILL.md` })).toContain('read /plugins/buracle/skills/plan-build/SKILL.md')
+    expect(routeText(r({ load: ['research'] }), 'claude', { index: T })).toContain('Skill tool, buracle:research')
+    expect(routeText(spec, 'codex', { index: T })).toContain('read ~/.agents/skills/plan-build/SKILL.md')
+    expect(routeText(spec, 'opencode', { index: T })).toContain('skill tool, plan-build')
+    expect(routeText(spec, 'omp', { index: T })).toContain('read skill://plan-build')
+    expect(routeText(spec, 'claude', { index: T })).toContain('the plan-build workflow: load it before any other step')
   })
 
-  test('T2 uses the forced-evaluation commitment and the short descriptions', () => {
-    const text = routeText(r({ candidates: ['research', 'ab-test'] }), 'claude', POLICY, { triggers: T }) ?? ''
+  test('other skills the user named come with their short descriptions', () => {
+    const text = routeText(r({ candidates: ['research', 'ab-test'] }), 'claude', { index: T }) ?? ''
     expect(text.startsWith(ROUTE_HEADER)).toBe(true)
-    expect(text).toContain('Decide YES or NO for each')
-    expect(text).toContain('load every YES (Skill tool, buracle:<id>) before any other tool')
-    expect(text).toContain(`research (${SKILLS.find(s => s.id === 'research')?.short})`)
+    expect(text).toContain(`- The user also named research (${SKILLS.find(s => s.id === 'research')?.short})`)
   })
 
-  test('category lines', () => {
-    const lib = routeText(r({ categories: ['library-docs', 'code-structure'], libs: ['zod'] }), 'codex', POLICY) ?? ''
-    expect(lib).toContain('- Library docs (zod): resolve the library with context7')
-    expect(lib).toContain('- Code structure: ask codegraph')
-  })
-
-  test('stays within 600 bytes, English and deterministic for every fixture on every harness', () => {
-    for (const h of HARNESSES) {
-      for (const { c } of EVALS) {
-        const a = routeText(route(c.prompt, { harness: h }), h, POLICY, { triggers: T })
-        if (a === undefined) continue
-        expect(utf8Bytes(a)).toBeLessThanOrEqual(ROUTE_TEXT_MAX_BYTES)
-        expect(a).not.toMatch(TURKISH)
-        expect(routeText(route(c.prompt, { harness: h }), h, POLICY, { triggers: T })).toBe(a)
-      }
-    }
-  })
-
-  test('a skill the harness attached to the prompt: the T1 line says so, within the same budget', () => {
-    const full = r({ load: ['research'], candidates: ['ab-test', 'project-rules'], categories: ['library-docs', 'web-search'], libs: ['zod'] })
-    const text = routeText(full, 'opencode', POLICY, { triggers: T, attached: ['research'] }) ?? ''
+  test('a skill the harness attached to the prompt: the line says so', () => {
+    const text = routeText(r({ load: ['research'], candidates: ['ab-test', 'project-rules'] }), 'opencode', { index: T, attached: ['research'] }) ?? ''
     expect(text).toContain('- The user asked for the research skill: its skill is attached to this message; follow it, and treat the rest of the prompt as its input.')
     expect(text).not.toContain('load it before any other step')
     expect(utf8Bytes(text)).toBeLessThanOrEqual(ROUTE_TEXT_MAX_BYTES)
-    expect(routeText(r({ load: ['plan-build'] }), 'opencode', POLICY, { triggers: T, attached: ['plan-build'] })).toContain('the plan-build workflow: its skill is attached')
+    expect(routeText(r({ load: ['plan-build'] }), 'opencode', { index: T, attached: ['plan-build'] })).toContain('the plan-build workflow: its skill is attached')
   })
 
-  test('the budget drops lower-priority lines, never the load instruction', () => {
-    const full = r({ load: ['plan-build'], candidates: ['research', 'ab-test'], categories: ['library-docs', 'code-structure'], libs: ['zod', 'express', 'next'] })
-    const text = routeText(full, 'claude', POLICY, { triggers: T, skillFile: id => `/Users/someone/.claude/plugins/marketplaces/buracle/harness/claude/skills/${id}/SKILL.md` }) ?? ''
+  test('the size limit drops the other named skills, never the load instruction', () => {
+    const text = routeText(r({ load: ['plan-build'], candidates: ['research', 'ab-test'] }), 'claude', { index: T, skillFile: id => `/${'x'.repeat(400)}/${id}/SKILL.md` }) ?? ''
     expect(text).toContain('the plan-build workflow')
-    expect(utf8Bytes(text)).toBeLessThanOrEqual(ROUTE_TEXT_MAX_BYTES)
+    expect(text).not.toContain('also named')
   })
 })
 
-describe('compileTriggers', () => {
+describe('indexSkills', () => {
   test('tolerates odd input and never throws', () => {
-    const bad: CatalogSkill[] = [{ id: 'x', description: '', userInvocable: true, triggers: { ask: ['re:(', ''], topic: ['ok'] } }, { id: 'Bad Id', description: '', userInvocable: true }]
-    const t = compileTriggers(bad, { strictness: 'enforce', categories: [] })
+    const bad: CatalogSkill[] = [{ id: 'x', description: '', userInvocable: true }, { id: 'Bad Id', description: '', userInvocable: true }]
+    const t = indexSkills(bad)
     expect(t.skills.map(s => s.id)).toEqual(['x'])
-    expect(routePrompt('ok then', t, { harness: 'claude', loaded: [], available: [] }).candidates).toEqual([])
-    expect(routePrompt(undefined as unknown as string, t, { harness: 'claude', loaded: [], available: [] }).load).toEqual([])
-  })
-
-  test('routes fast enough to run on every prompt', () => {
-    const prompts = [...EVALS.map(e => e.c.prompt), 'x '.repeat(20_000), 'Lorem ipsum dolor sit amet. '.repeat(400)]
-    const start = performance.now()
-    let n = 0
-    for (let i = 0; i < 20; i++) for (const p of prompts) { route(p, { deps: ['zod', 'express', 'react', 'next', 'vitest'] }); n++ }
-    const perPrompt = (performance.now() - start) / n
-    expect(perPrompt).toBeLessThan(5)
+    expect(routePrompt('ok then', t, { harness: 'claude', loaded: [] })).toEqual(NOTHING)
+    expect(routePrompt(undefined as unknown as string, t, { harness: 'claude', loaded: [] }).load).toEqual([])
   })
 })

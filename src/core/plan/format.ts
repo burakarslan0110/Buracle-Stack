@@ -377,20 +377,17 @@ export function planCriteria(markdown: string): PlanCriterion[] {
   return criteriaTable(markdown).criteria
 }
 
-const BUILD_CRITERIA = { min: 3, max: 10 }
-const BUILD_TASKS = { min: 3, max: 12 }
+/** A contract with fewer criteria misses outcomes. Nothing limits how many criteria or tasks a run has. */
+const MIN_CRITERIA = 3
 
 function checkBuildContract(doc: Doc, out: Finding[]): void {
   const rows = criteriaRows(doc)
   const section = doc.sections.find(s => /criteria/i.test(s.text))?.line ?? doc.body
-  if (rows.length < BUILD_CRITERIA.min) out.push(warn('criteria-count', `a build needs at least ${BUILD_CRITERIA.min} acceptance criteria in \`## Acceptance Criteria\` (found ${rows.length})`, section))
-  else if (rows.length > BUILD_CRITERIA.max) out.push(warn('criteria-count', `${rows.length} acceptance criteria: split the goal into separate runs; never merge or drop a real criterion to fit a count`, section))
+  if (rows.length < MIN_CRITERIA) out.push(warn('criteria-count', `a build needs at least ${MIN_CRITERIA} acceptance criteria in \`## Acceptance Criteria\` (found ${rows.length})`, section))
   const oracles = rows.filter(r => r.cells.some(c => /\(oracle\)/i.test(c))).length
   if (rows.length > 0 && oracles !== 1) out.push(warn('oracle-count', `exactly one criterion must be marked (oracle) (found ${oracles})`, rows[0]?.line))
   for (const u of readCriteriaTable(doc).unread) out.push(warn('criteria-row', `this row is not a criterion row; write it as \`| C<n> | … | pass |\` so \`buracle plan verify\` can read its verdict`, u.line - 1))
   if (!doc.lines.some((l, i) => !doc.code[i] && /^\s*\*\*False pass:?\*\*/i.test(l))) out.push(warn('missing-false-pass', 'add a `**False pass:**` line under the criteria table'))
-  if (doc.cards.length < BUILD_TASKS.min) out.push(warn('task-count', `a build plans at least ${BUILD_TASKS.min} tasks (found ${doc.cards.length})`, doc.tasks?.head))
-  else if (doc.cards.length > BUILD_TASKS.max) out.push(warn('task-count', `${doc.cards.length} tasks: split the goal into separate runs`, doc.tasks?.head))
 }
 
 export function validatePlan(markdown: string, opts?: { strict?: boolean }): Finding[] {
@@ -478,9 +475,6 @@ export function validatePlan(markdown: string, opts?: { strict?: boolean }): Fin
 
   if (strict && type === 'Build') {
     checkBuildContract(doc, out)
-  }
-  if (strict && (type === 'Feature' || type === 'Bugfix') && doc.cards.length > 12) {
-    out.push(warn('task-count', `${doc.cards.length} tasks: consider splitting the work into sequential plans`, doc.tasks?.head))
   }
   if (strict && type === 'Bugfix') {
     for (const s of ['Behavior Contract', 'Root Cause']) {

@@ -211,7 +211,7 @@ describe('register.tsx source rules', () => {
     expect(new Set(plain).size).toBe(plain.length)
   })
 
-  test('a session marked BURACLE_ORCHESTRATED=worker opens no consent dialog: the check returns before $.ui.ask', () => {
+  test('a lane worker (BURACLE_ORCHESTRATED=worker, or a lane brief in its session state) opens no consent dialog: the check returns before $.ui.ask', () => {
     const dialog = FILE.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'consentDialog')
     expect(dialog).toBeDefined()
     const inside = nodes(dialog).filter(ts.isCallExpression)
@@ -225,6 +225,10 @@ describe('register.tsx source rules', () => {
     expect(ts.isIfStatement(guard) && guard.thenStatement.getText(FILE)).toBe('return undefined')
     expect(Core.laneWorker({ BURACLE_ORCHESTRATED: 'worker' })).toBe(true)
     expect(Core.laneWorker({ BURACLE_ORCHESTRATED: undefined })).toBe(false)
+    expect((check as ts.CallExpression).arguments[1]?.getText(FILE)).toBe('lane')
+    expect(nodes(dialog).some(n => ts.isVariableDeclaration(n) && n.name.getText(FILE) === 'lane' && n.getText(FILE).includes('loadSessionState'))).toBe(true)
+    expect(Core.laneWorker({ BURACLE_ORCHESTRATED: undefined }, true)).toBe(true)
+    for (const role of ['lead', '0']) expect(Core.laneWorker({ BURACLE_ORCHESTRATED: role }, true)).toBe(false)
   })
 
   test('everything the mod shows is English: no Turkish letters in its strings', () => {

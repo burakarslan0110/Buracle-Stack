@@ -194,24 +194,24 @@ describe('pi extension: session start and before_agent_start', () => {
 describe('pi extension: input (H10, H22)', () => {
   const canonical = loadCanonicalSync(paths.canonicalDir())
   const data = testGenerated({
-    routing: { ...canonical.routing, strictness: 'enforce' }, skills: catalogSkills(canonical.skills),
+    skills: catalogSkills(canonical.skills),
     mcp: catalogMcp(canonical.mcp, 'pi'), mcpIds: Object.keys(canonical.mcp.servers).sort(),
   })
 
   test('the user\'s prompt is routed at input and reaches the model as a message of the next run', () => withSandbox(async sb => {
     const { fp, ctx } = setup(sb, {}, {}, data)
     await fp.emit('session_start', { reason: 'startup' }, ctx)
-    expect(await fp.emit('input', { text: 'search the web for the latest bun release', source: 'interactive' }, ctx)).toBeUndefined()
+    expect(await fp.emit('input', { text: '$plan-build add rate limiting', source: 'interactive' }, ctx)).toBeUndefined()
     const r = await fp.emit('before_agent_start', { messageType: 'user', prompt: 'EXPANDED PROMPT', systemPrompt: 'BASE' }, ctx) as { message?: { customType: string, content: string, display: boolean } }
     expect(r.message?.customType).toBe('buracle.prompt')
     expect(r.message?.display).toBe(false)
-    expect(r.message?.content).toContain('Buracle Stack routing for this prompt')
+    expect(r.message?.content).toContain('Buracle Stack: the skills this prompt asks for')
   }))
 
   test('an input from an extension is not a user prompt', () => withSandbox(async sb => {
     const { fp, ctx } = setup(sb, {}, {}, data)
     await fp.emit('session_start', { reason: 'startup' }, ctx)
-    await fp.emit('input', { text: 'search the web for the latest bun release', source: 'extension' }, ctx)
+    await fp.emit('input', { text: '$plan-build add rate limiting', source: 'extension' }, ctx)
     const r = await fp.emit('before_agent_start', { messageType: 'user', prompt: 'x', systemPrompt: 'BASE' }, ctx) as { message?: unknown }
     expect(r?.message).toBeUndefined()
   }))

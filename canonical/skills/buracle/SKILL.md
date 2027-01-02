@@ -60,6 +60,7 @@ protecting this run, and suggest `buracle doctor`.
 | Move the plan along | `buracle plan set status <S>`, `buracle plan set phase <p>`, `buracle plan set approved true` |
 | Raise the iteration or round counter | `buracle plan set iterations <n>` (Feature, Bugfix) or `buracle plan set rounds <n>` (Build) |
 | You wait for lanes or workers, not for the user | `buracle plan pause --for workers --reason "<which lanes>"`, and `buracle plan resume` when their reports are in |
+| You wait for work outside the turn (CI, a deploy, a long build or download, a job elsewhere) | `buracle plan pause --for background --reason "<what you wait for>"`, then end the turn; when you wake, check the result first (the plan resumes itself). Where nothing wakes the session, the command refuses: wait in the foreground |
 | You need a real decision from the user | `buracle plan pause --kind decision --reason "<question>"`, then ask |
 | The user answered, or said "continue" after a stop | `buracle plan resume` (a bare "continue" answers no open decision or manual step: ask again; it does answer the runaway question, a goal-build hand-back and the model-switch pause) |
 | You launched a reviewer (anywhere: a subagent, a worker, another model), or its report was triaged | `buracle plan review start --role plan\|changes\|goal --handle <id>` (`--also` beside another one of the role), then `buracle plan review done --role <r> --verdict <v>` |
@@ -68,7 +69,7 @@ protecting this run, and suggest `buracle doctor`.
 | All tasks implemented | `buracle plan complete` |
 | The user approved the verified result | `buracle plan approve-result` |
 | Verification passed, with evidence | `buracle plan verify` |
-| What a run has used of its budget | `buracle plan budget` (plan-build, goal-build), `buracle flow budget` (bugfix) |
+| The full checks (suite, types, lint, build) passed | `buracle plan full-check` records the tree they proved; `buracle plan status` says whether it changed since |
 | Abandon the plan in this session | `buracle plan unregister` (the file stays) |
 | Isolated branch for a plan | `buracle worktree detect --json`, else `buracle worktree create <slug> [--prefix plan-build\|goal-build\|bugfix] --json` |
 | A new branch in this checkout instead of a worktree | `buracle worktree branch <slug> [--prefix plan-build\|goal-build\|bugfix] --json` (records its base for the review) |
@@ -103,10 +104,11 @@ VERIFIED plan only: `buracle plan set phase done` runs the same checks as `burac
   decision, a step only the user can do), record it:
   `buracle plan pause --kind decision --reason "<question>"` (`--kind manual` when the user must do
   something by hand). Then ask with your structured-question tool. After the answer, `buracle plan resume`.
-- **Escape hatch:** while a registered plan is not VERIFIED, the stop guard keeps your turn going. The only way out is a pause: `buracle plan pause` (before a real question or a hand-back), or the user asking you to stop, wait or hold on, in any language. Buracle Stack records it only when the whole message is such a word in English or Turkish, so otherwise run `buracle plan pause --kind discussion` yourself. The user's "continue" or `buracle plan resume` ends it. Use it for real waits, never to dodge remaining work.
+- **Escape hatch:** while a registered plan is not VERIFIED, the stop guard keeps your turn going. The only way out is a pause: `buracle plan pause` (before a real question or a hand-back; `--for background --reason "<what>"` while CI, a deploy or a long command runs), or the user asking you to stop, wait or hold on, in any language. Buracle Stack records it only when the whole message is such a word in English or Turkish, so otherwise run `buracle plan pause --kind discussion` yourself. The user's "continue" or `buracle plan resume` ends it. Use it for real waits, never to dodge remaining work.
 - **No routine questions.** In an approved run, never ask "should I continue?" or "should I keep
-  waiting?". No guard rejects them any more, so this is yours to keep: keep working, or wait on the
-  job with your todo tool and your harness's background facilities.
+  waiting?". No guard rejects them any more, so this is yours to keep: keep working, or declare
+  the wait with `buracle plan pause --for background`. Such a wait is no question and no approval, and it never
+  replaces an open decision pause.
 - **Approval belongs to the user.** Run `buracle plan set approved true` only after the user
   approves in answer to the approval question ("approve", "yes", "ok", "lgtm", or the same in their
   language). Outside that question, a bare "ok" is an acknowledgment, not approval.

@@ -38,6 +38,7 @@ export const qwenProfile: HarnessProfile = {
     readOnly: { name: "Qwen Code's plan mode", leave: 'leave plan mode (Shift+Tab)' },
     approval: true,
   },
+  wakesOnWork: true,
   mcp: {
     prefix: 'mcp__',
     separator: '__',

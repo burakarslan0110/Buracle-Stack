@@ -63,7 +63,8 @@ The Buracle Stack Console runs while a harness session is open.
 
 A harness that an orchestrator starts gets the same hooks, skills and memory. What Buracle Stack adds there is knowing that
 the session is orchestrated (`src/core/policy/orchestrator.ts`) and that a prompt the orchestrator typed is not the user's
-(`isWorkWake` in `src/core/policy/intents.ts`).
+(`isWorkWake` in `src/core/policy/intents.ts`). A session whose prompt holds a lane brief is a worker in all three, and
+without an orchestrator (`isLaneBrief`).
 
 | Orchestrator | Marker | Wake messages | Read from |
 | --- | --- | --- | --- |

@@ -24,4 +24,4 @@ paths:
 
 ## Verify
 - Check changed components in a real browser: the frontend rule has the procedure, and the dotnet rule covers the build and tests.
-- Check Blazor and component-library APIs with context7 at the installed version.
+- Not sure of a Blazor or component-library API: look it up for the installed version (context7 has the docs by version).

@@ -62,9 +62,24 @@ export function orchestratedSession(env: Readonly<Record<string, string | undefi
   return orchestration(env)?.by
 }
 
-/** True when the session is marked as a dispatched lane worker (`BURACLE_ORCHESTRATED=worker`). */
-export function laneWorker(env: Readonly<Record<string, string | undefined>>): boolean {
-  return orchestration(env)?.role === 'worker'
+/**
+ * How a session is orchestrated when a prompt may have handed it a lane brief (`lane`, from its session state). A role
+ * the environment names (`worker`, `lead`, or `0` for none) wins over the brief.
+ */
+export function laneOrchestration(env: Readonly<Record<string, string | undefined>>, lane: boolean): Orchestration | undefined {
+  const orch = orchestration(env)
+  return lane && roleOpen(env) ? { by: orch?.by ?? 'marked', role: 'worker' } : orch
+}
+
+/** Whether the environment leaves the role open: no mark, or one that names no role. */
+export function roleOpen(env: Readonly<Record<string, string | undefined>>): boolean {
+  const orch = orchestration(env)
+  return orch !== undefined ? orch.role === 'unknown' : (env[ORCHESTRATED_ENV] ?? '').trim() === ''
+}
+
+/** True when the session is a lane worker: `BURACLE_ORCHESTRATED=worker`, or a lane brief in its prompt (`lane`). */
+export function laneWorker(env: Readonly<Record<string, string | undefined>>, lane = false): boolean {
+  return laneOrchestration(env, lane)?.role === 'worker'
 }
 
 /**
@@ -76,6 +91,24 @@ export function coordinatorLine(role: OrchestratedRole): string {
   return role === 'worker'
     ? `This session is a dispatched worker, so the user cannot answer it here: ${how}.`
     : `This session runs under an orchestrator. If you are a dispatched worker, the user cannot answer you here: ${how}.`
+}
+
+// What every lane brief has (`briefText` in `src/workflow/lane-brief.ts`): its heading, the role sentence and the report.
+const BRIEF_PARTS = [
+  /^# Lane \d+ of \d+: \S+, Tasks? \d+(?:, \d+)*$/m,
+  /^You run one lane of a (?:plan|goal-build contract) for a lead session\./m,
+  /^status: done \| blocked \| no_progress$/m,
+]
+
+/**
+ * True for a prompt that hands over a whole lane brief, whoever sent it: an orchestrator, with its own text around the
+ * brief, or the user in another terminal. Most runners cannot set `BURACLE_ORCHESTRATED=worker` for one worker, so the
+ * brief itself says what the session is.
+ */
+export function isLaneBrief(prompt: string): boolean {
+  if (typeof prompt !== 'string') return false
+  const text = prompt.replace(/\r\n?/g, '\n')
+  return BRIEF_PARTS.every(p => p.test(text))
 }
 
 function endsWithQuestion(message: string): boolean {

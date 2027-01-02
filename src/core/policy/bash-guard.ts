@@ -545,6 +545,19 @@ function downloadRule(name: string, argv: ShellWord[], walk: Walk): string | und
   return selfWords(outs, display(argv), walk) ?? protectedWrite(outs, 'write', display(argv), walk)
 }
 
+/** The files playwright-cli writes: `--filename`, and the name that follows `state-save` and `video-start`. */
+function playwrightRule(argv: ShellWord[], walk: Walk): string | undefined {
+  const args = argv.slice(1)
+  const outs: ShellWord[] = []
+  for (let k = 0; k < args.length; k++) {
+    const w = args[k] as ShellWord
+    const next = args[k + 1]
+    if (w.text.startsWith('--filename=')) outs.push({ text: w.text.slice('--filename='.length), raw: w.raw, quoted: w.quoted, dynamic: w.dynamic })
+    else if (next !== undefined && (w.text === '--filename' || ((w.text === 'state-save' || w.text === 'video-start') && !next.text.startsWith('-')))) { outs.push(next); k++ }
+  }
+  return selfWords(outs, display(argv), walk) ?? protectedWrite(outs, 'write', display(argv), walk)
+}
+
 function findRule(argv: ShellWord[], walk: Walk): string | undefined {
   const base = walk.cwd
   const args = argv.slice(1)
@@ -1257,6 +1270,7 @@ function checkCommand(u: Unwrapped, cmd: SimpleCommand, cx: Cx): string | undefi
     case 'truncate': return truncateRule(argv, cx.walk)
     case 'sed': case 'gsed': return inPlaceRule(name, argv, cx.walk)
     case 'curl': case 'wget': return downloadRule(name, argv, cx.walk)
+    case 'playwright-cli': return playwrightRule(argv, cx.walk)
     case 'find': {
       const r = findRule(argv, cx.walk)
       if (r) return r

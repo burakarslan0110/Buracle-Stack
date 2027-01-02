@@ -1,14 +1,11 @@
-import type { Harness, PreDecision, ToolCall, ToolKind } from '../events'
+import type { Harness } from '../events'
 import { HARNESS_LABEL, harnessProfile, harnessTable, mcpToolName, mcpToolPattern } from '../harness/index'
 import type { CatalogMcp } from '../catalog'
-import type { Triggers } from './skill-router'
 
-export interface RoutingPolicy { strictness: 'enforce'|'nudge'|'off'; categories: RoutingCategory[] }
-export interface RoutingCategory { id: string; intent: string; prefer: string[]; fallback: string[]; deny_builtin: string[]; nudge?: string; reminder?: string; triggers?: Triggers }
 /** `off`: turned off for this harness (Buracle Stack's `mcp.off` or the harness's own setting); never stored in health.json. */
 export type McpHealth = Record<string, 'ok' | 'down' | 'unknown' | 'off'>
 
-/** Whether routing must not send a call to this server: it is down, or it is off. */
+/** Whether the model should not be told of this server: it is down, or it is off. */
 export function mcpUnavailable(state: McpHealth[string] | undefined): boolean {
   return state === 'down' || state === 'off'
 }
@@ -38,26 +35,6 @@ export function mcpHealthOf(raw: unknown, nowMs: number): McpHealth {
   return out
 }
 
-export type RouteRef =
-  | { kind: 'mcp', server: string, tool?: string }
-  | { kind: 'cli', name: string }
-  | { kind: 'builtin', tool: string }
-  | { kind: 'skill', id: string }
-
-const TOOL_KINDS: readonly ToolKind[] = ['bash', 'edit', 'write', 'patch', 'read', 'search', 'web_search', 'web_fetch', 'ask_user', 'plan_exit', 'plan_enter', 'todo', 'agent', 'mcp', 'eval', 'other']
-
-export function parseRouteRef(ref: string): RouteRef | undefined {
-  if (typeof ref !== 'string') return undefined
-  const m = /^(mcp|cli|builtin|skill):([^\s/]+)(?:\/(\S+))?$/.exec(ref.trim())
-  if (!m) return undefined
-  const [, kind, name, tool] = m as unknown as [string, string, string, string | undefined]
-  if (kind === 'mcp') return tool !== undefined ? { kind, server: name, tool } : { kind, server: name }
-  if (tool !== undefined) return undefined
-  if (kind === 'cli') return { kind, name }
-  if (kind === 'skill') return { kind, id: name }
-  return { kind: 'builtin', tool: name }
-}
-
 export { CLAUDE_PLUGIN_NAME } from '../harness/index'
 
 export function harnessMcpToolName(harness: Harness, server: string, tool: string): string {
@@ -71,137 +48,6 @@ export function harnessMcpPattern(harness: Harness, server: string): string {
 const SKILL_HOWTO: Record<Harness, string> = harnessTable(p => p.skills.howto)
 const MCP_SYNTAX: Record<Harness, string> = harnessTable(p => p.mcp.syntax)
 const HIDDEN_NOTE: Record<Harness, string> = harnessTable(p => p.mcp.hiddenNote)
-const BUILTIN_LABEL: Record<string, string> = { web_search: 'built-in web search', web_fetch: 'built-in web fetch' }
-
-function code(s: string): string { return '`' + s + '`' }
-
-interface Choice { ref?: RouteRef; down: string[]; off: string[] }
-
-function choose(cat: RoutingCategory, kind: string, health: McpHealth): Choice {
-  const down: string[] = []
-  const off: string[] = []
-  const refs = [...(Array.isArray(cat.prefer) ? cat.prefer : []), ...(Array.isArray(cat.fallback) ? cat.fallback : [])]
-  for (const raw of refs) {
-    const ref = parseRouteRef(raw)
-    if (!ref) continue
-    if (ref.kind === 'mcp') {
-      const state = health[ref.server]
-      if (mcpUnavailable(state)) {
-        const list = state === 'off' ? off : down
-        if (!list.includes(ref.server)) list.push(ref.server)
-        continue
-      }
-      return { ref, down, off }
-    }
-    if (ref.kind === 'builtin' && ref.tool === kind) return { ref, down, off }
-  }
-  return { down, off }
-}
-
-function mcpTools(cat: RoutingCategory, server: string, harness: Harness): string[] {
-  const names: string[] = []
-  for (const raw of [...(Array.isArray(cat.prefer) ? cat.prefer : []), ...(Array.isArray(cat.fallback) ? cat.fallback : [])]) {
-    const ref = parseRouteRef(raw)
-    if (ref?.kind === 'mcp' && ref.server === server && ref.tool !== undefined) names.push(code(harnessMcpToolName(harness, server, ref.tool)))
-  }
-  return names.slice(0, 2)
-}
-
-function serverLabel(cat: RoutingCategory, ref: Extract<RouteRef, { kind: 'mcp' }>, harness: Harness): string {
-  const tools = mcpTools(cat, ref.server, harness)
-  if (tools.length === 0) return `the ${code(ref.server)} MCP server (${code(harnessMcpPattern(harness, ref.server))})`
-  return tools.join(' then ')
-}
-
-function urlOf(call: ToolCall): string | undefined {
-  const input = call.input !== null && typeof call.input === 'object' ? call.input : {}
-  for (const k of ['url', 'uri', 'path']) {
-    const v = input[k]
-    if (typeof v === 'string' && /^https?:\/\//i.test(v)) return v
-  }
-  return undefined
-}
-
-function needsBuiltinSession(call: ToolCall): boolean {
-  const url = urlOf(call)
-  if (url === undefined) return false
-  const host = /^https?:\/\/([^/?#:]+)/i.exec(url)?.[1]?.toLowerCase() ?? ''
-  return host === 'claude.ai' || host.endsWith('.claude.ai')
-}
-
-export function isDocsUrl(url: string): boolean {
-  const m = /^https?:\/\/([^/?#:]+)(?::\d+)?([^?#]*)/i.exec(typeof url === 'string' ? url.trim() : '')
-  if (!m) return false
-  const host = (m[1] ?? '').toLowerCase().replace(/\.$/, '')
-  const path = (m[2] ?? '').toLowerCase()
-  if (host === 'readthedocs.io' || host === 'readthedocs.org' || host.endsWith('.readthedocs.io') || host.endsWith('.readthedocs.org')) return true
-  if (host.startsWith('docs.')) return true
-  if ((host === 'www.npmjs.com' || host === 'npmjs.com') && path.startsWith('/package/')) return true
-  if (host === 'pypi.org' && path.startsWith('/project/')) return true
-  if (host === 'pkg.go.dev' || host === 'docs.rs') return true
-  return host === 'developer.mozilla.org'
-}
-
-function docsFetchRoute(call: ToolCall, policy: RoutingPolicy, health: McpHealth): PreDecision | undefined {
-  if (call.kind !== 'web_fetch') return undefined
-  const url = urlOf(call)
-  if (url === undefined || !isDocsUrl(url)) return undefined
-  const cat = (Array.isArray(policy.categories) ? policy.categories : []).find(c => c.id === 'library-docs')
-  if (!cat) return undefined
-  const first = (Array.isArray(cat.prefer) ? cat.prefer : []).map(parseRouteRef).find((r): r is Extract<RouteRef, { kind: 'mcp' }> => r?.kind === 'mcp')
-  if (first === undefined || mcpUnavailable(health[first.server])) return undefined
-  const docs = serverLabel(cat, first, call.harness)
-  const fetchCat = policy.categories.find(c => Array.isArray(c.deny_builtin) && c.deny_builtin.includes('web_fetch'))
-  const fallback = fetchCat ? choose(fetchCat, 'web_fetch', health).ref : undefined
-  const builtin = BUILTIN_LABEL['web_fetch'] as string
-  if (policy.strictness === 'enforce' && fallback?.kind === 'mcp') {
-    return { action: 'deny', hook: 'H03', reason: `This page is library documentation: call ${docs} for the docs at the installed version instead of the ${builtin}; if context7 does not know the library, fetch the page with ${serverLabel(fetchCat as RoutingCategory, fallback, call.harness)}.` }
-  }
-  return { action: 'allow', context: [`This page is library documentation: ${docs} answers at the installed version; use the ${builtin} only when context7 does not know the library.`] }
-}
-
-export function routeTool(call: ToolCall, policy: RoutingPolicy, health: McpHealth): PreDecision {
-  if (!policy || policy.strictness === 'off') return { action: 'allow' }
-  if (call.kind === 'bash' || call.kind === 'mcp' || call.kind === 'eval' || call.kind === 'other') return { action: 'allow' }
-  if (call.kind === 'web_fetch' && needsBuiltinSession(call)) return { action: 'allow' }
-  const docsRoute = docsFetchRoute(call, policy, health ?? {})
-  if (docsRoute !== undefined) return docsRoute
-  const cats = (Array.isArray(policy.categories) ? policy.categories : []).filter(c => Array.isArray(c.deny_builtin) && c.deny_builtin.includes(call.kind))
-  if (cats.length === 0) return { action: 'allow' }
-  const builtin = BUILTIN_LABEL[call.kind] ?? `the built-in ${call.kind} tool`
-  const redirects: string[] = []
-  const nudges: string[] = []
-  const notes: string[] = []
-  for (const cat of cats) {
-    const choice = choose(cat, call.kind, health ?? {})
-    if (choice.ref?.kind === 'mcp') {
-      redirects.push(serverLabel(cat, choice.ref, call.harness))
-      if (typeof cat.nudge === 'string' && cat.nudge.trim() !== '') nudges.push(cat.nudge.trim())
-    } else if (choice.down.length > 0 || choice.off.length > 0) {
-      const why = [
-        ...(choice.down.length > 0 ? [`The ${choice.down.map(code).join(', ')} MCP server is down`] : []),
-        ...(choice.off.length > 0 ? [`the ${choice.off.map(code).join(', ')} MCP server is off`] : []),
-      ].join(' and ')
-      notes.push(`${why.charAt(0).toUpperCase()}${why.slice(1)}, so the ${builtin} is allowed as a fallback; mention the fallback in your report.`)
-    }
-  }
-  if (redirects.length === 0) return notes.length > 0 ? { action: 'allow', context: notes } : { action: 'allow' }
-  const docs = libraryDocsHint(policy, call, health ?? {})
-  const target = redirects.join(' or ')
-  if (policy.strictness === 'enforce') {
-    return { action: 'deny', hook: 'H03', reason: `The ${builtin} is disabled while the preferred MCP server is available: call ${target} instead${docs}.` }
-  }
-  return { action: 'allow', context: [`Prefer ${target} over the ${builtin}${docs}.`, ...nudges] }
-}
-
-function libraryDocsHint(policy: RoutingPolicy, call: ToolCall, health: McpHealth): string {
-  if (call.kind !== 'web_search' && call.kind !== 'web_fetch') return ''
-  const cat = (Array.isArray(policy.categories) ? policy.categories : []).find(c => c.id === 'library-docs')
-  if (!cat) return ''
-  const choice = choose(cat, '-', health)
-  if (choice.ref?.kind !== 'mcp') return ''
-  return ` (for library or framework docs, use ${serverLabel(cat, choice.ref, call.harness)} first)`
-}
 
 export const CAPABILITY_CARD_MAX_LINES = 30
 
@@ -237,20 +83,12 @@ function byId<T extends { id: string }>(xs: readonly T[]): T[] {
 }
 
 // The card lists no skills: every harness lists the skills it loaded itself. It keeps the one line on how a skill is started and loaded here.
-export function capabilityCard(input: { policy: RoutingPolicy, mcp: CatalogMcp[], plugins: string[], harness: Harness, lsp?: string[] }): string {
+export function capabilityCard(input: { mcp: CatalogMcp[], plugins: string[], harness: Harness, lsp?: string[] }): string {
   const h = input.harness
   const hiddenNote = HIDDEN_NOTE[h]
   const servers = byId(Array.isArray(input.mcp) ? input.mcp : []).filter(m => !Array.isArray(m.harnesses) || m.harnesses.includes(h))
   const plugins = [...new Set((Array.isArray(input.plugins) ? input.plugins : []).filter(p => typeof p === 'string' && p.trim() !== '').map(p => p.trim().split('@')[0] as string))].sort()
-  const strictness = input.policy?.strictness ?? 'enforce'
-
-  const head = [
-    `Buracle Stack capabilities (${HARNESS_LABEL[h]}). ` + (strictness === 'enforce'
-      ? 'Tool routing is enforced: follow "Tool routing (strict)" in your rules. Buracle Stack names the skills and MCP servers each prompt calls for and holds a few calls until the right tool has run; when it denies a call, use the tool the denial names.'
-      : strictness === 'nudge'
-        ? 'Tool routing is advisory: follow "Tool routing (strict)" in your rules. Buracle Stack names the skills and MCP servers each prompt calls for and adds reminders instead of denying calls.'
-        : 'Tool routing hooks are off; still follow "Tool routing (strict)" in your rules.'),
-  ]
+  const head = [`Buracle Stack capabilities (${HARNESS_LABEL[h]}). Which tool to use is your choice; "Tools" in your rules says what each one is good at.`]
   const mcpHeader = `MCP servers (tools are named ${MCP_SYNTAX[h]}${servers.some(s => !s.critical) ? `; ${hiddenNote}` : ''}):`
   const mcpLines = servers.map(s => `- ${s.id}${!s.critical ? '*' : ''}: ${firstClause(s.description ?? '', 80)}`)
   const skillLine = [`Skills: ${SKILL_HOWTO[h]}.`]
@@ -269,54 +107,4 @@ export function capabilityCard(input: { policy: RoutingPolicy, mcp: CatalogMcp[]
     lines = kept
   }
   return lines.join('\n')
-}
-
-export function validateRoutingPolicy(x: unknown, knownServers?: readonly string[]): string[] {
-  const errors: string[] = []
-  if (x === null || typeof x !== 'object' || Array.isArray(x)) return ['(root): expected a mapping']
-  const p = x as Record<string, unknown>
-  for (const k of Object.keys(p)) if (k !== 'strictness' && k !== 'categories') errors.push(`(root).${k}: unknown key`)
-  if (!['enforce', 'nudge', 'off'].includes(p['strictness'] as string)) errors.push('strictness: expected enforce | nudge | off')
-  const cats = p['categories']
-  if (!Array.isArray(cats)) return [...errors, 'categories: expected a list']
-  const ids = new Set<string>()
-  cats.forEach((c, i) => {
-    const at = `categories[${i}]`
-    if (c === null || typeof c !== 'object' || Array.isArray(c)) { errors.push(`${at}: expected a mapping`); return }
-    const cat = c as Record<string, unknown>
-    for (const k of Object.keys(cat)) if (!['id', 'intent', 'prefer', 'fallback', 'deny_builtin', 'nudge', 'reminder', 'triggers'].includes(k)) errors.push(`${at}.${k}: unknown key`)
-    const reminder = cat['reminder']
-    if (reminder !== undefined && (typeof reminder !== 'string' || reminder.trim() === '' || reminder.length > 200)) errors.push(`${at}.reminder: expected one line of at most 200 characters`)
-    const triggers = cat['triggers']
-    if (triggers !== undefined) {
-      if (triggers === null || typeof triggers !== 'object' || Array.isArray(triggers)) errors.push(`${at}.triggers: expected a mapping of topic, not, deps`)
-      else for (const [k, v] of Object.entries(triggers)) {
-        if (!['topic', 'not', 'deps'].includes(k)) errors.push(`${at}.triggers.${k}: unknown key`)
-        else if (!Array.isArray(v) || !v.every(p => typeof p === 'string' && p.trim() !== '')) errors.push(`${at}.triggers.${k}: expected a list of phrases`)
-      }
-    }
-    const id = cat['id']
-    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id)) errors.push(`${at}.id: expected a kebab-case id`)
-    else if (ids.has(id)) errors.push(`${at}.id: duplicate ${JSON.stringify(id)}`)
-    else ids.add(id)
-    if (typeof cat['intent'] !== 'string' || (cat['intent'] as string).trim() === '') errors.push(`${at}.intent: required string`)
-    for (const key of ['prefer', 'fallback'] as const) {
-      const list = cat[key]
-      if (!Array.isArray(list)) { errors.push(`${at}.${key}: expected a list`); continue }
-      list.forEach((r, j) => {
-        const ref = parseRouteRef(r as string)
-        if (!ref) errors.push(`${at}.${key}[${j}]: expected mcp:<server>[/<tool>], cli:<name>, builtin:<kind> or skill:<id>`)
-        else if (ref.kind === 'mcp' && knownServers && !knownServers.includes(ref.server)) errors.push(`${at}.${key}[${j}]: unknown MCP server ${JSON.stringify(ref.server)}`)
-        else if (ref.kind === 'builtin' && !(TOOL_KINDS as readonly string[]).includes(ref.tool)) errors.push(`${at}.${key}[${j}]: unknown tool kind ${JSON.stringify(ref.tool)}`)
-      })
-    }
-    if (Array.isArray(cat['prefer']) && cat['prefer'].length === 0) errors.push(`${at}.prefer: must name at least one tool`)
-    const deny = cat['deny_builtin']
-    if (!Array.isArray(deny)) errors.push(`${at}.deny_builtin: expected a list`)
-    else deny.forEach((d, j) => {
-      if (!(TOOL_KINDS as readonly string[]).includes(d as string) || d === 'mcp' || d === 'other') errors.push(`${at}.deny_builtin[${j}]: expected a built-in tool kind`)
-    })
-    if (cat['nudge'] !== undefined && (typeof cat['nudge'] !== 'string' || cat['nudge'].trim() === '')) errors.push(`${at}.nudge: expected a non-empty string`)
-  })
-  return errors
 }

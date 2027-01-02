@@ -328,7 +328,7 @@ async function statusCommand($: EngineInterface, S: ModState, args: string): Pro
   const { cfg, buracleHome } = await runtime($, S)
   const info: Core.ModStatusInfo = {
     version: META.buracleVersion, sid: S.sid, interactive: S.interactive,
-    bypass: cfg.permissions.bypass, strictness: cfg.routing.strictness, redact: cfg.guards.redact, band: cfg.workflow.band, commands: [...S.registered],
+    bypass: cfg.permissions.bypass, redact: cfg.guards.redact, band: cfg.workflow.band, commands: [...S.registered],
   }
   // The installed Claude Code version, as Buracle Stack's harness version cache last read it; the mod API has none.
   const versions = buracleHome !== '' ? await $.fs.read(`${buracleHome}/cache/harness-versions.json`).catch(() => undefined) : undefined
@@ -406,7 +406,6 @@ async function refreshBand($: EngineInterface, S: ModState, force = false): Prom
     }
     const planText = state.plan !== undefined ? await readText($, state.plan.path) : undefined
     if (planText !== undefined) files.planText = planText
-    files.roundCap = Core.judgeRoundCap(planText, rt.cfg.plan.size)
     const prev = await read($, BAND)
     const next = Core.bandRefresh(prev, files)
     if (force || Core.bandChanged(prev, next)) await update($, BAND, cur => Core.bandRefresh(cur, files))
@@ -520,11 +519,12 @@ function segmentStyle(s: Core.Segment): { color?: string; dimColor?: boolean; bo
 
 async function consentDialog($: EngineInterface, S: ModState, commands: readonly string[]): Promise<string | undefined> {
   if (commands.length === 0) return undefined
-  // A dispatched worker's pane has nobody to answer a dialog: the PreToolUse hook denies instead, and its reason sends the question to the coordinator.
-  if (Core.laneWorker({ BURACLE_ORCHESTRATED: str(await $.env.get('BURACLE_ORCHESTRATED').catch(() => undefined)) })) return undefined
   const rt = await runtime($, S)
   const sid = await sessionId($, S)
   if (sid === '' || rt.buracleHome === '') return undefined
+  // A lane worker's pane has nobody to answer a dialog: the PreToolUse hook denies instead, and its reason sends the question to the coordinator.
+  const lane = (await loadSessionState($, rt, sid)).lane === true
+  if (Core.laneWorker({ BURACLE_ORCHESTRATED: str(await $.env.get('BURACLE_ORCHESTRATED').catch(() => undefined)) }, lane)) return undefined
   const path = `${rt.buracleHome}/sessions/claude/${sid}/consent.json`
   let state = Core.parseConsent(await readJson($, path))
   const now = await nowMs($)

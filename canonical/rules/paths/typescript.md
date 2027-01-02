@@ -41,4 +41,4 @@ paths:
 - Iterate with a filter (`bun test path/to/file`, `vitest run path -t "name"`). Before finishing, run the typecheck (`tsc --noEmit` or the repo script), the linter (ESLint or Biome per config) and the test suite.
 
 ## Library docs
-- Check framework and library APIs with context7 at the version in the lockfile; they change between majors (React, Next.js, Vite, Prisma, …).
+- Not sure of a framework or library API: look it up for the version in the lockfile (context7 has it); they change between majors (React, Next.js, Vite, Prisma, …).

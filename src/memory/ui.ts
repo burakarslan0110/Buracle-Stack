@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteSync } from '../engine/fsx'
 import { log } from '../engine/log'
@@ -400,6 +400,8 @@ export async function ensureUi(argv: string[] | undefined, opts: { port?: number
   const live = await liveUi()
   if (live !== undefined && (argv === undefined || sameUiBuild(live.health.build, uiBuildId()))) return { url: live.url, started: false }
   if (argv === undefined) return undefined
+  // The user asked for the UI, so a missing home is made here; `--serve` alone never makes one.
+  mkdirSync(paths.stateDir(), { recursive: true })
   const child = Bun.spawn([...argv, 'mem', 'ui', '--serve', ...(opts.port !== undefined ? ['--port', String(opts.port)] : [])], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true, cwd: paths.home(), env: { ...process.env } })
   child.unref()
   const deadline = Date.now() + (opts.waitMs ?? 8_000)

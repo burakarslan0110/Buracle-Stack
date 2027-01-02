@@ -223,10 +223,10 @@ describe('WF-10: review-scope base selection', () => {
   }))
 })
 
-describe('DOC-02: rules lint checks the routing list', () => {
+describe('DOC-02: rules lint checks the tool list', () => {
   test('unknown servers in the table and routed servers missing from it are errors; canonical is clean', () => {
     const data = { servers: new Set(['context7', 'web-search', 'codegraph']), tools: new Set(['rg']), routed: new Set(['web-search', 'codegraph']) }
-    const table = (a: string, b: string) => `# Tool routing\n\n| Need | Use first | Fallback |\n|---|---|---|\n| Docs | \`context7\` | \`${a}\` |\n| Callers | \`${b}\` | \`rg\` plus reading |\n| Memory | \`memory_search\` | \`buracle mem search "<q>"\` |\n`
+    const table = (a: string, b: string) => `# Tools\n\n| Need | Works well | More |\n|---|---|---|\n| Docs | \`context7\` | \`${a}\` |\n| Callers | \`${b}\` | \`rg\` plus reading |\n| Memory | \`memory_search\` | \`buracle mem search "<q>"\` |\n`
     expect(checkRoutingTable('t.md', table('web-search', 'codegraph'), data)).toEqual([])
     const bad = checkRoutingTable('t.md', table('bogus-search', 'nonexistent-graph'), data)
     expect(bad.map(f => f.code).sort()).toEqual(['routing-missing', 'routing-missing', 'routing-unknown', 'routing-unknown'])

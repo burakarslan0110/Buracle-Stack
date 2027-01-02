@@ -1,6 +1,6 @@
 import type { ToolCall } from '../../core/events'
 import { classifyTool } from '../../core/events'
-import { backgroundWait } from '../../core/plan/background'
+import { backgroundWait, liveWork } from '../../core/plan/background'
 import { isUserText } from '../../core/policy/intents'
 import { validateReviewJson } from '../../core/policy/review'
 import { reviewSubjects } from '../../workflow/session-store'
@@ -71,7 +71,7 @@ async function run(d: PipelineDeps, event: string, raw: Record<string, unknown>,
     }
     case 'Stop': {
       const last = str(p['last_assistant_message'])
-      const reason = await stopReason(d, { sid, cwd, now, hookActive: p['stop_hook_active'] === true, backgroundWait: backgroundWait(last, p['background_tasks'], p['crons']), readOnly: p['permission_mode'] === 'plan', spoolTurn: true, ...(last !== undefined ? { lastMessage: last } : {}) })
+      const reason = await stopReason(d, { sid, cwd, now, hookActive: p['stop_hook_active'] === true, backgroundWait: backgroundWait(last, p['background_tasks'], p['crons']), liveWork: liveWork(p['background_tasks'], p['crons']), readOnly: p['permission_mode'] === 'plan', spoolTurn: true, ...(last !== undefined ? { lastMessage: last } : {}) })
       return reason !== undefined ? blockOut(reason) : QUIET
     }
     case 'SubagentStop': return subagentStop(d, p, sid, now)

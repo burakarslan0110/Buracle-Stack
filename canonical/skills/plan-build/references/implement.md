@@ -19,7 +19,7 @@ A wave is the group of tasks the `Waves:` line of `## Approach` names; a plan wi
 For each unticked task:
 
 1. Mark the task in progress in your todo tool and read its card.
-2. Prepare with the routed tools: codegraph for callers of anything shared you will change (they must keep working), context7 for every library call you will write, semble `find_related` for the local pattern to follow.
+2. Prepare: find the callers of anything shared you will change, because they must keep working (codegraph shows them fast); look up each library call you are not sure of (context7); follow the local pattern (semble `find_related` finds it).
 3. **RED**, when the card's `New test:` names a behavior: write that test at the entry point the card names and run only that test. It must fail because the behavior is missing, not because of a typo, an import error or a wrong path. Keep the key failing line. `New test: none`: skip RED and GREEN and produce the evidence the card names instead.
 4. **GREEN.** Write the smallest code that makes it pass. Run the test, then the tests of the modules you touched, nothing wider.
 5. **Prove.** Run the task's `Verify:` command and record its result in `## Evidence`. This row stands for the task from now on; verification does not run it again unless a later change touches the task's files.
@@ -27,7 +27,7 @@ For each unticked task:
 7. **Tick.** Change the task's line to `- [x] Task N done` immediately and complete its item in your todo tool. In a worktree run, commit the task on the worktree branch: `git add <task files>` and `git commit -m "task N: <title>"`. Outside a worktree, commit only if the user asked for commits.
 8. Move to the next task without checking in.
 
-**End of a wave.** After the wave's last task (and the merge of its last lane), run the full checks once: the full test suite, the type check, lint and the build. Run `buracle plan budget --full-check` to count the run. Fix what you broke and re-run only the checks that failed. A check that takes long (a slow end-to-end suite, a release build) does not run here: it runs once, on the final tree, in verification.
+**End of a wave.** After the wave's last task (and the merge of its last lane), run the full checks once: the full test suite, the type check, lint and the build. Run `buracle plan full-check` to record the tree it proved. Fix what you broke and re-run only the checks that failed. A check that takes long (a slow end-to-end suite, a release build) does not run here: it runs once, on the final tree, in verification.
 
 A failure counts as pre-existing only if you reproduce it on the base revision (the base branch, or `HEAD` when your changes are uncommitted) in a throwaway checkout: `git worktree add --detach "${TMPDIR:-/tmp}/base-<slug>" <base>`, run the same command there, then `git worktree remove --force` that path. Record it under `## Deviations` and leave it alone.
 
@@ -45,7 +45,7 @@ Keep the `## Deviations` and `## Inventory` headings in English, as written here
 
 ## I3. Waiting and long commands
 
-Run slow builds and test suites in the background when the harness supports it, and do independent work meanwhile. Poll the job; never ask whether to keep waiting. If a command hangs, stop it, find out why from its output or logs, and retry once with a timeout.
+Run slow builds and test suites in the background when the harness supports it, and do independent work meanwhile. With nothing left to do, wait as SKILL.md, *Waiting for work*, says; never ask whether to keep waiting. If a command hangs, stop it, find out why from its output or logs, and run it again with a timeout.
 
 ## I4. Bugfix plans (type Bugfix)
 
@@ -61,7 +61,7 @@ The task loop applies with these overrides:
 
 1. `buracle plan status --json` must show every task done.
 2. `buracle plan audit --json` compares the tasks' Files with the diff (codes in [verify.md](verify.md) V0). Clear every warning: do the missing work, or add the path to its task's Files with a `## Deviations` line, or leave out a path the user changed and say so. Every `## Inventory` row must name a ticked task or a reason for dropping it.
-3. The last wave's full checks cover this tree while `buracle plan budget` prints `Tree: unchanged since the full-check run`. Otherwise run the checks the later changes touch; verification's final run covers the tree.
+3. The last wave's full checks cover this tree while `buracle plan status` prints `Tree: unchanged since the full-check run`. Otherwise run the checks the later changes touch; verification's final run covers the tree.
 4. `buracle plan complete` (status COMPLETE).
 5. `buracle plan set phase verify`.
 6. Continue in the same run with [verify.md](verify.md) for a Feature plan or [bugfix-verify.md](bugfix-verify.md) for a Bugfix plan.

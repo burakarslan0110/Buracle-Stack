@@ -17,7 +17,6 @@ const TURKISH_WORDS = /\b(?:hafiza|kaydet|dosya|komut|ayar|oturum|devam|lutfen|d
 interface Allowed { why: string, only?: RegExp }
 
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  'canonical/skill-triggers.yaml': { why: "the skill router's trigger phrases" },
   'src/core/policy/intents.ts': { why: 'H10 whole-message control words and the result-review approval' },
   'src/core/policy/consent.ts': { why: 'H20 consent and approval phrases' },
   'src/core/policy/consent-words.ts': { why: 'H20 approval words and the requests that name a gated operation' },

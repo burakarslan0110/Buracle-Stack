@@ -2,15 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { claudeHook, defaultHookDeps } from '../../../src/adapters/claude/hook'
 import type { AdapterContext } from '../../../src/adapters/registry'
 import { FENCE_FAILED } from '../../../src/adapters/shared/pipeline/index'
-import { hookBundle } from '../../../src/cli/hook-data'
 import type { CanonicalBundle } from '../../../src/core/catalog'
 import { defaultConfig } from '../../../src/core/config'
 import * as paths from '../../../src/engine/paths'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
 
 function ctx(): AdapterContext {
-  const routing = hookBundle(paths.repoRoot(), () => { throw new Error('the classic hooks must not load the canonical bundle') }).routing
-  return { repoRoot: paths.repoRoot(), config: defaultConfig(), paths, buracleBin: paths.shimPath(), get canonical(): CanonicalBundle { return { routing } as CanonicalBundle } }
+  return { repoRoot: paths.repoRoot(), config: defaultConfig(), paths, buracleBin: paths.shimPath(), get canonical(): CanonicalBundle { throw new Error('the classic hooks must not read the canonical bundle') } }
 }
 
 function payload(tool: string, input: Record<string, unknown>): string {

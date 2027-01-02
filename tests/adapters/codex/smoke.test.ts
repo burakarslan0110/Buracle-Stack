@@ -415,7 +415,7 @@ function codexSessions(buracleHome: string): string[] {
 const developerTexts = (body: Record<string, any>): string => JSON.stringify((Array.isArray(body['input']) ? body['input'] : []).filter((i: Record<string, unknown>) => i['type'] === 'message'))
 
 describe.skipIf(CODEX === null || CODEX === undefined)('real codex binary end to end (codex exec --strict-config, mock model)', () => {
-  test('gpt-5.5: the config loads strictly; critical MCP tools are top-level on turn 1 and web search is gone; the hooks route the prompt and record the MCP call', () => withSandbox(async ({ root, home, buracleHome }) => {
+  test('gpt-5.5: the config loads strictly; critical MCP tools are top-level on turn 1 and the built-in web search is there; the hooks route the prompt and record the MCP call', () => withSandbox(async ({ root, home, buracleHome }) => {
     const { env, work, mcpLog } = await installEndToEnd(root, home, buracleHome)
     const model = mockModel([{ call: 'memory_search', arguments: { query: 'cache decision' } }])
     try {
@@ -428,7 +428,7 @@ describe.skipIf(CODEX === null || CODEX === undefined)('real codex binary end to
         expect({ ns, top: specs.some(s => s['type'] === 'namespace' && s['name'] === ns) }).toEqual({ ns, top: true })
       }
       expect(specs.some(s => s['name'] === 'mcp__chrome_devtools')).toBe(false)
-      expect(specs.some(s => s['type'] === 'web_search')).toBe(false)
+      expect(specs.some(s => s['type'] === 'web_search')).toBe(true)
       const texts = developerTexts(first)
       expect(texts).toContain('Buracle Stack capabilities (Codex)')
       expect(texts).not.toContain('Earlier work: search memory first')
@@ -456,7 +456,7 @@ describe.skipIf(CODEX === null || CODEX === undefined)('real codex binary end to
     } finally { model.stop() }
   }), 120_000)
 
-  test('gpt-6-sol (code mode): critical MCP tools are top-level namespaces outside `exec`, and the client-side web.run is gone', () => withSandbox(async ({ root, home, buracleHome }) => {
+  test('gpt-6-sol (code mode): critical MCP tools are top-level namespaces outside `exec`, and the client-side web.run is there', () => withSandbox(async ({ root, home, buracleHome }) => {
     const { env, work } = await installEndToEnd(root, home, buracleHome)
     const model = mockModel([{ say: 'ok' }, { say: 'ok' }])
     try {
@@ -467,7 +467,7 @@ describe.skipIf(CODEX === null || CODEX === undefined)('real codex binary end to
       expect(namespaces).toEqual(expect.arrayContaining(['mcp__buracle_memory', 'mcp__codegraph', 'mcp__context7']))
       const exec = JSON.stringify(((extra?.['tools'] ?? []) as Array<Record<string, any>>).find(t => t['name'] === 'functions') ?? {})
       expect(exec).not.toContain('mcp__buracle_memory__memory_search')
-      expect(JSON.stringify(body)).not.toContain('web__run')
+      expect(JSON.stringify(body)).toContain('web__run')
       const control = mockModel([{ say: 'ok' }])
       try {
         expect((await codexExec(env, work, control, ['-c', 'model="gpt-6-sol"', '-c', 'web_search="cached"'], 'hello')).code).toBe(0)

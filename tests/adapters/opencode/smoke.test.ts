@@ -39,6 +39,7 @@ function isolatedEnv(root: string, home: string, buracleHome: string, stubBin: s
     TMPDIR: join(root, 'tmp') + '/',
     BURACLE_HOME: buracleHome,
     OPENCODE_PASSWORD: PASSWORD,
+    BURACLE_NO_AUTOSTART: '1',
     OPENCODE_DISABLE_AUTOUPDATE: '1',
     OPENCODE_DISABLE_MODELS_FETCH: '1',
     TERM: 'xterm-256color',
@@ -256,7 +257,7 @@ describe('opencode smoke (real binary, isolated)', () => {
       await api(server, 'POST', `/api/session/${s2}/prompt`, project, { text: '$research compare bun and node for scripts' })
       const askReq = await requestWith(provider, t => t.includes('compare bun and node for scripts'))
       expect(lastUserText(askReq)).toContain('<skill_content name="research">')
-      expect(systemTexts(askReq).join('\n')).toContain('Buracle Stack routing for this prompt:')
+      expect(systemTexts(askReq).join('\n')).toContain('Buracle Stack: the skills this prompt asks for:')
       expect(readFlow('opencode', s2)?.stack[0]).toMatchObject({ workflow: 'research', source: 'prompt' })
 
       const s4 = await newSession(server, project)

@@ -28,5 +28,5 @@ export function defaultDeps(): PiDeps {
 }
 
 export function emptyGenerated(): PiGenerated {
-  return { v: 1, buracleVersion: '0.0.0', config: defaultConfig(), routing: { strictness: 'enforce', categories: [] }, mcp: [], mcpIds: [], skills: [] }
+  return { v: 1, buracleVersion: '0.0.0', config: defaultConfig(), mcp: [], mcpIds: [], skills: [] }
 }

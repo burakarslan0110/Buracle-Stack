@@ -255,6 +255,6 @@ async function stopHook(d: PipelineDeps, p: Record<string, unknown>, sid: string
     await spool(d, sid, [{ ts: now, ev: 'turn', ...(last !== undefined ? { excerpt: last } : {}) }])
     return stopOut()
   }
-  const why = await stopReason(d, { sid, cwd, now, hookActive: p['continuationActive'] === true, backgroundWait: p['fullyIdle'] === false, readOnly: false, spoolTurn: true, ...(last !== undefined ? { lastMessage: last } : {}) })
+  const why = await stopReason(d, { sid, cwd, now, hookActive: p['continuationActive'] === true, backgroundWait: p['fullyIdle'] === false, liveWork: typeof p['fullyIdle'] === 'boolean' ? !p['fullyIdle'] : undefined, readOnly: false, spoolTurn: true, ...(last !== undefined ? { lastMessage: last } : {}) })
   return why !== undefined ? blockOut(why) : stopOut()
 }

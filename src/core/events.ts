@@ -15,7 +15,12 @@ export interface ToolCall {
 }
 export interface ToolResult extends ToolCall { ok: boolean; output?: string; addedText?: string }
 export type PreDecision = { action: 'allow', context?: string[] } | { action: 'deny', reason: string, hook: HookId }
-export interface StopInput { harness: Harness; sessionId: string; cwd: string; lastMessage?: string; hookActive?: boolean; backgroundWait?: boolean; readOnly?: boolean; subagent?: boolean; now: number }
+export interface StopInput { harness: Harness; sessionId: string; cwd: string; lastMessage?: string; hookActive?: boolean; backgroundWait?: boolean; readOnly?: boolean; subagent?: boolean; now: number
+  /** Whether the harness reports running background work; absent when it reports nothing about it. */
+  liveWork?: boolean
+  /** An orchestrator runs the session and wakes it. */
+  orchestrated?: boolean
+}
 export type StopDecision = { action: 'allow' } | { action: 'block', reason: string, hook: HookId }
 export interface PromptInput { harness: Harness; sessionId: string; cwd: string; text: string; userText?: boolean; now: number }
 

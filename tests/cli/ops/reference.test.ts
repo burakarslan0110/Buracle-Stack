@@ -62,9 +62,9 @@ describe('reference docs', () => {
   test('config.md lists every key with its default and the validator constraints', () => withSandbox(({ root }) => {
     const md = docs(makeRepo(root))['docs/reference/config.md'] as string
     for (const { key } of configLeaves(defaultConfig())) expect(md).toContain(`| \`${key}\` |`)
-    expect(md).toContain('| `routing.strictness` | text: `enforce` · `nudge` · `off` | `enforce` |')
-    expect(md).toContain('| `update.minReleaseAgeDays` | integer, ≥ 0 | `0` |')
-    for (const gone of ['context.warnPct', 'plan.runaway.perPlan', 'plan.worktreeDir', 'memory.ui.port', 'index.minIntervalMin']) expect(md).not.toContain(gone)
+    expect(md).toContain('| `statusline.style` | text: `buracle` · `full` · `compact` | `buracle` |')
+    expect(md).toContain('| `update.minReleaseAgeDays` | integer, ≥ 0 | `3` |')
+    for (const gone of ['routing.', 'plan.size', 'context.warnPct', 'plan.runaway.perPlan', 'plan.worktreeDir', 'memory.ui.port', 'index.minIntervalMin']) expect(md).not.toContain(gone)
     expect(md).toContain('| `permissions.enforce` | boolean (`true`/`false`) | `true` |')
     expect(md).toContain('| `repo` | text | not set (the running checkout) |')
     expect(md).toContain('reach them with the next `buracle install`')
@@ -128,7 +128,7 @@ describe('reference docs', () => {
     expect(md).toContain(`m='<BURACLE_HOME>/runtime/<id>/src/cli/main.ts'`)
     expect(md).toContain('omp plugin uninstall buracle-omp')
     expect(md).toContain('those an older Buracle Stack release wrote included')
-    expect(md).toContain('| `~/.buracle/state/health.json` | MCP server and tool health: the last `buracle doctor` and `buracle update` results, and the servers `buracle mcp run` could not start (down for 10 minutes); routing and the capability card skip servers that are `down`, and those that are off for the harness (`mcp.off.<harness>` or the harness\'s own setting); `off` is never written to this file |')
+    expect(md).toContain('| `~/.buracle/state/health.json` | MCP server and tool health: the last `buracle doctor` and `buracle update` results, and the servers `buracle mcp run` could not start (down for 10 minutes); the capability card skips servers that are `down`, and those that are off for the harness (`mcp.off.<harness>` or the harness\'s own setting); `off` is never written to this file |')
     expect(md).toContain('| An enforced key with another value, or removed (the harnesses\' no-approval mode while `permissions.enforce` is on, and the Claude Code env keys in `~/.claude/settings.json`) | Buracle Stack\'s value is written again')
     expect(md).toContain('| A soft key with another value, or removed | The user\'s value (or removal) is kept and reported as skipped ("kept user value"), not as a conflict')
     const limits = md.slice(md.indexOf('## Host limits'), md.indexOf('## State files'))

@@ -12,8 +12,8 @@ export const usage = `Usage: buracle lanes brief <plan-or-contract> [--tasks <n,
              orchestrator, or the user in another terminal). Open tasks that write a common file
              (their **Files:** lists) or name each other under "Depends on:" share a lane, in task
              order; a task with no **Files:** list stays with the lead. Each brief holds the goal,
-             the inputs, the task cards, the tool routing line, the write set, what not to touch,
-             the budget, the report format (done, blocked or no_progress, with evidence) and the
+             the inputs, the task cards, a hint on tools, the write set, what not to touch,
+             when to stop, the report format (done, blocked or no_progress, with evidence) and the
              base branch. Prints {lanes: [{lane, tasks, writes, brief}], kept, base, outDir}.
              --tasks    only these task numbers
              --base     the local branch the lanes start from and merge back into (default: the
@@ -21,10 +21,11 @@ export const usage = `Usage: buracle lanes brief <plan-or-contract> [--tasks <n,
              --out      the folder for the briefs (default: <git common dir>/buracle/lanes/<slug>/,
                         shared by every worktree and never committed); a lane-<k>.md left there
                         by an earlier run with more lanes is removed
-             --budget   the budget sentence (default: about 60 tool calls)
+             --budget   a limit for the workers, in your words (default: none)
 
-A worker that runs a brief changes no plan state, registers no plan and asks no user: start it with
-BURACLE_ORCHESTRATED=worker where you can, so Buracle Stack enforces that and never holds its turn.
+A worker that runs a brief changes no plan state, registers no plan and asks no user: Buracle
+Stack recognizes the brief in the worker's prompt, enforces that and never holds its turn, under any
+orchestrator or none. BURACLE_ORCHESTRATED=worker in its environment does the same.
 The lead verifies each report, merges the lane branches and ticks the boxes.
 Exit codes: 0 ok · 1 error.`
 

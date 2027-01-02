@@ -102,6 +102,14 @@ tools:
     required: false
     purpose: Go linter the file checks (H04) run in projects with a .golangci config
 
+  - name: playwright-cli
+    kind: cli
+    check: [playwright-cli, --version]
+    version_regex: '(\d+\.\d+\.\d+)'
+    npm: "@playwright/cli"
+    required: false
+    purpose: Drives a browser from the shell (user flows, parallel sessions, Firefox and WebKit)
+
   - name: codegraph
     kind: cli
     check: [codegraph, --version]

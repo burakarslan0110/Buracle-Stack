@@ -1,5 +1,6 @@
 import type { StopDecision, StopInput } from '../events'
 import type { BuracleConfig } from '../config'
+import { harnessProfile } from '../harness/index'
 import type { Finding, PlanStatus, PlanType } from './format'
 import { planOutline } from './format'
 import { objectiveLine, planObjectiveOf, tickedTasks, type PlanObjective } from './objective'
@@ -12,13 +13,20 @@ import { GUARD_MARKERS, RUNAWAY_REASON, VERIFICATION_OFF_REASON, isResultReview,
 export interface SessionState {
   v: 1
   plan?: { path: string; slug: string; status: PlanStatus; type: PlanType; phase: 'plan'|'implement'|'verify'|'done'; registeredAt: number }
-  /** `on: 'workers'` marks a pause that waits for lanes or workers, not for the user: the run's clock goes on. */
-  interaction?: { state: 'running'|'paused'; kind?: 'discussion'|'decision'|'manual'; since: number; reason?: string; answeredAt?: number; on?: 'workers' }
-  guard: { blocksForPlan: number; blocksInChain: number; lastBlockAt?: number; ticked?: number[]; escalated?: 'plan' | 'chain'; readOnlyNoticed?: true; earlyEditNoted?: true }
+  /**
+   * `on` marks a pause that waits for work, not for the user: lanes or workers, or something in the background (CI, a
+   * deploy, a build). `asleep` is set when a turn ended in such a wait, until the session works again.
+   */
+  interaction?: { state: 'running'|'paused'; kind?: 'discussion'|'decision'|'manual'; since: number; reason?: string; answeredAt?: number; on?: WorkWait; asleep?: true }
+  guard: { blocksForPlan: number; blocksInChain: number; lastBlockAt?: number; ticked?: number[]; escalated?: 'plan' | 'chain'; readOnlyNoticed?: true; earlyEditNoted?: true; waitWarned?: true }
   approvals?: { planApprovedAt?: number; resultApprovedAt?: number; switches?: LockedSwitches }
   reviews?: ReviewRecord[]
   native?: NativeBinding
+  /** A prompt handed this session a lane brief: it is a lane's worker. */
+  lane?: true
 }
+
+export type WorkWait = 'workers' | 'background'
 
 export interface LockedSwitches { goalVerification: boolean; changesReview: boolean }
 
@@ -31,15 +39,15 @@ export function goalVerificationOf(state: SessionState, live: boolean | undefine
   return typeof locked === 'boolean' ? locked : live !== false
 }
 
-export const STOP_GUARD_ESCAPE = 'The only way out is a pause: `buracle plan pause` (before a real question or a hand-back), or the user asking you to stop, wait or hold on, in any language. Buracle Stack records it only when the whole message is such a word in English or Turkish, so otherwise run `buracle plan pause --kind discussion` yourself.'
+export const STOP_GUARD_ESCAPE = 'The only way out is a pause: `buracle plan pause` (before a real question or a hand-back; `--for background --reason "<what>"` while CI, a deploy or a long command runs), or the user asking you to stop, wait or hold on, in any language. Buracle Stack records it only when the whole message is such a word in English or Turkish, so otherwise run `buracle plan pause --kind discussion` yourself.'
 
 export type StopWhy = 'disabled' | 'no-plan' | 'finished' | 'paused' | 'awaiting-approval' | 'question' | 'runaway-plan' | 'runaway-chain' | 'blocked' | 'plan-invalid'
-  | 'background-wait' | 'read-only-mode' | 'runaway-escalate' | 'decision-answered'
+  | 'background-wait' | 'read-only-mode' | 'runaway-escalate' | 'decision-answered' | 'wait-idle' | 'wait-foreground'
 
 export const ROUTE_AUDIT_AFTER: readonly StopWhy[] = ['finished', 'no-plan', 'disabled']
 
-export function routeAuditAllowed(why: StopWhy | undefined, strictness: BuracleConfig['routing']['strictness']): boolean {
-  return strictness !== 'off' && why !== undefined && ROUTE_AUDIT_AFTER.includes(why)
+export function routeAuditAllowed(why: StopWhy | undefined): boolean {
+  return why !== undefined && ROUTE_AUDIT_AFTER.includes(why)
 }
 
 export const STOP_REASON_MAX = 1200
@@ -83,11 +91,17 @@ function cleanGuard(state: SessionState): Guard {
   if (g.escalated === 'plan' || g.escalated === 'chain') out.escalated = g.escalated
   if (g.readOnlyNoticed === true) out.readOnlyNoticed = true
   if (g.earlyEditNoted === true) out.earlyEditNoted = true
+  if (g.waitWarned === true) out.waitWarned = true
   return out
 }
 
 function withoutEscalation(g: Guard): Guard {
   const { escalated: _drop, ...rest } = g
+  return rest
+}
+
+function withoutWaitWarning(g: Guard): Guard {
+  const { waitWarned: _drop, ...rest } = g
   return rest
 }
 
@@ -155,7 +169,7 @@ function prepare(state: SessionState, planText: string | undefined): Prepared {
   const done = tickedTasks(outline)
   if (!done.some(n => !seen.has(n))) return prepared
   const ticked = [...new Set([...seen, ...done])].sort((a, b) => a - b).slice(0, TICKED_MAX)
-  prepared.base = { ...base, guard: { ...withoutEscalation(base.guard), blocksForPlan: 0, blocksInChain: 0, ticked } }
+  prepared.base = { ...base, guard: { ...withoutWaitWarning(withoutEscalation(base.guard)), blocksForPlan: 0, blocksInChain: 0, ticked } }
   prepared.progressed = true
   return prepared
 }
@@ -221,6 +235,38 @@ function answered(state: SessionState, prep: Prepared, input: StopInput, cfg: Bu
   return blockWith(base, chain, input, reason, 'H08', 'decision-answered', {}, true)
 }
 
+const WAIT_NAME: Readonly<Record<WorkWait, string>> = { workers: 'its workers', background: 'background work' }
+
+/**
+ * The plan waits for work it named, not for the user. The stop goes through while something will wake the session, and
+ * counts toward no cap. Where nothing can, the turn goes on in the foreground. When the harness lists no running work,
+ * the wait ends with one warning; a wait the agent then declares again goes through, because the work may run where the
+ * harness does not see it.
+ */
+function workWait(state: SessionState, base: SessionState, input: StopInput, on: WorkWait): StopGuardResult {
+  const i = state.interaction as NonNullable<SessionState['interaction']>
+  const asleep = (): StopGuardResult => {
+    const r = allowWith(base, 'background-wait')
+    return { ...r, next: { ...r.next, interaction: { ...i, asleep: true } } }
+  }
+  if (input.readOnly === true || input.orchestrated === true || input.liveWork === true) return asleep()
+  const stuck = on === 'background' && !harnessProfile(input.harness).wakesOnWork
+  if (!stuck && (input.liveWork !== false || base.guard.waitWarned === true)) return asleep()
+  const running: SessionState = { ...base, interaction: { state: 'running', since: input.now } }
+  const chain = chainOf(running, input)
+  const cap = capHit(running, chain)
+  if (cap) return escalation(running, chain, input, cap)
+  const path = (state.plan as NonNullable<SessionState['plan']>).path
+  const what = typeof i.reason === 'string' && i.reason.trim() !== '' ? ` (${i.reason.trim().slice(0, 160)})` : ''
+  if (stuck) {
+    const reason = `${GUARD_MARKERS[0]} the plan ${path} waits for background work${what}, but nothing wakes this session when that work ends, so the wait is over and the plan runs again. Wait for it in the foreground (a command that returns when the work is done), check the result and continue.`
+    return blockWith(running, chain, input, reason, 'H08', 'wait-foreground')
+  }
+  const again = on === 'workers' ? 'If the workers run where this harness does not see them (another terminal)' : 'If the work runs where this harness does not see it (CI, a deploy), start a background command that returns when it is done, or wait for it in the foreground; only when neither is possible'
+  const reason = `${GUARD_MARKERS[0]} no running work: the plan ${path} waited for ${WAIT_NAME[on]}${what}, but nothing runs in this session. Check the result and continue. ${again}, pause again with \`buracle plan pause --for ${on} --reason "<what you wait for>"\` and end the turn.`
+  return blockWith(running, chain, input, reason, 'H08', 'wait-idle', { waitWarned: true })
+}
+
 function h08(state: SessionState, prep: Prepared, input: StopInput, cfg: BuracleConfig['plan']): StopGuardResult {
   const base = prep.base
   if (!cfg || cfg.stopGuard === false) return allowWith(base, 'disabled')
@@ -230,7 +276,7 @@ function h08(state: SessionState, prep: Prepared, input: StopInput, cfg: Buracle
   const i = state.interaction
   if (i?.state === 'paused') {
     if (input.readOnly !== true && i.kind === 'decision' && typeof i.answeredAt === 'number' && !(i.answeredAt < i.since)) return answered(state, prep, input, cfg)
-    return allowWith(base, 'paused')
+    return i.on !== undefined ? workWait(state, base, input, i.on) : allowWith(base, 'paused')
   }
   if (plan.phase === 'plan' && !isApproved(state) && cfg.planApproval !== false && plan.type !== 'Build') return allowWith(base, 'awaiting-approval')
   if (plan.phase === 'plan' && asksUserQuestion(input.lastMessage)) return allowWith(base, 'question')
@@ -289,12 +335,29 @@ export function planValidateVerdict(state: SessionState, planExists: boolean, fi
 
 export function resumePlan(state: SessionState, now: number): SessionState {
   if (state.interaction?.state !== 'paused') return state
-  return { ...state, interaction: { state: 'running', since: now }, guard: { ...withoutNotice(withoutEscalation(cleanGuard(state))), blocksForPlan: 0, blocksInChain: 0 } }
+  return { ...state, interaction: { state: 'running', since: now }, guard: { ...withoutWaitWarning(withoutNotice(withoutEscalation(cleanGuard(state)))), blocksForPlan: 0, blocksInChain: 0 } }
 }
 
-/** The plan is paused until its workers report; the user is asked nothing. */
-export function waitsForWorkers(i: SessionState['interaction']): boolean {
-  return i?.state === 'paused' && i.on === 'workers'
+/** Ends a wait for work. It is no word of the user and no progress, so the stop guard's counters stay as they are. */
+export function resumeWait(state: SessionState, now: number): SessionState {
+  return waitsForWork(state.interaction) ? { ...state, interaction: { state: 'running', since: now } } : state
+}
+
+/** Work that ended woke the session: the wait is over, and a later one may be warned about again. */
+export function wakeFromWait(state: SessionState, now: number): SessionState {
+  return waitsForWork(state.interaction) ? { ...resumeWait(state, now), guard: withoutWaitWarning(cleanGuard(state)) } : state
+}
+
+/** The user wrote while the plan waits for work: what the session does next is for them, not a sign that the work ended. */
+export function userDuringWait(state: SessionState): SessionState {
+  if (!waitsForWork(state.interaction) || state.interaction?.asleep !== true) return state
+  const { asleep: _drop, ...interaction } = state.interaction
+  return { ...state, interaction }
+}
+
+/** The plan is paused until its workers report or background work ends; the user is asked nothing. */
+export function waitsForWork(i: SessionState['interaction']): boolean {
+  return i?.state === 'paused' && i.on !== undefined
 }
 
 export function applyIntent(state: SessionState, intent: Intent, now: number): SessionState {
@@ -304,13 +367,13 @@ export function applyIntent(state: SessionState, intent: Intent, now: number): S
   const paused = state.interaction?.state === 'paused'
   if (intent === 'resume') {
     if (!paused) return state
-    if (waitsForWorkers(state.interaction)) return resumePlan(state, now)
+    if (waitsForWork(state.interaction)) return resumePlan(state, now)
     const kind = state.interaction?.kind
     if (kind === 'decision' && resumableDecision(state.interaction)) return resumePlan(state, now)
     if (kind === 'decision' || kind === 'manual') return state
     return resumePlan(state, now)
   }
-  if (paused && !waitsForWorkers(state.interaction)) return state
+  if (paused && !waitsForWork(state.interaction)) return state
   const reason = intent === 'stop' ? 'the user asked to cancel the task (confirm before discarding anything)' : 'the user asked to stop'
   return { ...state, interaction: { state: 'paused', kind: 'discussion', since: now, reason } }
 }

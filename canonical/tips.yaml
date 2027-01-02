@@ -56,7 +56,7 @@ tips:
   - id: mcp-status
     text: "`buracle mcp status` shows Buracle Stack's shared MCP servers; one backend serves every open session"
   - id: index
-    text: "codegraph and semble index each project in the background, so the agent finds callers without grep loops"
+    text: "codegraph and semble index each project in the background, so the agent can find callers and code by intent fast"
   - id: plan-audit
     text: "`buracle plan audit` compares the diff with the files each task named and flags unplanned changes"
   - id: language

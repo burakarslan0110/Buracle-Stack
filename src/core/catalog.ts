@@ -3,8 +3,6 @@ import { HARNESSES } from './events'
 import type { BuracleConfig } from './config'
 import type { Notice } from './notices'
 import type { Tip } from './tips'
-import type { RoutingPolicy } from './policy/routing'
-import type { SkillTriggerTable, Triggers } from './policy/skill-router'
 import type { StatusLayout } from './status/model'
 
 export type McpTransport = 'stdio' | 'http'
@@ -105,7 +103,7 @@ export type StatuslineCatalog = Partial<Record<Harness, StatusLayout>>
 
 export interface CanonicalFile { path: string; content: string; mode: number }
 export interface RuleDoc { id: string; scope: 'always' | 'paths'; file: string; frontmatter: Record<string, unknown>; body: string }
-export interface SkillDoc { id: string; dir: string; frontmatter: Record<string, unknown>; body: string; files: CanonicalFile[]; triggers?: Triggers }
+export interface SkillDoc { id: string; dir: string; frontmatter: Record<string, unknown>; body: string; files: CanonicalFile[] }
 export interface AgentDoc { id: string; file: string; frontmatter: Record<string, unknown>; body: string }
 
 export interface CanonicalBundle {
@@ -114,12 +112,10 @@ export interface CanonicalBundle {
   mcp: McpCatalog
   tools: ToolsCatalog
   hooks: HooksMatrix
-  routing: RoutingPolicy
   statusline: StatuslineCatalog
   rules: RuleDoc[]
   skills: SkillDoc[]
   agents: AgentDoc[]
-  triggers?: SkillTriggerTable
   notices?: Notice[]
   tips?: Tip[]
   missing: string[]
@@ -133,7 +129,6 @@ export interface CatalogSkill {
   userInvocable: boolean
   short?: string
   invocation?: 'explicit' | 'implicit'
-  triggers?: Triggers
 }
 
 export function catalogMcp(mcp: McpCatalog, harness?: Harness): CatalogMcp[] {
@@ -155,7 +150,6 @@ export function catalogSkills(skills: readonly SkillDoc[]): CatalogSkill[] {
     if (typeof short === 'string' && short.trim() !== '') entry.short = short.trim()
     const inv = s.frontmatter['invocation']
     if (inv === 'explicit' || inv === 'implicit') entry.invocation = inv
-    if (s.triggers !== undefined) entry.triggers = s.triggers
     return entry
   })
 }

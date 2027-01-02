@@ -14,11 +14,11 @@ Buracle Stack keeps one memory for every harness: CortexDB brains under `~/.bura
 - Each session starts with a short text: a fresh handoff, the memory's health line when something is wrong, the project's memories (pinned, core pages, decisions, gotchas, …) and the person's, preferences first. Titles and one-line summaries only; read the content when you need it, never guess from titles.
 - Follow the listed preferences unless the user says otherwise now; the user's current words win over memory.
 - Do a quick memory pass before the main work when the task touches something in the start text, when the user refers to earlier work or asks why something is the way it is (in any language), before a decision that may already have been made, and whenever you are stuck.
-- The pass: `memory_search` with up to three focused keyword queries, then `memory_get` for up to three memories. Then get to work. Skip memory for self-contained edits.
+- The pass: `memory_search` with focused keyword queries, then `memory_get` for the useful hits. Then get to work. Skip memory for self-contained edits.
 
 ## Writing
 
-- Write when a meaningful unit of work ends, not after every step; at most three memories per task unless the user asks for more.
+- Sessions are captured on their own. Write by hand only when the user asks, or when an important decision or finding would be lost otherwise.
 - Worth keeping: decisions with their reasons and the alternatives rejected; non-obvious root causes and gotchas; procedures that took real effort to work out; the user's stated preferences and corrections (kind `preference`: person layer by default, project layer when it holds only in this codebase).
 - A project may carry core pages from an older Buracle Stack (`core-brief`, `core-architecture`, `core-conventions`, `core-commands`, `core-glossary`, `core-progress`). Keep one current with `memory_update` when you learn a fact it holds, and never write a second memory for the same section. Buracle Stack no longer creates or refreshes them.
 - Search before you write. If a memory on the subject exists, correct or extend it with `memory_update` instead of adding a near-duplicate, and take `memory_write`'s `duplicate_suspected` answer seriously. Pass `expected_version` from `memory_get` when you rewrite a memory another session may change.

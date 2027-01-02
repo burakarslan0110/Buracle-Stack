@@ -72,7 +72,7 @@ Where a host lacks something Buracle Stack needs, [`src/adapters/shared/host-lim
 | Record | Harness | What the host lacks | Fallback |
 |---|---|---|---|
 | `codex.consent-dialog` | Codex | A hook cannot ask the user, and `codex exec`, `--yolo` and `-a never` show no approval prompt | The denial tells the agent what to ask |
-| `codex.background-wait` | Codex | Nothing wakes a turn when a background command ends | The stop guard holds the turn |
+| `codex.background-wait` | Codex | Nothing wakes a turn when a background command ends | The agent waits in the foreground, and the stop guard holds the turn unless an orchestrator wakes the session |
 | `codex.quiet-stop-feedback` | Codex | A Stop hook continues a turn only with a block | The stop guard's reason goes in that prompt |
 | `codex.commands-without-turn` | Codex | No custom slash commands | `$memory`, the CLI twins and Codex's `/side` |
 | `codex.live-exec-mask` | Codex | `write_stdin` polls of a running command reach no hook | Every completed shell and MCP result is masked |
@@ -94,7 +94,8 @@ Where a host lacks something Buracle Stack needs, [`src/adapters/shared/host-lim
 | `agy.no-subagent-result` | AGY CLI | A subagent reports later and on its own, so no hook sees its review report (H19) | The review steps check the report themselves |
 | `agy.no-session-end` | AGY CLI | No end-of-conversation event, only a Stop per turn | Every Stop arms the waiting capture, which runs 10 minutes after the last turn |
 | `pi.no-subagents` | Pi | No subagent tool, so no review agents | No agents are installed, H19 is not bound and reviews run in the main session |
-| `pi.no-path-rules` | Pi | No rule scoped to file paths | The `AGENTS.md` block names the rules and H03 hands one over at the first edit of a matching file |
+| `pi.background-wait` | Pi | No background command or subagent, so nothing wakes an idle session | The same as on Codex |
+| `pi.no-path-rules` | Pi | No rule scoped to file paths | The `AGENTS.md` block names the rules, and a note brings one with the first edit of a matching file |
 
 ## Minimum versions
 

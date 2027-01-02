@@ -52,4 +52,5 @@ paths:
 
 ## Verify in a real browser
 - A passing build or unit test does not prove the UI works. After a UI change, open the page with the chrome-devtools MCP (omp: its built-in browser): navigate, take a snapshot, use the changed controls, check the console for errors and the network log for failed requests, and try a narrow viewport.
-- Check component-library and framework APIs with context7 at the installed version.
+- `playwright-cli` in the shell suits longer user flows, several sessions at once (`-s=<name>`), Firefox and WebKit, and it prints each step as Playwright test code. Read the skill file its `--help` names before the first use, and `close` the session at the end. When it finds no browser, its error names the `install-browser` command. Use the browser it opens; `attach` to the user's own browser only when they ask for it.
+- Not sure of a component-library or framework API: look it up for the installed version (context7 has the docs by version).

@@ -50,9 +50,8 @@ export const payload = (event: string, extra: Record<string, unknown> = {}) => J
   session_id: SID, turn_id: 't1', transcript_path: null, cwd: '/work/app', hook_event_name: event, model: 'gpt-6.1-sol', permission_mode: 'default', ...extra,
 })
 
-export const allow = (): ReturnType<CoreFns['routeTool']> => ({ action: 'allow' })
 export const quiet: Partial<CoreFns> = {
-  checkBash: () => ({}), checkWrite: () => ({}), checkQuestion: () => ({}), routeTool: allow,
+  checkBash: () => ({}), checkWrite: () => ({}), checkQuestion: () => ({}),
   capabilityCard: () => 'Capability card', restoreContext: () => undefined, detectIntent: () => null,
 }
 

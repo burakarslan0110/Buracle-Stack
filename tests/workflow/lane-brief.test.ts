@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { isLaneBrief } from '../../src/core/policy/orchestrator'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { runLanes } from '../../src/cli/commands/lanes'
@@ -65,7 +66,7 @@ describe('buracle lanes brief', () => {
     expect(r.json.outDir).toBe(join(realpathSync(join(repo, '.git')), 'buracle', 'lanes', 'rate-limit'))
     expect(r.json.lanes.map(l => l.tasks)).toEqual([[2], [3, 5], [4, 6]])
     const text = readFileSync(r.json.lanes[1]?.brief ?? '', 'utf8')
-    for (const part of ['## Goal', '## Inputs', '## Your tasks', '## Where to work', '## Tool routing', '## Write set', '## Do not touch', '## Budget', '## Report']) expect(text).toContain(part)
+    for (const part of ['## Goal', '## Inputs', '## Your tasks', '## Where to work', '## Tools', '## Write set', '## Do not touch', '## When to stop', '## Report']) expect(text).toContain(part)
     expect(text).toContain('### Task 3: Middleware')
     expect(text).toContain('### Task 5: Wire the middleware')
     expect(text).not.toContain('### Task 2:')
@@ -73,7 +74,8 @@ describe('buracle lanes brief', () => {
     expect(text).toContain('- `src/server.ts`')
     expect(text).toContain("Other lanes' files: `README.md`, `src/config.ts`, `tests/config.test.ts`.")
     expect(text).toContain('status: done | blocked | no_progress')
-    expect(text).toContain('BURACLE_ORCHESTRATED=worker')
+    expect(text).toContain('Hand the file over unchanged')
+    expect(isLaneBrief(text)).toBe(true)
     expect(text).toContain('Clients get a 429')
     // The briefs live in the common git dir: every worktree reads them and git never tracks them.
     expect(await g(repo, 'status', '--porcelain', '--untracked-files=all')).toBe('?? docs/plan-build/2026-12-13-rate-limit.md')

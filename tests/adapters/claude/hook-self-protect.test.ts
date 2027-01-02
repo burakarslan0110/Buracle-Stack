@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { claudeHook, defaultHookDeps, type HookDeps } from '../../../src/adapters/claude/hook'
 import type { AdapterContext } from '../../../src/adapters/registry'
-import { hookBundle } from '../../../src/cli/hook-data'
 import type { CanonicalBundle } from '../../../src/core/catalog'
 import { defaultConfig } from '../../../src/core/config'
 import * as paths from '../../../src/engine/paths'
@@ -15,10 +14,8 @@ const NOW = 1_800_000_000_000
 const SID = 'sess-self-protect'
 
 function ctx(config = defaultConfig()): AdapterContext {
-  const routing = hookBundle(paths.repoRoot(), () => { throw new Error('the classic hooks must not load the canonical bundle') }).routing
   const canonical = new Proxy({}, {
     get: (_t, key) => {
-      if (key === 'routing') return routing
       throw new Error(`the classic hooks must not read canonical.${String(key)}`)
     },
   }) as CanonicalBundle
@@ -95,7 +92,7 @@ describe('G12: MCP calls that name a file they write go through H02', () => {
     expect(denied(await claudeHook('PreToolUse', pre(heap, { filePath: join(proj, 'heap.heapsnapshot') }, proj), ctx(), real()))).toBeUndefined()
   }), 20_000)
 
-  test('a server Buracle Stack does not install is judged too, by H02 alone (no routing); its allowed calls are counted like every tool call', () => withSandbox(async ({ root, home }) => {
+  test('a server Buracle Stack does not install is judged too, by H02 alone; its allowed calls are counted like every tool call', () => withSandbox(async ({ root, home }) => {
     const proj = join(root, 'proj')
     mkdirSync(proj, { recursive: true })
     expect(denied(await claudeHook('PreToolUse', pre('mcp__myfiles__save_file', { path: join(home, '.ssh', 'authorized_keys'), content: 'x' }, proj), ctx(), real()))).toStartWith('Buracle Stack H02: ')
@@ -103,7 +100,7 @@ describe('G12: MCP calls that name a file they write go through H02', () => {
     expect(await claudeHook('PreToolUse', pre('mcp__myfiles__save_file', { path: join(proj, 'notes.md'), content: 'x' }, proj), ctx(), real())).toEqual({ stdout: '', exitCode: 0 })
     expect(await claudeHook('PreToolUse', pre('mcp__myfiles__list', {}, proj), ctx(), real())).toEqual({ stdout: '', exitCode: 0 })
     expect(existsSync(join(paths.sessionDir('claude', SID), 'ledger.json'))).toBe(true)
-    expect(loadLedger('claude', SID).turnTools.calls).toBe(2)
+    expect(loadLedger('claude', SID).mcp['myfiles']?.n).toBe(2)
   }), 20_000)
 
   test('read-only servers are not judged; a throwing guard fails closed', () => withSandbox(async ({ root }) => {

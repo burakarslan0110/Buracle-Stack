@@ -38,4 +38,4 @@ paths:
 - Wait for task or event completion in async tests, never for a fixed delay.
 
 ## Library docs
-- Check .NET, ASP.NET Core, EF Core and package APIs with context7 at the installed SDK and package versions.
+- Not sure of a .NET, ASP.NET Core, EF Core or package API: look it up for the installed version (context7 has the docs by version).

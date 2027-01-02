@@ -4,16 +4,16 @@ Outcome: an honest record of what was proven, then one of four outcomes reported
 
 ## 6. Verify
 
-Run this phase for the done, round-limit and not-achievable outcomes: the code is finished even when a criterion is not. Skip it only for the blocked outcome, where the artifact is half built by design.
+Run this phase for the done, stuck and not-achievable outcomes: the code is finished even when a criterion is not. Skip it only for the blocked outcome, where the artifact is half built by design.
 
 **Verification off** (the lock printed `goalVerification off`, and the `Switches:` line under `## Assumptions` says so): a criteria-only build. Skip this phase. Write "Verification: disabled (plan.goalVerification)" under `## Unverified`, keep the status `COMPLETE` (never `buracle plan set phase verify`, never `buracle plan verify`, which refuses such a run), and hand back as *Done with verification off* in phase 7. The report says that nothing beyond the criteria was checked. A worktree run keeps its worktree (it merges only when a build verifies); the report names its branch and path, and the user decides about the merge.
 
 - Done (every criterion passed in the last judge round): you already ran `buracle plan set phase verify`.
-- Round limit or not achievable: run only `buracle flow phase verify`, never `buracle plan set phase verify`. In phase verify the stop guard asks for `buracle plan verify`, which refuses a run with a failing criterion; the pause in phase 7 is this run's exit.
+- Stuck or not achievable: run only `buracle flow phase verify`, never `buracle plan set phase verify`. In phase verify the stop guard asks for `buracle plan verify`, which refuses a run with a failing criterion; the pause in phase 7 is this run's exit.
 
 Mark the phase: `buracle flow phase verify`.
 
-1. **Profile.** Load the `testing-quality` skill for the test layers. Record the profile as the first row of `## Evidence`. It decides how the artifact is exercised, never whether code is checked:
+1. **Profile.** Record the profile as the first row of `## Evidence`. It decides how the artifact is exercised, never whether code is checked:
 
    | Profile | What changed | Layers that run |
    |---|---|---|
@@ -56,7 +56,7 @@ Mark the phase: `buracle flow phase verify`.
    - **Shortcuts:** `rg -n '(#|//) ?SHORTCUT:' <changed files>`. Every marker this run added names its ceiling and the trigger for upgrading it; list the open ones in the report.
    - **Size:** a changed production file over 800 lines is worth a split; over 1000, flag it in the report.
 
-5. Review triage (the second opinion's findings too, collected first): check each finding against the code. In-scope findings (paths in `## Files Touched`) at `must_fix` or `should_fix` get fixed; then re-assert the live target's identity, run the tests that cover the fixes and re-judge the criteria they touch. The Tests and Static checks layers run once, after the last fix (`buracle plan budget --full-check`), and again only when `buracle plan budget` says the tree changed since. A finding on a file outside the ledger is mention-only, whatever its severity: list it under `## Follow-ups` and never fix it in this run (it may be the user's own edit). The one exception is a file this run changed but did not record: add it to `## Files Touched`, then triage the finding. Record declined findings with the reason under `## Review Notes`. A `failed` truth blocks the done outcome until fixed; settle each `unverified` truth with a row from `## Evidence`, or list it under `## Unverified`. Only a fix that added a function, an API or a code path gets one scoped re-review (`changed_files` = the fixed files, recorded with `buracle plan review start`), while the budget has a review launch left. Then `buracle plan review done --role changes --verdict <verdict>`; `buracle plan verify` warns when a reviewed file changes afterwards.
+5. Review triage (the second opinion's findings too, collected first): check each finding against the code. In-scope findings (paths in `## Files Touched`) at `must_fix` or `should_fix` get fixed; then re-assert the live target's identity, run the tests that cover the fixes and re-judge the criteria they touch. The Tests and Static checks layers run once, after the last fix (record the tree with `buracle plan full-check`), and again only when `buracle plan status` says the tree changed since. A finding on a file outside the ledger is mention-only, whatever its severity: list it under `## Follow-ups` and never fix it in this run (it may be the user's own edit). The one exception is a file this run changed but did not record: add it to `## Files Touched`, then triage the finding. Record declined findings with the reason under `## Review Notes`. A `failed` truth blocks the done outcome until fixed; settle each `unverified` truth with a row from `## Evidence`, or list it under `## Unverified`. Only a fix that added a function, an API or a code path gets a scoped re-review (`changed_files` = the fixed files, recorded with `buracle plan review start`). Then `buracle plan review done --role changes --verdict <verdict>`; `buracle plan verify` warns when a reviewed file changes afterwards.
 6. The user's notes on the changed lines: `buracle plan notes --kind code --json` (add `--slug <slug>` in a worktree run). Fix each open note on a path in `## Files Touched`, re-run the layers it affects, re-judge the criteria it touches, and mark it with `buracle plan notes --done <id>[,<id>]`; a note on any other file goes into the report as a question. This runs before the worktree merge in phase 7, which removes the worktree the notes point at. No notes is never an approval.
 7. Write `## Unverified`: every check that could not run, the reviewer that did not answer, the layer the profile skipped, each with its reason. "None." is valid when it is true. Then walk the layer table once more: each layer has a row in `## Evidence` or in `## Unverified`. `buracle plan verify` checks the verdicts and that `## Unverified` exists; this walk is yours.
 
@@ -67,7 +67,7 @@ Mark the phase: `buracle flow phase handback`.
 | Outcome | When |
 |---|---|
 | done | every criterion passes and verification is complete |
-| round limit | the size's judge rounds used and criteria still fail |
+| stuck | criteria still fail, and a further round taught nothing new or the next step needs the user's decision |
 | blocked | the next step needs something outside the session |
 | not achievable | every criterion still failing meets the not-achievable conditions ([build-and-judge.md](build-and-judge.md), step 7), and no closable criterion is left |
 
@@ -76,7 +76,7 @@ Mark the phase: `buracle flow phase handback`.
 1. Worktree run: merge as described in *Worktree merge* below, before anything is marked verified.
 2. `buracle plan verify`. It refuses while any criterion is not `pass`, a row of the criteria table is not a `C<n>` row, or `## Unverified` is missing; a refusal means you are not at done.
 3. `buracle flow end --outcome done`
-4. Memory: up to three memories worth keeping, with `memory_write` (decisions with their rationale, non-obvious gotchas). Run `memory_search` first and update instead of duplicating; never store secrets or logs.
+4. Memory: the session is captured on its own. Write one by hand (`memory_write`, after a `memory_search`) only for an important decision or gotcha that would be lost otherwise.
 5. Deliver the report.
 
 **Worktree merge** (done outcome, worktree runs only). The user chose "separate worktree, squash-merged and removed when the build verifies" in phase 1, so this step needs no new question.
@@ -94,20 +94,20 @@ Mark the phase: `buracle flow phase handback`.
 4. Deliver the report with the outcome `done, verification off`, and end the turn.
 5. If the user then says "continue", run `buracle plan resume`. No round is left to do: make the fix or change their message asks for, re-judge the criteria it touches, add the rows to `## Evidence`, and hand back with the same pause again (step 1). A new goal is a new run.
 
-**Round limit, blocked, not achievable:**
+**Stuck, blocked, not achievable:**
 
 1. Phase 6 has run (not for blocked).
 2. `buracle plan pause --kind decision --reason "build hand-back: <outcome>"`
 3. `buracle flow end --outcome failed`
 4. Deliver the report with the exact next step: what would unblock the run, or which different approach you would try. End the turn.
-5. If the user then says "continue", run `buracle plan resume` and `buracle flow start goal-build --title "<goal title>"`, and do one more round per explicit request; past the size's cap, each extra round needs that request, recorded with `buracle plan budget --grant`. A criterion the user rewrites is judged in the next round.
+5. If the user then says "continue", run `buracle plan resume` and `buracle flow start goal-build --title "<goal title>"`, and go on with the approach the user chose. A criterion the user rewrites is judged in the next round.
 
 **After VERIFIED.** A problem the user raises later (a bug report, a screenshot) is new work on a closed run: fix it, re-run the layers the fix affects, re-judge the criteria it touches, and append the new rows to `## Evidence` and to your report. The status stays VERIFIED, because a verified run cannot be reopened. A change larger than a fix is a new run.
 
 **Report:** lead with the oracle, then the evidence. A failed oracle is the headline, whatever else passed.
 
 ```text
-**<goal title>**: <outcome> · rounds <n>/<the size's cap> · <the Budget: line of the plan status>
+**<goal title>**: <outcome> · rounds <n>
 | Criterion | Result | Evidence |
 |---|---|---|
 | C4 (oracle) | pass | <the oracle signal itself> |
@@ -142,7 +142,7 @@ Tasks to start from; add, split or drop them as the work teaches you something:
 Acceptance criteria, judged only at the end of a round, pass or fail, no scores (C<n> (oracle) is the one that proves the goal):
 1. …
 
-Judge from the finished artifact, not from your reasoning about it. Rule each criterion with one line of evidence; pass a criterion whose evidence meets what it asks, and do not raise the bar mid-judge. A failing criterion becomes next round's tasks. Do not judge before every task is done, do not ask me to approve anything between rounds, and after four rounds stop and tell me what will not close.
+Judge from the finished artifact, not from your reasoning about it. Rule each criterion with one line of evidence; pass a criterion whose evidence meets what it asks, and do not raise the bar mid-judge. A failing criterion becomes next round's tasks. Do not judge before every task is done, do not ask me to approve anything between rounds, and when a round teaches you nothing new, stop and tell me what will not close.
 ```
 
 Add the reference and its re-obtain command only when the run has one. Leave out architecture, file layout and stack unless the user demanded them.

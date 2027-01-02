@@ -131,7 +131,7 @@ export function renderPackageJson(version: string): BuildFile {
     private: true,
     type: 'module',
     description,
-    omp: { description: 'Buracle Stack: tool guards, strict routing, stop guard, memory and status', extensions: [`./${EXTENSION_PATH}`] },
+    omp: { description: 'Buracle Stack: tool guards, stop guard, memory and status', extensions: [`./${EXTENSION_PATH}`] },
   }
   return { path: 'package.json', content: JSON.stringify(pkg, null, 2) + '\n' }
 }
@@ -174,9 +174,9 @@ export function renderReadme(canonical: CanonicalBundle): BuildFile {
     '## Contents',
     '',
     `- \`${EXTENSION_PATH}\`: the extension, one file (src/core plus the omp runtime). It runs the tool guards (H01,`,
-    '  H02, H03 with the semble and codegraph root check, H09, H20), the usage ledger with its reminders and',
-    '  deny-once gates (H24), file checks (H04), the context warning (H05), the compaction note and restore',
-    '  (H06, H07), the stop guard and the turn-end routing check (H08, H11, H23), intents and the prompt router',
+    '  H02, H03 with the semble and codegraph root check, H09, H20), the usage ledger',
+    '  (H24), file checks (H04), the context warning (H05), the compaction note and restore',
+    '  (H06, H07), the stop guard and the turn-end check of a skill the user asked for (H08, H11, H23), intents and the prompt router',
     '  (H10, H22), the memory index, capability card and workspace lines (H13, H15, H21), session capture and the',
     '  finalizer (H14), maintenance (H16), the profile guard (H17), telemetry and the status texts (H18:',
     '  `buracle.mem`, and the status band below the editor), the review-report check of the',

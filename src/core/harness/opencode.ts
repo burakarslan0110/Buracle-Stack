@@ -31,6 +31,7 @@ export const opencodeProfile: HarnessProfile = {
     readOnly: { name: "OpenCode's read-only plan agent", leave: 'switch to the build agent (Tab)' },
     approval: false,
   },
+  wakesOnWork: true,
   mcp: {
     prefix: '',
     separator: '_',

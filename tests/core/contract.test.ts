@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import * as core from '../../src/core/index'
 import type {
-  BarModel, BuracleConfig, CatalogMcp, CatalogSkill, CheckerFacts, CheckerPlan, CompiledTriggers, DirScan, Finding, GitState, Harness, HookId, IndexStatus, Intent,
-  McpHealth, MemItem, MemKind, MemLayer, MemRegion, MemoryStatus, Plan, PlanType, PreDecision, PromptRoute, PromptSignals, ReminderContext,
-  ReminderResult, RouteOptions, RouteTextOptions, RoutingPolicy, Segment, SessionState, StatusLayout, StopDecision, StopInput, StopWhy,
+  BarModel, BuracleConfig, CatalogMcp, CatalogSkill, CheckerFacts, CheckerPlan, SkillIndex, DirScan, Finding, GitState, Harness, HookId, IndexStatus, Intent,
+  MemItem, MemKind, MemLayer, MemRegion, MemoryStatus, Plan, PlanType, PreDecision, PromptRoute, PromptSignals, CallContext,
+  CallCheck, RouteOptions, RouteTextOptions, Segment, SessionState, StatusLayout, StopDecision, StopInput, StopWhy,
   StartTextInput, ToolCall, UsageLedger, WorkspaceInfo,
 } from '../../src/core/index'
 
@@ -14,7 +14,6 @@ assertType<Equals<typeof core.defaultConfig, () => BuracleConfig>>(true)
 assertType<Equals<typeof core.mergeConfig, (base: BuracleConfig, override: unknown) => BuracleConfig>>(true)
 assertType<Equals<typeof core.validateConfig, (x: unknown) => { ok: true, config: BuracleConfig } | { ok: false, errors: string[] }>>(true)
 assertType<Equals<BuracleConfig['harnesses'], Record<Harness, { enabled: boolean }>>>(true)
-assertType<Equals<BuracleConfig['routing'], { strictness: 'enforce' | 'nudge' | 'off', reminders: boolean }>>(true)
 
 const classify: (harness: Harness, tool: string, input: Record<string, unknown>, cwd: string) => Pick<ToolCall, 'kind' | 'command' | 'paths' | 'mcp'> = core.classifyTool
 void classify
@@ -28,8 +27,7 @@ assertType<Equals<StopDecision, { action: 'allow' } | { action: 'block', reason:
 
 assertType<Equals<typeof core.checkBash, (command: string, cfg: { extraDeny: string[] }) => { deny?: string }>>(true)
 assertType<Equals<typeof core.checkWrite, (paths: string[], ctx: { cwd: string, home: string, vault: string, protect: string[] }) => { deny?: string }>>(true)
-assertType<Equals<typeof core.routeTool, (call: ToolCall, policy: RoutingPolicy, health: McpHealth) => PreDecision>>(true)
-assertType<Equals<typeof core.capabilityCard, (input: { policy: RoutingPolicy, mcp: CatalogMcp[], plugins: string[], harness: Harness, lsp?: string[] }) => string>>(true)
+assertType<Equals<typeof core.capabilityCard, (input: { mcp: CatalogMcp[], plugins: string[], harness: Harness, lsp?: string[] }) => string>>(true)
 assertType<Equals<typeof core.checkQuestion, (state: SessionState, call: ToolCall, now: number) => { deny?: string, context?: string }>>(true)
 assertType<Equals<typeof core.questionPause, (state: SessionState, call: ToolCall, now: number) => SessionState>>(true)
 assertType<Equals<typeof core.questionAnswered, (response: unknown, depth?: number) => boolean>>(true)
@@ -44,19 +42,17 @@ assertType<Equals<core.PlanDoc, { exists: boolean, findings: Finding[], text?: s
 
 assertType<Equals<typeof core.detectSignals, (text: string) => PromptSignals>>(true)
 assertType<Equals<PromptSignals, { control: 'pause' | 'resume' | 'stop' | null; recall: boolean; write: boolean }>>(true)
-const compile: (skills: CatalogSkill[], policy: RoutingPolicy) => CompiledTriggers = core.compileTriggers
-void compile
-assertType<Equals<typeof core.routePrompt, (text: string, t: CompiledTriggers, o: RouteOptions) => PromptRoute>>(true)
-assertType<Equals<RouteOptions, { harness: Harness; loaded: readonly string[]; available: readonly string[]; deps?: readonly string[]; domain?: core.DomainState }>>(true)
-assertType<Equals<typeof core.routeText, (r: PromptRoute, h: Harness, policy: RoutingPolicy, opts?: RouteTextOptions) => string | undefined>>(true)
-assertType<Equals<Pick<PromptRoute, 'invoked' | 'load' | 'candidates' | 'categories'>, { invoked: string[]; load: string[]; candidates: string[]; categories: string[] }>>(true)
+assertType<Equals<typeof core.indexSkills, (skills: readonly CatalogSkill[]) => SkillIndex>>(true)
+assertType<Equals<typeof core.routePrompt, (text: string, t: SkillIndex, o: RouteOptions) => PromptRoute>>(true)
+assertType<Equals<RouteOptions, { harness: Harness; loaded: readonly string[] }>>(true)
+assertType<Equals<typeof core.routeText, (r: PromptRoute, h: Harness, opts?: RouteTextOptions) => string | undefined>>(true)
+assertType<Equals<PromptRoute, { invoked: string[]; load: string[]; candidates: string[] }>>(true)
 assertType<Equals<typeof core.ledgerPrompt, (l: UsageLedger, route: PromptRoute, now: number) => UsageLedger>>(true)
 assertType<Equals<typeof core.ledgerCall, (l: UsageLedger, call: ToolCall) => UsageLedger>>(true)
-assertType<Equals<typeof core.reminders, (l: UsageLedger, call: ToolCall, ctx: ReminderContext) => ReminderResult>>(true)
-assertType<Equals<ReminderResult, { context?: string; deny?: { reason: string; key: string }; next: UsageLedger }>>(true)
+assertType<Equals<typeof core.checkCall, (l: UsageLedger, call: ToolCall, ctx: CallContext) => CallCheck>>(true)
+assertType<Equals<CallCheck, { context?: string; rules?: string[]; deny?: { reason: string; key: string }; next: UsageLedger }>>(true)
 assertType<Equals<typeof core.turnAudit, (l: UsageLedger) => StopDecision>>(true)
 assertType<Equals<typeof core.ledgerAudited, (l: UsageLedger, decision?: StopDecision) => UsageLedger>>(true)
-assertType<Equals<typeof core.parseManifestDeps, (name: string, text: string) => string[]>>(true)
 const skillOf: (call: ToolCall, harness: Harness) => string | undefined = core.skillOf
 void skillOf
 
@@ -67,7 +63,7 @@ assertType<Equals<typeof core.emptyState, () => SessionState>>(true)
 assertType<Equals<typeof core.stopVerdict, (state: SessionState, input: StopInput, cfg: BuracleConfig['plan']) => { decision: StopDecision, next: SessionState }>>(true)
 assertType<Equals<typeof core.planValidateVerdict, (state: SessionState, planExists: boolean, findings: Finding[]) => StopDecision>>(true)
 assertType<Equals<typeof core.applyIntent, (state: SessionState, intent: Intent, now: number) => SessionState>>(true)
-assertType<Equals<typeof core.routeAuditAllowed, (why: StopWhy | undefined, strictness: 'enforce' | 'nudge' | 'off') => boolean>>(true)
+assertType<Equals<typeof core.routeAuditAllowed, (why: StopWhy | undefined) => boolean>>(true)
 assertType<Equals<typeof core.ROUTE_AUDIT_AFTER, readonly StopWhy[]>>(true)
 
 assertType<Equals<typeof core.compactInstructions, (base: string | undefined, state: SessionState) => string>>(true)
@@ -109,7 +105,7 @@ describe('core exports', () => {
   test('every contracted function is exported from src/core/index.ts', () => {
     const fns = [
       'defaultConfig', 'mergeConfig', 'validateConfig', 'classifyTool', 'parseApplyPatch',
-      'checkBash', 'checkWrite', 'routeTool', 'capabilityCard', 'checkQuestion', 'detectIntent',
+      'checkBash', 'checkWrite', 'capabilityCard', 'checkQuestion', 'detectIntent',
       'parsePlan', 'validatePlan', 'planSkeleton', 'emptyState', 'stopVerdict', 'planValidateVerdict', 'applyIntent',
       'compactInstructions', 'handoffNote', 'restoreContext', 'compactPrompt', 'validateNotices', 'pendingNotices', 'noticeTexts', 'isCorruptIndexError',
       'checkersFor', 'findingsOf', 'checkerFacts', 'checkerDirs', 'missingToolNote', 'missingToolKey',
@@ -117,14 +113,14 @@ describe('core exports', () => {
       'parseNote', 'slugify', 'normalizeForSearch', 'redact', 'memSegment',
       'fromCortex', 'toCortexSave', 'cortexQuery', 'regionOf', 'isLive', 'brainStartText', 'memLocked', 'memProtected', 'ttlSeconds', 'memHealth',
       'realpathQueries', 'checkEval', 'catastrophicCommandRules', 'scanCode', 'redactClip',
-      'compileTriggers', 'routePrompt', 'routeText', 'parseSkillTriggers', 'validateSkillTriggers', 'detectSignals', 'isUserText',
-      'emptyLedger', 'parseLedger', 'ledgerPrompt', 'ledgerCall', 'skillOf', 'reminders', 'turnAudit', 'ledgerAudited',
-      'parseManifestDeps', 'patchEdits', 'patchDeletes', 'isDocsUrl',
+      'indexSkills', 'routePrompt', 'routeText', 'detectSignals', 'isUserText',
+      'emptyLedger', 'parseLedger', 'ledgerPrompt', 'ledgerCall', 'skillOf', 'checkCall', 'ledgerForgetRules', 'turnAudit', 'ledgerAudited',
+      'patchEdits', 'patchDeletes',
       'controlGuidance', 'routeAuditAllowed', 'mcpHealthOf', 'ledgerMcpResult', 'sessionMcpHealth', 'rootProblem', 'rootCheckText',
       'visitShellCommands', 'selfProtectedArea', 'selfProtectionText', 'indexStatusOf',
       'ruleGlobs', 'pathRuleIndex', 'projectRelative', 'matchPathRules', 'ruleText', 'ruleFileId', 'pathRuleNote',
       'promptInteraction', 'answerReceipt', 'approveResult', 'dropResultApproval', 'resumePlan', 'planProgressed', 'needsResultApproval', 'planObjective',
-      'objectiveLine', 'backgroundWait', 'finiteRunner', 'questionPause', 'questionAnswered', 'subagentStateDenial', 'pausedReply', 'isResultApproval', 'isResultReview',
+      'objectiveLine', 'backgroundWait', 'liveWork', 'waitsForWork', 'wakeFromWait', 'finiteRunner', 'questionPause', 'questionAnswered', 'subagentStateDenial', 'pausedReply', 'isResultApproval', 'isResultReview',
       'isRunawayDecision', 'resultReviewable', 'isHandback', 'isModelSwitch', 'resumableDecision', 'tickedTasks',
     ]
     const exported = core as unknown as Record<string, unknown>

@@ -3,7 +3,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bandLines, BandFeeder, estimatedWidth } from '../../../src/adapters/opencode/runtime/band'
 import { workflowCommandDescription, workflowPromptText } from '../../../src/adapters/opencode/runtime/commands'
-import { projectDeps } from '../../../src/adapters/opencode/runtime/deps'
 import { noteReviewMessages, reviewProblems, subagentReport } from '../../../src/adapters/opencode/runtime/review'
 import { commandOfPrompt, COMMAND_ARGS, COMMAND_MARK, routeUserPrompt, withinBudget } from '../../../src/adapters/opencode/runtime/routing'
 import type { CliResult, UtilityHost } from '../../../src/adapters/opencode/runtime/tui-commands'
@@ -196,31 +195,13 @@ describe('pure helpers of the server plugin', () => {
 
   test('a history question raises no memory line; a workflow command loads its own skill', () => {
     const baked = testBaked()
-    const cfg = { routing: baked.defaults.routing }
-    const base = { attached: [], loaded: [], available: ['buracle-memory'], known: new Set(['research', 'plan-build']) }
-    const r = routeUserPrompt({ ...base, text: '$research what did we decide last time?' }, baked, cfg)
+    const base = { attached: [], loaded: [], known: new Set(['research', 'plan-build']) }
+    const r = routeUserPrompt({ ...base, text: '$research what did we decide last time?' }, baked)
     expect(r.text ?? '').not.toContain('Earlier work')
-    const c = routeUserPrompt({ ...base, text: 'add rate limiting', command: 'plan-build' }, baked, cfg)
+    const c = routeUserPrompt({ ...base, text: 'add rate limiting', command: 'plan-build' }, baked)
     expect(c.attach).toEqual(['plan-build'])
     expect(c.workflows).toEqual(['plan-build'])
   })
-
-  test('project dependencies come from the root\'s manifests and are read again only when one changes', () => withSandbox(async ({ root }) => {
-    expect(projectDeps(undefined)).toEqual([])
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { zod: '^4.0.0' }, devDependencies: { typescript: '6.0.3' } }))
-    expect(projectDeps(root)).toEqual(['typescript', 'zod'])
-    writeFileSync(join(root, 'requirements.txt'), 'requests==2.32.0\n')
-    expect(projectDeps(root)).toEqual(['requests', 'typescript', 'zod'])
-    writeFileSync(join(root, 'package.json'), '{ not json')
-    expect(projectDeps(root)).toEqual(['requests'])
-  }))
-
-  test('an npm workspace contributes its members\' dependencies, as on every other harness', () => withSandbox(async ({ root }) => {
-    mkdirSync(join(root, 'packages', 'app'), { recursive: true })
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/*'], devDependencies: { turbo: '2', typescript: '6' } }))
-    writeFileSync(join(root, 'packages', 'app', 'package.json'), JSON.stringify({ dependencies: { 'lodash-es': '4', zod: '4' } }))
-    expect(projectDeps(root)).toEqual(['lodash-es', 'turbo', 'typescript', 'zod'])
-  }))
 
   test('the per-prompt budget keeps the first part and drops what overflows', () => {
     expect(withinBudget(['a'.repeat(10), undefined, '', 'b'.repeat(5)], 20)).toEqual(['a'.repeat(10), 'b'.repeat(5)])

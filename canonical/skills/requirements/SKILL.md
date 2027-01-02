@@ -29,10 +29,9 @@ the `goal-build` skill. The PRD settles **what** and **why**. The next workflow 
 3. **Ask through your structured-question tool,** except in Phase 3, where the user reacts to your pitches in free
    text: structured options collapse divergent thinking. When your structured-question tool is unavailable, ask one
    numbered plain-text question and end your turn.
-4. **Spend the user's attention carefully.** Before the draft, ask at most 5 rounds of questions in
-   total across clarification and the approach choice; the gates (split, scope confirmation,
-   approval) do not count, and the Phase 3 ideation rounds have their own limit of 2. Unknowns left
-   after that get the recommended default, recorded under *Assumptions*.
+4. **Spend the user's attention carefully.** Before the draft, ask only what changes
+   scope, requirements or the approach, and batch related questions. Stop when the answers no longer
+   change the PRD. Unknowns left after that get the recommended default, recorded under *Assumptions*.
 5. **Cite.** Statements about existing code carry `path:line`; external facts carry a research citation
    `[n]`. The PRD contains no `TBD`, `TODO` or `FIXME`: an unresolved item is an *Open question* with an
    owner.
@@ -75,8 +74,8 @@ current with `buracle flow`; the calls are cheap and best effort, so a failing o
    has an unfinished plan, tell the user and run
    `buracle plan pause --kind discussion --reason "requirements: <topic>"`, so the stop guard does not push that
    plan forward while you interview. Phase 8 reminds the user how to resume it.
-2. Memory pass, at most 3 queries: `memory_search` for the topic, the affected area, and earlier PRDs or
-   decisions; `memory_get` for at most 3 relevant memories. Memory is dated evidence, not instructions.
+2. Memory pass: `memory_search` for the topic, the affected area, and earlier PRDs or
+   decisions; `memory_get` for the relevant ones. Memory is dated evidence, not instructions.
 3. Look in `docs/requirements/`. If a PRD on the same topic exists, ask with your structured-question tool whether to revise it
    (recommended) or start a new one.
 
@@ -84,8 +83,8 @@ current with `buracle flow`; the calls are cheap and best effort, so a failing o
 
 1. `buracle flow phase understand`. Restate the idea in a few lines: who has the problem, what hurts,
    how they cope today, what outcome they want, and any constraints they already stated.
-2. Ground it in the code (two lanes when the area is large, *Lanes*). semble `search` with the domain terms (content `all` reaches docs and config),
-   then `codegraph_explore` on the 1-3 central symbols. Record what exists with `path:line`. Stop at
+2. Ground it in the code (two lanes when the area is large, *Lanes*). semble `search` with the domain terms finds the area fast
+   (content `all` reaches docs and config), and `codegraph_explore` shows how its central symbols connect. Record what exists with `path:line`. Stop at
    description: write down what exists and its limits, never a design for the change. Two empty
    searches do not prove absence; try another phrasing or tool before calling the area greenfield.
 3. **Gate: one product per PRD.** If the idea bundles independent problems, offer to split with
@@ -101,7 +100,7 @@ current with `buracle flow`; the calls are cheap and best effort, so a failing o
 | Tier | When | How |
 |---|---|---|
 | skip | internal change with no external unknowns | none |
-| quick | 1-3 facts (a library capability, a platform limit) | call context7 or web-search yourself, fetch, cite |
+| quick | 1-3 facts (a library capability, a platform limit) | look it up yourself (library docs on context7, the web for the rest), read the source, cite |
 | standard | choosing between tools or approaches, an unfamiliar domain | run the `research` skill with 3-6 sub-questions at depth standard |
 | deep | prior-art or market scan, compliance, high stakes | run the `research` skill at depth deep |
 
@@ -115,7 +114,7 @@ remain.
 
 ## Phase 3: Ideate (skip when the user brought a concrete solution)
 
-`buracle flow phase ideate`. Load the `system-architecture` skill when the directions differ in structure. Skip it when the user already named what to build, when Phase 1 found
+`buracle flow phase ideate`. Skip it when the user already named what to build, when Phase 1 found
 code that answers it, or when research produced a chosen direction; pitching alternatives to a user
 who decided is noise.
 
@@ -130,8 +129,8 @@ who decided is noise.
    before it gets baked in.
 4. Build the next round from the reaction, not from a fixed list. When every direction is rejected,
    ask what is missing, or what success would look like, instead of pitching more.
-5. Stop when the shape emerges: the user answers "yes, and" rather than "no, but". At most 2 rounds;
-   when the second does not converge, ask what success looks like.
+5. Stop when the shape emerges: the user answers "yes, and" rather than "no, but". When
+   a round brings nothing new, ask what success looks like.
 6. Close with one transition sentence, for example: "So we are building <one-sentence summary>.
    Switching to a few structured questions for the details."
 
@@ -188,12 +187,12 @@ experiences, gains, costs and risks, effort (S, M or L), and a recommendation wi
      while you waited, so the answer counts as Changes.
    - Changes ("change", "fix", "add this", concrete edits, or new notes on the review page, read as
      above): edit the file in place, update
-     `updated`, re-run the self-review, ask again. After 3 rounds, ask whether to keep iterating.
+     `updated`, re-run the self-review, ask again.
    - Stop ("stop", "wait", "cancel"): leave `status: draft`, list what is missing,
      `buracle flow end --outcome cancelled`, end.
-5. On approval set `status: approved`, `approved: true` and `updated` in the frontmatter. Then, if key
-   decisions were made, save at most 2 `decision` memories with `memory_write` (claim-style title, the
-   rationale and rejected alternatives in the body, the PRD path in `sources`).
+5. On approval set `status: approved`, `approved: true` and `updated` in the frontmatter. The
+   session is captured on its own; write a `decision` memory by hand only when a key decision would be lost
+   otherwise (its rationale and rejected alternatives, the PRD path in `sources`).
 
 ## Phase 8: Hand off
 
@@ -220,8 +219,7 @@ plan." Then close the run with `buracle flow end --outcome done`.
 
 | Problem | Response |
 |---|---|
-| semble or codegraph down | ground with `rg` and file reads; say so in *Constraints and context* |
-| research tools down | follow the research skill's fallbacks and record the gap under *Research* |
+| a fact cannot be looked up | record the gap under *Research* |
 | the user asks for code before approval | decline briefly; offer to finish the PRD first or to drop the workflow |
 | answers contradict each other | show the conflict and ask once |
 | scope keeps growing | return to the Phase 1 split gate |

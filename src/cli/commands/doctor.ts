@@ -50,7 +50,7 @@ Without a topic every section runs:
            \`claude -p /buracle-ping\` itself, without a model call)
   mcp      spawn every stdio MCP server (HTTP servers are called) and run
            initialize + tools/list, each within 30 s; results go to
-           ~/.buracle/state/health.json, which routing enforcement and the capability card read;
+           ~/.buracle/state/health.json, which the capability card reads;
            a server off in every harness is not started. The processes check names each
            Buracle Stack MCP process without a live harness and the command that stops it
   lsp      start every language server (Buracle Stack's toolchain copy) and run the LSP

@@ -6,7 +6,7 @@ import { readWorkspace, saveWorkspace } from '../../../src/adapters/claude/hook-
 import { openWork } from '../../../src/adapters/claude/hook-work'
 import { capturePlanFile } from '../../../src/workflow/plan-capture'
 import type { AdapterContext } from '../../../src/adapters/registry'
-import { LAUNCH_DOWN_TTL_MS, recordLaunchFailure } from '../../../src/cli/commands/mcp'
+import { recordLaunchFailure } from '../../../src/cli/commands/mcp'
 import { defaultConfig } from '../../../src/core/config'
 import type { CanonicalBundle } from '../../../src/core/catalog'
 import type { StopWhy } from '../../../src/core/plan/state'
@@ -136,45 +136,24 @@ describe('PreToolUse: H20 consent gate', () => {
   })
 })
 
-describe('PreToolUse: routing and questions', () => {
-  test('WebSearch is denied while the web-search MCP server is not down (strict routing)', async () => {
+describe('PreToolUse: web tools and questions', () => {
+  test('WebSearch and WebFetch pass without a denial or a note, and no canonical data is read for them (criterion 2)', async () => {
     await withSandbox(async () => {
-      const r = await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), ctx(), deps())
-      const out = json(r.stdout)['hookSpecificOutput'] as Record<string, unknown>
-      expect(out['permissionDecision']).toBe('deny')
-      expect(String(out['permissionDecisionReason'])).toContain('web-search')
-    })
-  })
-
-  test('the routing policy is the hook context\'s (the build\'s hook-data snapshot serves it), with the live strictness; never canonical/routing.yaml parsed again', async () => {
-    await withSandbox(async () => {
-      const search = payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } })
       const base = ctx()
-      const open: AdapterContext = { ...base, canonical: { ...base.canonical, routing: { strictness: 'enforce', categories: [] } } }
-      expect((await claudeHook('PreToolUse', search, open, deps())).stdout).toBe('')
-      const nudge: AdapterContext = { ...base, config: { ...base.config, routing: { ...base.config.routing, strictness: 'nudge' } }, canonical: { ...base.canonical, routing: { ...base.canonical.routing, strictness: 'enforce' } } }
-      const nudged = json((await claudeHook('PreToolUse', search, nudge, deps())).stdout)['hookSpecificOutput'] as Record<string, unknown>
-      expect(nudged['permissionDecision']).toBeUndefined()
-      expect(String(nudged['additionalContext'])).toContain('web-search')
       const broken: AdapterContext = { repoRoot: base.repoRoot, config: base.config, paths: base.paths, buracleBin: base.buracleBin, get canonical(): CanonicalBundle { throw new Error('canonical/ does not load') } }
-      expect((await claudeHook('PreToolUse', search, broken, deps())).stdout).toBe('')
+      for (const c of [base, broken]) {
+        expect((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), c, deps())).stdout).toBe('')
+        expect((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebFetch', tool_input: { url: 'https://bun.sh/docs', prompt: 'x' } }), c, deps())).stdout).toBe('')
+      }
     })
   })
 
-  test('WebSearch goes to web-fetch once the web-search server failed to start, and is the fallback once web-fetch failed too (the launcher marked them down)', async () => {
+  test('WebSearch passes without a note while the web-search or web-fetch server is down too', async () => {
     await withSandbox(async () => {
-      const search = async (now = NOW) => json((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), ctx(), deps({ now: () => now }))).stdout)['hookSpecificOutput'] as Record<string, unknown>
-      await recordLaunchFailure('web-search', 'the server exited with code 1 0.4 s after it started', NOW)
-      const redirected = await search()
-      expect(redirected['permissionDecision']).toBe('deny')
-      expect(String(redirected['permissionDecisionReason'])).toContain('mcp__plugin_buracle_web-fetch__fetch_url')
-      await recordLaunchFailure('web-fetch', 'the server exited with code 1 0.3 s after it started', NOW)
-      const out = await search()
-      expect(out['permissionDecision']).toBeUndefined()
-      expect(String(out['additionalContext'])).toContain('`web-search`')
-      expect(String(out['additionalContext'])).toContain('MCP server is down, so the built-in web search is allowed as a fallback')
-      const later = await search(NOW + LAUNCH_DOWN_TTL_MS)
-      expect(String(later['permissionDecisionReason'])).toContain('mcp__plugin_buracle_web-search__search')
+      for (const id of ['web-search', 'web-fetch']) {
+        await recordLaunchFailure(id, 'the server exited with code 1 0.4 s after it started', NOW)
+        expect((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), ctx(), deps())).stdout).toBe('')
+      }
     })
   })
 
@@ -326,7 +305,7 @@ describe('UserPromptExpansion and UserPromptSubmit: H25 flow, H22 router, H24 le
     await withSandbox(async () => {
       const r = await claudeHook('UserPromptSubmit', prompt('$plan-build add rate limiting'), ctx(), deps())
       const text = context(r.stdout)
-      expect(text).toContain('Buracle Stack routing for this prompt:')
+      expect(text).toContain('Buracle Stack: the skills this prompt asks for:')
       expect(text).toContain(`read ${join(PLUGIN, 'skills', 'plan-build', 'SKILL.md')}`)
       const l = loadLedger('claude', SID)
       expect(l.turn).toBe(1)
@@ -341,14 +320,14 @@ describe('UserPromptExpansion and UserPromptSubmit: H25 flow, H22 router, H24 le
       const runner = deps({ env: n => (n === 'BURACLE_MEMORY_RUNNER' ? '1' : undefined) })
       expect(await claudeHook('UserPromptSubmit', prompt('$bugfix check these memories and reply with JSON only'), ctx(), runner)).toEqual({ stdout: '', exitCode: 0 })
       expect(await claudeHook('SessionStart', payload('SessionStart', { source: 'startup' }), ctx(), runner)).toEqual({ stdout: '', exitCode: 0 })
-      expect(context((await claudeHook('UserPromptSubmit', prompt('$bugfix check these memories and reply with JSON only'), ctx(), deps())).stdout)).toContain('Buracle Stack routing for this prompt:')
+      expect(context((await claudeHook('UserPromptSubmit', prompt('$bugfix check these memories and reply with JSON only'), ctx(), deps())).stdout)).toContain('Buracle Stack: the skills this prompt asks for:')
     })
   })
 
   test('a typed skill is the harness loading it: no routing text, and it counts as loaded', async () => {
     await withSandbox(async () => {
       const r = await claudeHook('UserPromptSubmit', prompt('/plan-build add rate limiting'), ctx(), deps())
-      expect(context(r.stdout)).not.toContain('Buracle Stack routing for this prompt')
+      expect(context(r.stdout)).not.toContain('Buracle Stack: the skills this prompt asks for')
       expect(loadLedger('claude', SID).skills['plan-build']?.n).toBe(1)
     })
   })
@@ -359,7 +338,7 @@ describe('UserPromptExpansion and UserPromptSubmit: H25 flow, H22 router, H24 le
       expect(loadLedger('claude', SID).turn).toBe(1)
       for (const extra of [{ prompt: 'Buracle Stack routing check: the user asked for plan-build and it was not loaded.' }, { prompt: '<task-notification>build done</task-notification>' }, { prompt: 'use the plan-build workflow', agent_id: 'a1' }]) {
         const r = await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', extra), ctx(), deps())
-        expect(context(r.stdout)).not.toContain('Buracle Stack routing for this prompt')
+        expect(context(r.stdout)).not.toContain('Buracle Stack: the skills this prompt asks for')
       }
       expect(loadLedger('claude', SID).turn).toBe(1)
     })
@@ -373,7 +352,7 @@ describe('UserPromptExpansion and UserPromptSubmit: H25 flow, H22 router, H24 le
       for (const text of [lane, peer, absorbed]) {
         const r = await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: text }), ctx(), deps())
         expect({ text, context: context(r.stdout) }).toEqual({ text, context: expect.not.stringContaining('the user asked you to stop') })
-        expect(context(r.stdout)).not.toContain('Buracle Stack routing for this prompt')
+        expect(context(r.stdout)).not.toContain('Buracle Stack: the skills this prompt asks for')
       }
       expect(loadLedger('claude', SID).turn).toBe(0)
       expect(readConsent(SID).grants).toEqual([])
@@ -499,7 +478,7 @@ describe('PreToolUse: H24 ledger, the H03 deny-once gates and the semble/codegra
     })
   })
 
-  test('H24 counts every tool call the hook receives, as on the other harnesses: no selection by tool name', async () => {
+  test('H24 sees every tool call the hook receives: none of them is denied or gets a note, and an MCP call is counted', async () => {
     await withSandbox(async sb => {
       const proj = project(sb.root)
       const calls: Array<[string, Record<string, unknown>]> = [
@@ -507,11 +486,9 @@ describe('PreToolUse: H24 ledger, the H03 deny-once gates and the semble/codegra
         ['NotebookEdit', { notebook_path: join(proj, 'n.ipynb'), new_source: 'x' }],
         ['AskUserQuestion', { questions: [] }], ['mcp__myfiles__list', {}], ['Agent', { prompt: 'x' }],
       ]
-      let n = 0
       for (const [tool_name, tool_input] of calls) {
         const r = await claudeHook('PreToolUse', payload('PreToolUse', { cwd: proj, tool_name, tool_input }), ctx(), deps())
         expect({ tool_name, denied: decision(r.stdout).permissionDecision === 'deny' }).toEqual({ tool_name, denied: false })
-        expect({ tool_name, calls: loadLedger('claude', SID).turnTools.calls }).toEqual({ tool_name, calls: ++n })
       }
       expect(loadLedger('claude', SID).mcp['myfiles']?.n).toBe(1)
     })
@@ -526,8 +503,6 @@ describe('PostToolUse: H25 skill loads, H24 reads, H14 capture of web and MCP ca
       expect(readFlow('claude', SID)?.stack[0]).toMatchObject({ workflow: 'plan-build', source: 'skill' })
       expect(loadLedger('claude', SID).skills['plan-build']?.n).toBe(1)
       expect(s.appended.flatMap(a => (a[2] as Array<{ ev: string }>).map(e => e.ev)).filter(ev => ev === 'prompt-signal')).toEqual([])
-      await claudeHook('PostToolUse', payload('PostToolUse', { tool_name: 'Read', tool_input: { file_path: join(REPO, 'README.md') }, tool_response: { type: 'text' } }), ctx(), deps())
-      expect(loadLedger('claude', SID).turnTools.read).toContain(join(REPO, 'README.md'))
     })
   })
 
@@ -556,60 +531,33 @@ describe('PostToolUseFailure and PostToolUse: H24 MCP results, the session failu
   const WF = 'mcp__plugin_buracle_web-fetch__fetch_url'
   const failure = (tool: string, extra: Record<string, unknown> = {}) => payload('PostToolUseFailure', { tool_name: tool, tool_input: { query: 'bun 1.4 release notes' }, tool_use_id: 'toolu_1', error: 'MCP error -32603: search failed (captcha)', ...extra })
   const success = (tool: string) => payload('PostToolUse', { tool_name: tool, tool_input: { query: 'bun 1.4 release notes' }, tool_response: [{ type: 'text', text: 'results' }] })
-  const webSearch = async () => decision((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), ctx(), deps())).stdout)
 
-  test('servers in mcp.off.claude are unavailable for good: the built-in web search is allowed with an "off" note and the router leaves them out; off only in Codex changes nothing here', async () => {
+  test('failing calls of a server are counted in a row and a success resets them; the built-in web search passes without a note all along', async () => {
     await withSandbox(async () => {
-      const off = (claude: string[], codex: string[] = []) => ctx({ mcp: { shared: true, off: { claude, codex, opencode: [], omp: [], qwen: [], pi: [], agy: [] } } })
-      const search = async (c: AdapterContext) => decision((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), c, deps())).stdout)
-      const route = async (c: AdapterContext) => context((await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: 'search the web for the bun 1.4 release notes' }), c, deps())).stdout)
-      expect(String((await search(off([], ['web-search', 'web-fetch']))).permissionDecisionReason)).toContain(WS)
-      expect(String((await search(off(['web-search']))).permissionDecisionReason)).toContain(WF)
-      expect(await route(off(['web-search']))).not.toContain(WS)
-      const allowed = await search(off(['web-search', 'web-fetch']))
-      expect(allowed.permissionDecision).toBeUndefined()
-      expect(String(allowed.additionalContext)).toContain('MCP server is off, so the built-in web search is allowed as a fallback')
-      const fetch = decision((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebFetch', tool_input: { url: 'https://example.com/blog/post', prompt: 'x' } }), off(['web-fetch']), deps())).stdout)
-      expect(fetch.permissionDecision).toBeUndefined()
-    })
-  })
-
-  test('Claude Code\'s own off settings count too: deniedMcpServers in the user settings, the /mcp toggle of this project; a file over 4 MB counts as nothing', async () => {
-    await withSandbox(async () => {
-      const search = async () => decision((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), ctx(), deps())).stdout)
-      mkdirSync(paths.claudeDir(), { recursive: true })
-      writeFileSync(join(paths.claudeDir(), 'settings.json'), JSON.stringify({ deniedMcpServers: [{ serverName: 'plugin:buracle:web-search' }] }))
-      expect(String((await search()).permissionDecisionReason)).toContain(WF)
-      writeFileSync(paths.claudeJson(), JSON.stringify({ projects: { '/tmp/project': { disabledMcpServers: ['web-fetch'] }, '/tmp/other': { disabledMcpServers: ['context7'] } } }))
-      const allowed = await search()
-      expect(allowed.permissionDecision).toBeUndefined()
-      expect(String(allowed.additionalContext)).toContain('MCP server is off')
-      writeFileSync(join(paths.claudeDir(), 'settings.json'), JSON.stringify({ deniedMcpServers: [{ serverName: 'plugin:buracle:web-search' }], pad: 'x'.repeat(4 * 1024 * 1024) }))
-      expect(String((await search()).permissionDecisionReason)).toContain(WS)
-    })
-  })
-
-  test('two failing web-search calls send the built-in web search to web-fetch, two failing web-fetch calls let it through with the fallback note; a success resets the count', async () => {
-    await withSandbox(async () => {
-      const route = async () => context((await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: 'search the web for the bun 1.4 release notes' }), ctx(), deps())).stdout)
-      expect(await route()).toContain('web-search')
+      const passes = async () => expect((await claudeHook('PreToolUse', payload('PreToolUse', { tool_name: 'WebSearch', tool_input: { query: 'bun 1.4 release notes' } }), ctx(), deps())).stdout).toBe('')
       expect(await claudeHook('PostToolUseFailure', failure(WS), ctx(), deps())).toEqual({ stdout: '', exitCode: 0 })
-      expect(String((await webSearch()).permissionDecisionReason)).toContain(WS)
+      await passes()
       await claudeHook('PostToolUseFailure', failure(WS), ctx(), deps())
       expect(loadLedger('claude', SID).mcpErrors).toEqual({ 'web-search': 2 })
-      const redirected = await webSearch()
-      expect(redirected.permissionDecision).toBe('deny')
-      expect(String(redirected.permissionDecisionReason)).toContain(WF)
-      expect(await route()).not.toContain('web-search')
       for (let i = 0; i < 2; i++) await claudeHook('PostToolUseFailure', failure(WF, { tool_input: { url: 'https://html.duckduckgo.com/html/?q=bun+1.4' } }), ctx(), deps())
-      const allowed = await webSearch()
-      expect(allowed.permissionDecision).toBeUndefined()
-      expect(String(allowed.additionalContext)).toContain('MCP server is down, so the built-in web search is allowed as a fallback; mention the fallback in your report.')
+      await passes()
       await claudeHook('PostToolUse', success(WS), ctx(), deps())
       expect(loadLedger('claude', SID).mcpErrors).toEqual({ 'web-fetch': 2 })
-      const back = await webSearch()
-      expect(back.permissionDecision).toBe('deny')
-      expect(String(back.permissionDecisionReason)).toContain(WS)
+    })
+  })
+
+  test('the card leaves out a server that is off: mcp.off.claude, deniedMcpServers in the user settings, the /mcp toggle of this project', async () => {
+    await withSandbox(async sb => {
+      const card = async (c: AdapterContext) => context((await claudeHook('SessionStart', payload('SessionStart', { source: 'resume', cwd: sb.root }), c, deps())).stdout)
+      expect(await card(ctx())).toContain('\n- web-search: ')
+      const off = (claude: string[], codex: string[] = []) => ctx({ mcp: { shared: true, off: { claude, codex, opencode: [], omp: [], qwen: [], pi: [], agy: [] } } })
+      expect(await card(off([], ['web-search']))).toContain('\n- web-search: ')
+      expect(await card(off(['web-search']))).not.toContain('\n- web-search: ')
+      mkdirSync(paths.claudeDir(), { recursive: true })
+      writeFileSync(join(paths.claudeDir(), 'settings.json'), JSON.stringify({ deniedMcpServers: [{ serverName: 'plugin:buracle:web-search' }] }))
+      writeFileSync(paths.claudeJson(), JSON.stringify({ projects: { [sb.root]: { disabledMcpServers: ['web-fetch'] }, '/tmp/other': { disabledMcpServers: ['context7'] } } }))
+      const text = await card(ctx())
+      for (const [id, there] of [['web-search', false], ['web-fetch', false], ['context7', true]] as const) expect({ id, there: text.includes(`\n- ${id}: `) }).toEqual({ id, there })
     })
   })
 
@@ -646,7 +594,7 @@ describe('PostToolUseFailure and PostToolUse: H24 MCP results, the session failu
 describe('Stop: H23 route.audit once per prompt, after the stop guard', () => {
   const stopPayload = payload('Stop', { last_assistant_message: 'Done.', stop_hook_active: false })
 
-  test('an explicitly asked workflow that was not loaded holds the stop once; loading it, or strictness off, lets it through', async () => {
+  test('an explicitly asked workflow that was not loaded holds the stop once; loading it lets it through', async () => {
     await withSandbox(async () => {
       await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: '$plan-build add rate limiting' }), ctx(), deps())
       const first = json((await claudeHook('Stop', stopPayload, ctx(), deps())).stdout)
@@ -657,11 +605,6 @@ describe('Stop: H23 route.audit once per prompt, after the stop guard', () => {
       await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: '$plan-build add a cache' }), ctx(), deps())
       await claudeHook('PostToolUse', payload('PostToolUse', { tool_name: 'Read', tool_input: { file_path: join(PLUGIN, 'skills', 'plan-build', 'SKILL.md') }, tool_response: { type: 'text' } }), ctx(), deps())
       expect(await claudeHook('Stop', stopPayload, ctx(), deps())).toEqual({ stdout: '', exitCode: 0 })
-
-      const off = defaultConfig()
-      off.routing.strictness = 'off'
-      await claudeHook('UserPromptSubmit', payload('UserPromptSubmit', { prompt: '$bugfix the flaky test' }), ctx(off), deps())
-      expect(await claudeHook('Stop', stopPayload, ctx(off), deps())).toEqual({ stdout: '', exitCode: 0 })
     })
   })
 

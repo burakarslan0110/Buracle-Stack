@@ -36,6 +36,7 @@ export const claudeProfile: HarnessProfile = {
     readOnly: { name: "Claude Code's plan mode", leave: 'leave plan mode (Shift+Tab)' },
     approval: true,
   },
+  wakesOnWork: true,
   mcp: {
     prefix: 'mcp__',
     separator: '__',

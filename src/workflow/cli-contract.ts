@@ -7,8 +7,8 @@ export interface CommandSpec {
 
 export const SKILL_COMMANDS: Readonly<Record<string, CommandSpec>> = {
   plan: {
-    subs: ['init', 'capture', 'validate', 'register', 'prepare-native', 'status', 'budget', 'set', 'pause', 'resume', 'complete', 'approve-result', 'verify', 'review', 'unregister', 'audit', 'notes'],
-    nested: { set: ['status', 'phase', 'approved', 'iterations', 'rounds', 'worktree', 'size'], review: ['start', 'done', 'status', 'companion'] },
+    subs: ['init', 'capture', 'validate', 'register', 'prepare-native', 'status', 'full-check', 'set', 'pause', 'resume', 'complete', 'approve-result', 'verify', 'review', 'unregister', 'audit', 'notes'],
+    nested: { set: ['status', 'phase', 'approved', 'iterations', 'rounds', 'worktree'], review: ['start', 'done', 'status', 'companion'] },
   },
   worktree: { subs: ['create', 'branch', 'detect', 'diff', 'cleanup', 'status'] },
   'review-scope': { subs: null },
@@ -18,7 +18,7 @@ export const SKILL_COMMANDS: Readonly<Record<string, CommandSpec>> = {
   rules: { subs: ['lint'] },
   mem: { subs: ['search', 'get', 'write', 'update', 'remember', 'status', 'context', 'capture', 'finalize', 'doctor', 'ui', 'backup', 'restore'] },
   usage: { subs: null },
-  flow: { subs: ['start', 'phase', 'step', 'budget', 'end'] },
+  flow: { subs: ['start', 'phase', 'step', 'end'] },
   index: { subs: ['ensure', 'status'] },
   config: { subs: ['get'] },
   doctor: { subs: 'any', ops: true },

@@ -116,7 +116,7 @@
       },
       {
         "value": 9,
-        "label": "soruya göre yönlendirilen MCP sunucusu"
+        "label": "ajanın seçebildiği MCP sunucusu"
       },
       {
         "value": 6,
@@ -127,7 +127,7 @@
         "label": "her araç çağrısını denetleyen hook"
       },
       {
-        "value": 26,
+        "value": 14,
         "label": "her ajanda aynı metinle çalışan skill"
       },
       {
@@ -438,8 +438,8 @@
   },
   "tools": {
     "eyebrow": "Araçlar",
-    "title": "Her soru, onun için yapılmış araca gider",
-    "sub": "Yönlendirme her soru türünü dokuz MCP sunucusundan birine gönderir. Hangi soruyu yanıtladığını ve ne kattığını görmek için bir sunucu seç.",
+    "title": "Her soru türü için bir araç",
+    "sub": "Dokuz MCP sunucusu harness'ının yerleşik araçlarının yanında durur, hangisini kullanacağına ajan karar verir. Hangi soruyu yanıtladığını ve ne kattığını görmek için bir sunucu seç.",
     "routerLabel": "Dokuz MCP sunucusu",
     "ask": "Ajan soruyor",
     "servers": [

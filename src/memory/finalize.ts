@@ -263,6 +263,8 @@ interface FinalizePass {
   rec: SessionRecord
   project?: ProjectRecord
   digest: SpoolDigest
+  /** The session has work no capture has seen yet. */
+  fresh?: true
 }
 
 async function projectOf(rec: SessionRecord | undefined, cwd: string | undefined): Promise<{ project?: ProjectRecord, excluded: boolean }> {
@@ -348,7 +350,7 @@ async function finalizePass(h: Harness, sid: string, opts: FinalizeOptions): Pro
   // The file list stays in the record: the distillation reads it there, also on a later try.
   const ended: SessionRecord = { ...base, status: 'ended', finalizedMs: now, ...(stats !== undefined ? { stats } : {}), ...(touched.length > 0 ? { files: touched } : {}) }
   writeSessionRecord(ended)
-  return { result, rec: ended, ...(project !== undefined ? { project } : {}), digest }
+  return { result, rec: ended, ...(project !== undefined ? { project } : {}), digest, ...(snap.size > 0 ? { fresh: true as const } : {}) }
 }
 
 /**
@@ -360,7 +362,8 @@ async function captureStep(h: Harness, sid: string, pass: FinalizePass, opts: Fi
   const { project } = pass
   const now = opts.nowMs ?? Date.now()
   const rec = readSessionRecord(h, sid) ?? pass.rec
-  const prior = rec.capture
+  // New work gets tries and holds of its own: what an earlier stretch of a continued session used up says nothing about it.
+  const prior = pass.fresh === true && rec.capture !== undefined ? { ...rec.capture, tries: 0, holds: 0 } : rec.capture
   const tries = prior?.tries ?? 0
   // A session without a project bucket has nothing to capture (a home directory or a memory.exclude folder):
   // a done mark keeps every pending scan from listing it as owed (PRD R1).
@@ -397,7 +400,8 @@ async function captureStep(h: Harness, sid: string, pass: FinalizePass, opts: Fi
       : { state: 'retry', tries, holds: held, lastTryMs: now, detail: why }
   } else next = { state: 'done', tries, lastTryMs: now, ...(distill?.sha !== undefined ? { sha: distill.sha } : prior?.sha !== undefined ? { sha: prior.sha } : {}) }
   if (next.state === 'gave-up' && prior?.state !== 'gave-up') log('warn', 'memory: a session capture was given up; its session memory stays', { h, sid, detail: next.detail })
-  writeSessionRecord({ ...rec, capture: next })
+  // Read again: a prompt that arrived during the model call marked the session active, and that mark has to stay.
+  writeSessionRecord({ ...(readSessionRecord(h, sid) ?? rec), capture: next })
   const out: CaptureSummary = { state: next.state }
   if (distill !== undefined) {
     const { ran, skipped: sk, detail, candidates, summary, ranBy, model } = distill

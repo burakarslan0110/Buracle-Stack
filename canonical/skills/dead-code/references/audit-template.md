@@ -58,7 +58,7 @@ details only for items that need them.
 Larger batches can run through the plan-build workflow; nothing has been changed yet.
 
 ## Not checked
-- <candidate or area> — <reason: budget, no codegraph index, knip not installed, script warning …>
+- <candidate or area> — <reason: no codegraph index, knip not installed, script warning …>
 
 ## Commands run
 - `<command>` → <one-line result>

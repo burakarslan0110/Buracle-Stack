@@ -39,9 +39,9 @@ const CODEX_PLUGIN_PARTS = ['skills', 'hooks', 'mcpServers']
 const CODEX_TUI_KEYS = String.raw`right_click_paste(status_line[a-z_]*?)(?:theme|pet)`
 const CODEX_TUI_STATUS_KEYS = ['status_line', 'status_line_use_colors', 'terminal_title']
 // The hook event enum of Codex (HookEventsToml), read up to `Interrupt`. A failure event next to PostToolUse would split off as a `Failure` or `Error` fragment.
-// In 0.172.0 every run after `HookEventsToml` is a shorter copy (no PostModelRequest, UserPromptSubmit or Stop); the full
-// run follows `HookHandlerConfig`.
-const CODEX_HOOK_EVENTS = String.raw`(?:HookEventsToml|HookHandlerConfig)((?:[A-Z][a-z]+)+?Interrupt)`
+// The binary holds shorter copies too (no PostModelRequest, UserPromptSubmit or Stop), and what stands before the full run
+// moves between releases (`HookHandlerConfig` in 0.172.0, `v2` in 0.180.0), so the run is found by its first event.
+const CODEX_HOOK_EVENTS = String.raw`(PreModelRequest(?:[A-Z][a-z]+)+?Interrupt)`
 const CODEX_HOOK_EVENT_NAMES = ['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt']
 const CODEX_HOOKS_DOC = 'https://developers.openai.com/codex/hooks'
 const CHECKED = 'checked 2026-12-22'
@@ -56,7 +56,7 @@ export const HOST_LIMITS: readonly HostLimit[] = [
   },
   {
     id: 'codex.background-wait', harness: 'codex', feature: 'backgroundWait', kind: 'limit', checkedOn: '0.179.0',
-    reason: 'the Stop payload carries no task data and nothing wakes a Codex turn when a background command ends', fallback: 'the stop guard holds the turn as usual',
+    reason: 'the Stop payload carries no task data and nothing wakes a Codex turn when a background command ends', fallback: 'the agent waits in the foreground: `buracle plan pause --for background` is refused and the stop guard holds the turn, unless an orchestrator wakes the session',
     probe: { kind: 'binary-schema', title: String.raw`^stop\.command\.input$`, closedBy: 'task|background|job|running', expect: ['last_assistant_message', 'stop_hook_active', 'turn_id'] },
     recheck: `codex-rs/hooks/src/schema.rs StopCommandInput (session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message: no task data); ${CHECKED}`,
   },
@@ -78,10 +78,10 @@ export const HOST_LIMITS: readonly HostLimit[] = [
     recheck: `the Tool coverage table of ${CODEX_HOOKS_DOC} (write_stdin polls skip PreToolUse and may deliver the original command's PostToolUse); ${CHECKED}`,
   },
   {
-    id: 'codex.failed-mcp-mask', harness: 'codex', feature: 'failedMcpMask', kind: 'limit', checkedOn: '0.179.0',
+    id: 'codex.failed-mcp-mask', harness: 'codex', feature: 'failedMcpMask', kind: 'limit', checkedOn: '0.180.0',
     reason: 'Codex runs PostToolUse only for a call that succeeded (`core/src/tools/registry.rs` passes no payload otherwise), so the output of a failed MCP call reaches the model unmasked', fallback: 'the masking of every successful shell and MCP result',
     probe: { kind: 'binary-run', pattern: CODEX_HOOK_EVENTS, closedBy: '[fF]ail|[eE]rror', expect: CODEX_HOOK_EVENT_NAMES },
-    recheck: `codex-rs/core/src/tools/registry.rs (post_tool_use_payload = if success { … } else { None }) and the PostToolUse section of ${CODEX_HOOKS_DOC} (a non-zero exit fires PostToolUse for Bash only); the probe sees a failure hook event, not a change of that success check; ${CHECKED}`,
+    recheck: `codex-rs/core/src/tools/registry.rs (post_tool_use_payload = if success { … } else { None }) and the PostToolUse section of ${CODEX_HOOKS_DOC} (a non-zero exit fires PostToolUse for Bash only); the probe sees a failure hook event, not a change of that success check; checked 2027-01-02`,
   },
   {
     id: 'codex.live-panes', harness: 'codex', feature: 'livePanes', kind: 'limit', checkedOn: '0.179.0',
@@ -194,8 +194,13 @@ export const HOST_LIMITS: readonly HostLimit[] = [
     recheck: 'the built-in tool list of `pi --help` (read, bash, edit, write, grep, find, ls) and docs/extensions.md of the pi-coding-agent 1.5.2 package; checked 2026-12-22',
   },
   {
+    id: 'pi.background-wait', harness: 'pi', feature: 'backgroundWait', kind: 'limit', checkedOn: '1.12.0',
+    reason: 'Pi has no background command or subagent of its own, so nothing wakes an idle session; only an extension can start a turn (`pi.sendMessage` with `triggerTurn`)', fallback: 'the agent waits in the foreground: `buracle plan pause --for background` is refused and the stop guard holds the turn, unless an orchestrator wakes the session',
+    recheck: 'README.md and docs/extensions.md (`triggerTurn`) of the pi-coding-agent 1.12.0 package; checked 2027-01-02',
+  },
+  {
     id: 'pi.no-path-rules', harness: 'pi', feature: 'pathRules', kind: 'limit', checkedOn: '1.7.0',
-    reason: 'Pi loads AGENTS.md and CLAUDE.md context files and no rule scoped to file paths (docs/configuration.md)', fallback: 'the AGENTS.md block names the path rules and H03 hands the matching rule over at the first edit of a file',
+    reason: 'Pi loads AGENTS.md and CLAUDE.md context files and no rule scoped to file paths (docs/configuration.md)', fallback: 'the AGENTS.md block names the path rules and a note brings the matching rule with the first edit of a file',
     recheck: 'the Context files section of docs/configuration.md of the pi-coding-agent 1.5.2 package; checked 2026-12-22',
   },
 ]

@@ -2,10 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { backgroundInstallArgv, CODEGRAPH_GATE_MS, codegraphGate, expireLaunchFailures, LAUNCH_DOWN_TTL_MS, recordLaunchFailure, run as mcpRun } from '../../src/cli/commands/mcp'
-import { classifyTool } from '../../src/core/events'
 import { INDEX_SETTINGS } from '../../src/core/workspace'
-import { harnessMcpToolName, mcpHealthOf, routeTool, type RoutingPolicy } from '../../src/core/policy/routing'
-import { loadCanonicalSync } from '../../src/engine/canonical'
+import { mcpHealthOf } from '../../src/core/policy/routing'
 import * as paths from '../../src/engine/paths'
 import { emptyToolchainState, updateToolchainState } from '../../src/engine/toolchain/state'
 import type { ToolchainItem, ToolchainOptions } from '../../src/engine/toolchain/index'
@@ -248,12 +246,6 @@ function healthEntry(id: string): Record<string, unknown> | undefined {
   return (JSON.parse(readFileSync(paths.healthFile(), 'utf8')) as { mcp?: Record<string, Record<string, unknown>> }).mcp?.[id]
 }
 
-const POLICY: RoutingPolicy = { ...loadCanonicalSync(paths.canonicalDir()).routing, strictness: 'enforce' }
-const webSearch = (h: 'claude' | 'opencode' | 'omp') => {
-  const tool = { claude: 'WebSearch', opencode: 'websearch', omp: 'web_search' }[h]
-  return { harness: h, sessionId: 's', cwd: '/w', tool, input: { query: 'bun 1.4 changelog' }, ...classifyTool(h, tool, { query: 'bun 1.4 changelog' }, '/w') }
-}
-
 // A toolchain copy takes over the launcher through execve; a server from the package runner runs as its child (the last case).
 describe('buracle mcp run: the launcher becomes the server (PERF-5)', () => {
   test('a toolchain copy replaces the launcher process: the server has its pid and its exit code is the exit code', async () => {
@@ -345,20 +337,9 @@ describe('buracle mcp run: a failed start makes the built-in fallback reachable 
       expect(until - before).toBeGreaterThanOrEqual(LAUNCH_DOWN_TTL_MS)
       expect(until - Date.now()).toBeLessThanOrEqual(LAUNCH_DOWN_TTL_MS)
       const health = () => mcpHealthOf(JSON.parse(readFileSync(paths.healthFile(), 'utf8')) as unknown, Date.now())
-      for (const h of ['claude', 'opencode', 'omp'] as const) {
-        const d = routeTool(webSearch(h), POLICY, health())
-        expect({ h, action: d.action }).toEqual({ h, action: 'deny' })
-        expect(d.action === 'deny' ? d.reason : '').toContain(harnessMcpToolName(h, 'web-fetch', 'fetch_url'))
-      }
-      await recordLaunchFailure('web-fetch', 'the server exited with code 1 0.3 s after it started', Date.now())
-      for (const h of ['claude', 'opencode', 'omp'] as const) {
-        const d = routeTool(webSearch(h), POLICY, health())
-        expect({ h, action: d.action }).toEqual({ h, action: 'allow' })
-        expect(d.action === 'allow' ? d.context?.join(' ') : '').toContain('fallback')
-      }
+      expect(health()['web-search']).toBe('down')
       const raw = JSON.parse(readFileSync(paths.healthFile(), 'utf8')) as unknown
-      const later = routeTool(webSearch('claude'), POLICY, mcpHealthOf(raw, until + 60_000))
-      expect(later.action === 'deny' ? later.reason : '').toContain('mcp__plugin_buracle_web-search__search')
+      expect(mcpHealthOf(raw, until + 60_000)['web-search']).toBe('unknown')
     })
   })
 

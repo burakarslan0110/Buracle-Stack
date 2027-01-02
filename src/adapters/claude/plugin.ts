@@ -296,7 +296,7 @@ export function hooksJson(classic: readonly ClassicHook[], withModule: boolean):
     ;(hooks[h.event] ??= []).push(group)
   }
   const out: Record<string, unknown> = {
-    description: 'Buracle Stack: command hooks are the backbone (guards, consent, stop guard, prompt routing, usage ledger, workflow tracking, memory, compaction, file checks, code indexes); the mod adds the workflow band above the prompt, the consent dialog, turn receipts, panes and commands',
+    description: 'Buracle Stack: command hooks are the backbone (guards, consent, stop guard, usage ledger, workflow tracking, memory, compaction, file checks, code indexes); the mod adds the workflow band above the prompt, the consent dialog, turn receipts, panes and commands',
   }
   if (withModule) out['modules'] = ['./register.tsx']
   out['hooks'] = hooks
@@ -305,7 +305,7 @@ export function hooksJson(classic: readonly ClassicHook[], withModule: boolean):
 
 export function canonicalContentHash(c: CanonicalBundle): string {
   return valueHash({
-    config: c.config, mcp: c.mcp, tools: c.tools, hooks: c.hooks, routing: c.routing,
+    config: c.config, mcp: c.mcp, tools: c.tools, hooks: c.hooks,
     statusline: c.statusline,
     rules: c.rules.map(r => ({ id: r.id, scope: r.scope, frontmatter: r.frontmatter, body: r.body })),
     skills: c.skills.map(s => ({ id: s.id, files: s.files.map(f => ({ path: f.path, content: f.content, mode: f.mode & 0o111 ? 1 : 0 })) })),
@@ -358,7 +358,7 @@ export function pluginJson(withTypes: boolean, version: string): Record<string, 
   const out: Record<string, unknown> = {
     name: PLUGIN_NAME,
     version,
-    description: 'Buracle Stack for Claude Code. One engineering setup, one memory, every coding agent: command hooks for guards, consent, the stop guard, prompt routing, workflow tracking, memory and code indexes; a mod that adds the workflow band above the prompt, the consent dialog, turn receipts, panes and commands; plan-build/goal-build/bugfix workflows and other skills; read-only review agents; MCP servers and language servers from Buracle Stack\'s toolchain; the buracle CLI on PATH',
+    description: 'Buracle Stack for Claude Code. One engineering setup, one memory, every coding agent: command hooks for guards, consent, the stop guard, workflow tracking, memory and code indexes; a mod that adds the workflow band above the prompt, the consent dialog, turn receipts, panes and commands; plan-build/goal-build/bugfix workflows and other skills; read-only review agents; MCP servers and language servers from Buracle Stack\'s toolchain; the buracle CLI on PATH',
     author: { name: OWNER_NAME },
   }
   if (withTypes) out['types'] = './types/index.d.ts'

@@ -47,7 +47,7 @@ and keep the old results next to the new ones in the report.
 
 For each improved, regressed or unclear case, open one passing and one failing transcript and
 quote the deciding event: the first tool call, the skill load, the denied call, the missing file.
-If the deciding event is a routing denial (a Buracle Stack hook refused a built-in tool), say which rule
+If the deciding event is a hook denial (a Buracle Stack guard refused a call), say which rule
 fired. A difference without a transcript line behind it goes under Caveats, not into the table.
 
 ## Record the outcome

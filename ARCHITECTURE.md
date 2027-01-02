@@ -10,8 +10,8 @@ not in this repository; the code and tests are the reference.
 
 | Layer | Holds | Rule |
 | --- | --- | --- |
-| `canonical/` | Skills, rules, review agents and YAML data (`hooks.yaml`, `mcp.yaml`, `tools.yaml`, `routing.yaml`, `statusline.yaml`, `buracle.yaml`, `skill-triggers.yaml`, `notices.yaml`, `tips.yaml`) | Names no harness. Its one generated file is `skills/buracle/references/commands.md` |
-| `src/core/` | Pure logic: guards, routing, plan and flow state, harness profiles, status rendering, memory formats, redaction | No IO, clock or randomness; relative imports only (`tests/core/purity.test.ts`). Copied unchanged into the Claude plugin |
+| `canonical/` | Skills, rules, review agents and YAML data (`hooks.yaml`, `mcp.yaml`, `tools.yaml`, `statusline.yaml`, `buracle.yaml`, `notices.yaml`, `tips.yaml`) | Names no harness. Its one generated file is `skills/buracle/references/commands.md` |
+| `src/core/` | Pure logic: guards, explicit skill invocations, plan and flow state, harness profiles, status rendering, memory formats, redaction | No IO, clock or randomness; relative imports only (`tests/core/purity.test.ts`). Copied unchanged into the Claude plugin |
 | `src/engine/` | IO: paths, files, processes, git, config, the transaction engine, toolchain, install and update | Every write into a harness folder goes through `src/engine/txn.ts` |
 | `src/adapters/` | One folder per harness, plus `shared/` (the hook pipeline and common code) | An adapter decodes its host's payloads and encodes its answers; decisions come from `core` and the pipeline |
 | `src/workflow/` | Plans, flows, worktrees, review scope, project sync, lint, the session store, the second opinion | |
@@ -27,10 +27,8 @@ Skills. A skill is a folder under `canonical/skills/` with a `SKILL.md` and opti
 `evals/`. The text is the same for every harness, with no placeholders or harness-only blocks (`buracle skills lint`
 rejects them). The build renders each skill once into `harness/agents-skills/<id>`, and `buracle install` writes it to
 `~/.agents/skills/<id>`, which Codex, OpenCode, Oh My Pi, Qwen Code and Pi read themselves. AGY CLI reads only its own
-skills folder, so the install links each skill into it. Claude Code reads the plugin's bundled copy. The 12 domain
-skills are model-loaded, not commands: the `domains:` section of `canonical/skill-triggers.yaml` gives each one topic
-phrases, file globs and imports, and the routing hooks (H22 on the prompt, H24 on an edit) name a match once per session,
-recorded in the usage ledger as `skill:<id>` (`src/core/policy/skill-router.ts`; `skills.autoload` turns it off).
+skills folder, so the install links each skill into it. Claude Code reads the plugin's bundled copy.
+No phrase or file loads a skill: one loads from an exact invocation, or the agent picks it from its description.
 
 Skill sharing finds skills the user put into one harness's own skill folder. The user starts it with the explicit
 `share-skill` skill, which runs `skills scan` and `skills share`. `src/core/skill-share.ts` classifies the user-level
@@ -44,11 +42,11 @@ Hooks. `canonical/hooks.yaml` lists 26 hooks (`H01` to `H28`; `H26` and `H27` ar
 Each names what it does, whether it can block, whether it fails open or closed, and its binding per harness. Every
 harness runs the same pipeline behind them.
 
-MCP. `canonical/mcp.yaml` declares each server: how to launch it, its API-key variable and its routing category. A
+MCP. `canonical/mcp.yaml` declares each server: how to launch it, its API-key variable and the needs it serves. A
 server ships to every harness unless it says `except: [<harness>]` or `harnesses: [...]`. Each entry runs
 `buracle mcp run <id>`, a thin forwarder (context7, semble, web-search and web-fetch share one backend per machine,
-chrome-devtools starts lazily, codegraph runs once per session). `canonical/routing.yaml` and the routing hooks decide
-which tool answers which question.
+chrome-devtools starts lazily, codegraph runs once per session). No hook
+chooses a tool: `canonical/rules/always/tooling.md` lists what works well for which need, and the agent decides.
 
 Brain. One CortexDB file serves every harness through the `buracle-memory` MCP server and `buracle mem`.
 
@@ -56,7 +54,7 @@ Rules and review agents travel with them. `canonical/rules/always/` loads in eve
 (`buracle rules lint`); `canonical/rules/paths/` loads when the agent first touches a matching file. Review agents in
 `canonical/agents/` share text through `{{include:review-shared#<part>}}`, expanded by `resolveAgents`
 (`src/adapters/shared/agents.ts`). Every harness gets the always-on
-rules. Pi has no path rules (H03 hands one over at the first matching edit) and no review agents (it has no subagents).
+rules. Pi has no path rules (a note brings the matching one with the first edit of a file) and no review agents (it has no subagents).
 
 ## Events and the shared pipeline
 
@@ -145,30 +143,33 @@ session memory kept. A failed runner is sorted by `runnerFailureKind` (`src/memo
 transient, each with its own wait. A CLI whose headless mode keeps its tools (profile field `runnerKeepsTools`, AGY CLI)
 runs only with `memory.runners.withTools`. Nothing else runs in the background.
 
-## Plan budget and orchestrated sessions
+## Plan runs, waits and orchestrated sessions
 
-A plan-build or goal-build run has a run size (frontmatter `size:`, default `plan.size`). `BUDGETS` in
-`src/core/plan/budget.ts` maps it to limits on active hours, tasks, waves, full-check runs, review launches, fix rounds
-and judge rounds. `src/workflow/plan-budget.ts` measures the run against them from the run tally (phases, the time it
-waited for the user, full checks with the tree fingerprint each proved, review launches, granted rounds), and `buracle
-plan status`, `validate`, `budget` and the stop guard warn when a limit is passed. Only the user picks `large`: H20
-holds `buracle plan set size large` for their yes, and a file that says `size: large` without it counts as `standard`.
+A plan-build, goal-build or bugfix run has no size and no limit on time, tasks, waves, checks, reviews or rounds.
+Evidence ends a loop: when the same failure comes back with nothing new learned, or only the user can lift the blocker,
+the agent asks with `buracle plan pause --kind decision`. `RUNAWAY_PER_PLAN` and `RUNAWAY_PER_CHAIN`
+(`src/core/plan/state.ts`) only stop a stop guard that continues a turn endlessly.
 
-A bugfix has no plan file. Its budget (`FLOW_BUDGETS` in `src/core/flow/budget.ts`) is measured on its entry in the
-session's flow record: `buracle flow budget --review`, `--fix-round` and `--long-run` count one and refuse past the
-limit.
+`buracle plan full-check` records the tree the last full-check run proved (`src/workflow/plan-run.ts`). `buracle plan
+status` says whether the code changed since, and `verify` and `approve-result` warn when it did. `buracle plan review
+start` and `done` keep the reviews, so a reviewer that runs across a compaction is collected and not launched again.
 
-Both use one clock (`src/core/plan/clock.ts`). Active time is wall time minus the time the run waited for the user: a
-user pause, a question, or a turn that ended until the user's next message. A turn that ended until a worker, a
-subagent or a background command woke the session counts as active. The pipeline tells the clock through
-`src/workflow/run-clock.ts`, which also adds a note to the next tool call when a budget is spent, at most every 30
-minutes.
+The stop guard (H08) holds the turn of an approved plan until it is `VERIFIED`, paused or waiting. A wait is declared
+with `buracle plan pause --for workers` or `--for background --reason "<what>"` (CI, a deploy, a long build, a download).
+It asks nothing, approves nothing and never replaces a pause that waits for the user, and a valid one does not count
+toward the runaway limits. When the session wakes, the plan runs again and the agent checks the result first. Where the
+harness reports its live work (`liveWork` in `src/core/plan/background.ts`), the list is empty and no orchestrator runs
+the session, the guard says so once. The profile field `wakesOnWork` says whether finished work wakes an idle session.
+Where it does not (Codex, Pi) `--for background` is refused without an orchestrator, and the agent waits in the
+foreground. Background work the guard sees by itself stays a shortcut.
 
 `src/core/policy/orchestrator.ts` reads how a session is orchestrated: the markers Orca, herdr and t3code
-set, or `BURACLE_ORCHESTRATED` (`worker`, `lead`, another value for an unknown role, `0`/`false`/`no`/`off` for none). A worker
-is never held at Stop, the lane guard (H01) denies it plan, flow and worktree-cleanup state commands, and H20 denies
+set, or `BURACLE_ORCHESTRATED` (`worker`, `lead`, another value for an unknown role, `0`/`false`/`no`/`off` for none). A
+prompt that holds a lane brief makes the session a worker too, under any orchestrator or none (`isLaneBrief`;
+`src/adapters/shared/lane-session.ts` keeps it in the session state). A role the variable names wins, and a workflow the
+user starts in the session ends the role. A worker is never held at Stop, the lane guard (H01) denies it plan, flow and worktree-cleanup state commands, and H20 denies
 its consent requests with a line that sends them to its coordinator. A lead keeps every hold; its turn may end when
-the last message reports a wait for its workers (`waitsOnWorkers`). `buracle lanes brief` (`src/workflow/lane-brief.ts`,
+the last message reports a wait for its workers (`waitsOnWorkers`) or a wait is declared. `buracle lanes brief` (`src/workflow/lane-brief.ts`,
 `src/cli/commands/lanes.ts`) groups the open tasks into lanes by shared files and `Depends on:` lines and writes one
 brief per lane under the git common dir. `src/workflow/worktree.ts` reads the base of a worktree Buracle Stack did not
 create from its branch's reflog.

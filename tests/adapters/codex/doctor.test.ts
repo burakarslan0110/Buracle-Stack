@@ -212,26 +212,18 @@ describe('codex doctor', () => {
     expect(permissionCheck({ approval_policy: 'on-request' }, { permissions: { bypass: false, enforce: true } })).toEqual({ level: 'ok', check: 'codex.permissions', detail: expect.stringContaining('permissions.bypass is off') })
   })
 
-  test('routing keys: critical MCP tools top-level, startup grace 0, web search off under enforce', () => withSandbox(async ({ home }) => {
+  test('routing keys: critical MCP tools top-level, startup grace 0; web_search is the user\'s', () => withSandbox(async ({ home }) => {
     await applyPlans([await adapter.installPlan(ctx())])
     const toml = Bun.TOML.parse(readFileSync(join(home, '.codex', 'config.toml'), 'utf8')) as Record<string, any>
     expect(routingCheck(toml, ctx()).level).toBe('ok')
     const hidden = { ...toml, mcp_servers: { ...toml['mcp_servers'], codegraph: { ...toml['mcp_servers']['codegraph'], omit_tools_from: ['deferred'] } } }
     expect(routingCheck(hidden, ctx()).detail).toContain('the tools of codegraph can hide')
-    const { mcp_optional_startup_grace_ms: _grace, web_search: _ws, ...rest } = toml
+    const { mcp_optional_startup_grace_ms: _grace, ...rest } = toml
     const loose = routingCheck(rest, ctx())
     expect(loose.level).toBe('warn')
     expect(loose.detail).toContain('mcp_optional_startup_grace_ms is unset')
-    expect(loose.detail).toContain('web_search is unset')
-    const nudge = defaultConfig()
-    nudge.routing.strictness = 'nudge'
-    expect(routingCheck({ ...toml, web_search: 'live' }, { ...ctx(), config: nudge }).level).toBe('ok')
-    const bothOff = defaultConfig()
-    bothOff.mcp.off.codex = ['web-search', 'web-fetch']
-    expect(routingCheck(rest, { ...ctx(), config: bothOff }).detail).not.toContain('web_search is unset')
-    const searchOff = defaultConfig()
-    searchOff.mcp.off.codex = ['web-search']
-    expect(routingCheck(rest, { ...ctx(), config: searchOff }).detail).toContain('web_search is unset')
+    expect(loose.detail).not.toContain('web_search')
+    expect(routingCheck({ ...toml, web_search: 'live' }, ctx()).level).toBe('ok')
   }))
 
   test('Codex\'s own config check: a config it cannot load is an error, ignored keys are warnings (read from config.load only)', () => {

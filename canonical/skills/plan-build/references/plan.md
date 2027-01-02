@@ -1,13 +1,13 @@
 # Plan phase (feature)
 
-Outcome: an approved plan of a known run size, in which every task has a known location, a chosen approach and a command that proves it. No production code in this phase.
+Outcome: an approved plan in which every task has a known location, a chosen approach and a command that proves it. No production code in this phase.
 
 ## P1. Preconditions
 
 1. If the session is in a read-only plan mode, ask the user to leave it first: this workflow writes its own plan file.
 2. Mark the phase: `buracle flow phase plan`.
 3. Read the switches once: `buracle config get plan` prints them as JSON. This phase uses `planApproval`, `branchIsolation`, `questions`, `reviews.plan`, `reviews.companion`, `modelSwitch` and `nativePlanMode`; verify uses `reviews.changes`. If the command fails, use the shipped defaults (every switch on, `reviews.companion`, `modelSwitch` and `nativePlanMode` off) and mention that in the approval message. `nativePlanMode: on`: after P2, continue with [native-plan.md](native-plan.md), which moves P3 to P7 into the harness's plan mode.
-4. Memory pass, at most three queries: `memory_search` for the feature area, the modules you expect to touch, and key terms in the user's own words (any language works). `memory_get` at most three useful hits. They are leads to check against the code, not facts.
+4. Memory pass: `memory_search` for the feature area, the modules you expect to touch, and key terms in the user's own words (any language works). `memory_get` the useful hits. They are leads to check against the code, not facts.
 
 ## P2. Frame the work and create the plan file
 
@@ -25,26 +25,26 @@ Outcome: an approved plan of a known run size, in which every task has a known l
    - **Wide refactor:** expand, migrate, contract. Add the new path beside the old one, move callers in batches, delete the old path last.
    - **Builds on a VERIFIED plan:** write a new plan and link the old one in `## Context`.
    - **From an approved PRD** (`docs/requirements/*.md`, or the old `docs/prd/*.md`): link it in `## Context`. Its Must requirements become "Done when" lines of the Goal, its *Out of scope* list becomes Scope → Out, and its open questions are answered in P4 or recorded under `## Assumptions`. Do not re-ask what the PRD already settled.
-   - **Run size:** `small` (one module, one wave), `standard` (a few modules, up to three waves) or `large` (up to five waves). It sets the budget; `buracle plan --help` lists it. You pick between `small` and `standard`. `large` is the user's choice: when the work cannot be split, ask with your structured-question tool (`large`, or sequential plans, which you recommend) and set it only after their yes. Buracle Stack holds the command until then. Many small tasks are fine. A task whose proof needs a long run, or that bundles behaviors, is split. Bigger than large: propose sequential plans and ask which part comes first.
-3. `buracle plan init --type feature --title "<short title>" --json` prints `{path, slug}`. When the title has no Latin letters, add `--slug` with two to four short English kebab-case words for the topic (`--slug saved-search`): without it, init stops with `slug_required`. Then `buracle plan register <absolute path> --phase plan` and `buracle plan set size <small|standard>` (skip it for the `plan.size` default). From here on, write findings into the plan as you go: the file survives a compaction, your context does not.
+   - **Length:** as many tasks as the work needs; no size or task count applies. A task whose proof needs a long run, or that bundles behaviors, is split. When the work holds parts that are worth shipping on their own, propose sequential plans and ask which part comes first.
+3. `buracle plan init --type feature --title "<short title>" --json` prints `{path, slug}`. When the title has no Latin letters, add `--slug` with two to four short English kebab-case words for the topic (`--slug saved-search`): without it, init stops with `slug_required`. Then `buracle plan register <absolute path> --phase plan`. From here on, write findings into the plan as you go: the file survives a compaction, your context does not.
 
 ## P3. Explore (read-only)
 
-Keep going until every future task has a location, an approach and a verification command. For a structural change (a new module, a boundary, a data flow), load the `system-architecture` skill first, then the domain skill of the touched area. When the change touches more than one area, run steps 1 to 7 as 2 to 4 read-only lanes (SKILL.md, *Lanes and documents*) and merge their `path:line` facts yourself.
+Keep going until every future task has a location, an approach and a verification command. When the change touches more than one area, run steps 1 to 7 as 2 to 4 read-only lanes (SKILL.md, *Lanes and documents*) and merge their `path:line` facts yourself.
 
-1. Current behavior and entry points: semble `search` with the intent in plain words, then read the best hits.
-2. Structure: codegraph for every symbol you expect to change (callers, callees, implementations). Callers you could break need test coverage in the plan.
-3. Patterns to copy: semble `find_related` on the closest existing feature.
+1. Current behavior and entry points: semble `search` with the intent in plain words finds them fast; read the best hits.
+2. Structure: for every shared symbol you expect to change, its callers, callees and implementations (codegraph shows them in one call). Callers you could break need test coverage in the plan.
+3. Patterns to copy: the closest existing feature (semble `find_related` finds look-alikes).
 4. Exact names (routes, flags, config keys, error strings): `rg`.
-5. Libraries: read the installed version from the lockfile or manifest, then context7 `resolve-library-id` and `query-docs` for that version. Never write signatures or defaults from memory.
-6. Outside facts (protocols, services, release notes): web-search, then web-fetch the primary source. Thin docs: grep for real-world usage.
+5. Libraries: read the installed version from the lockfile or manifest, and look up every signature or default you are not sure of (context7 has the docs by version).
+6. Outside facts (protocols, services, release notes): search the web and read the primary source. Thin docs: public code (the grep server) shows real usage.
 7. How to test, type-check, lint, build and run the program (package scripts, Makefile, CI config). Record the exact commands in `## Context`.
 
 ## P4. Clarify
 
 Ask only when the answer changes the plan: behavior the user would notice, scope edges, compatibility or data risk, a real trade-off between valid approaches. Never ask what the code can tell you.
 
-- At most three questions per round and two rounds, batched into one structured-question tool call per round. Pause before asking (SKILL.md, *Talking to the user*).
+- Ask only what changes the plan, and batch the questions of a round into one structured-question tool call. Pause before asking (SKILL.md, *Talking to the user*).
 - Each question offers 2 to 4 options that name real files, symbols or behaviors. Put your recommendation first and mark it "(recommended)".
 - If `branchIsolation` is on, the request carried no `--worktree`, `--new-branch` or `--current-branch` flag, and the session is not already in a worktree something else made (P9 step 5), add: "Where should implementation run?" with the options separate worktree (recommended) / new branch `plan-build/<slug>` from the current branch / current branch.
 - No answer, or "you decide" (in any language): take your recommendation and record it under `## Assumptions`.
@@ -53,7 +53,7 @@ Ask only when the answer changes the plan: behavior the user would notice, scope
 ## P5. Choose the approach
 
 - Exactly one approach goes into the plan. Record up to five **Key decisions**, each with its reason and the price you accept for it. Mention a rejected alternative in one line only when the user would expect it.
-- Follow the existing architecture and conventions. Add a dependency only when it removes real work, and name it with an exact version checked through context7 or the package registry.
+- Follow the existing architecture and conventions. Add a dependency only when it removes real work, and name it with an exact version checked in the package registry or its docs.
 - Touch the fewest files that do the job.
 
 ## P6. Write the plan
@@ -68,7 +68,6 @@ approved: false
 worktree: false
 type: Feature
 iterations: 0
-size: small
 ---
 # Rate-limit the public API
 
@@ -130,7 +129,7 @@ Key decisions:
 Optional sections, when they earn their place:
 
 - **`## File Structure`** for 4 or more tasks: one line per file the plan creates or changes, with its single responsibility (`` `src/middleware/rate-limit.ts` (create): counts requests per key; no I/O ``). It fixes the split into files before the tasks do.
-- **A `Waves:` line** under `## Approach` when the plan has more than one wave: the task numbers of each wave (`Waves: 1-4 · 5-8 · 9-12`). The tasks of one wave share no file and wait for no task of the same wave. The full checks run once per wave, so the size's wave limit bounds them.
+- **A `Waves:` line** under `## Approach` when the plan has more than one wave: the task numbers of each wave (`Waves: 1-4 · 5-8 · 9-12`). The tasks of one wave share no file and wait for no task of the same wave. The full checks run at the end of each wave.
 - **`## Constraints`** for exact project-wide values every task must honor: a version floor, a required format, an exact string, a platform requirement. One value per line, copied verbatim; tasks point to it instead of repeating it, and the reviewers get it as their checklist. A paragraph of explanation belongs in `## Context`, not here.
 
 Task rules:
@@ -171,7 +170,7 @@ Task rules:
 
    With `reviews.companion` not `off`, start the second opinion now (SKILL.md, *Review agents*, `--role plan`).
 2. Handle the result as described in SKILL.md, *Review agents* (with the `buracle plan review start` and `done` records); collect the second opinion first and triage both reports the same way.
-3. Re-validate with `--strict`. The plan gets one review round: fix the findings and do not launch the reviewer again. The user's approval is the check on the revised plan, and a stale-review warning from `buracle plan set approved true` needs no re-run.
+3. Re-validate with `--strict`. Fix the findings; a second review is worth it only when they changed the approach. The user's approval is the check on the revised plan, and a stale-review warning from `buracle plan set approved true` needs no re-run.
 
 ## P9. Approval gate
 
@@ -184,7 +183,7 @@ Mark the phase: `buracle flow phase approve`.
 1. `buracle plan notes <path> --kind plan --json`. When the web UI runs, its `page` is the review page URL: there the user reads the rendered plan and pins notes to passages.
 2. `buracle plan pause --kind decision --reason "plan approval"`
 3. **Fold in the user's notes:** `buracle plan notes <path> --kind plan --json`. Apply each open note to the plan, or say in the summary why you did not; re-validate after an edit; then mark each applied note with `buracle plan notes --done <id>[,<id>]`. No notes is never an approval.
-4. Show a summary of at most 15 lines: goal, the run size, the approach in two lines, numbered task titles, E2E scenario names, assumptions, review findings (fixed and declined), the notes you applied, the plan path and the review page URL from step 1. Ask with your structured-question tool: "Approve this plan?" with the options Approve (recommended) / Request changes. A free-text answer counts too; see the phrase table in SKILL.md.
+4. Show a summary of at most 15 lines: goal, the approach in two lines, numbered task titles, E2E scenario names, assumptions, review findings (fixed and declined), the notes you applied, the plan path and the review page URL from step 1. Ask with your structured-question tool: "Approve this plan?" with the options Approve (recommended) / Request changes. A free-text answer counts too; see the phrase table in SKILL.md.
 5. Changes requested, in the reply or as new notes on the review page: run step 3 again, edit, re-validate, then ask again. No second plan review.
 
 **On approval:**

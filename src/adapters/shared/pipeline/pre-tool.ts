@@ -1,28 +1,23 @@
-import { join } from 'node:path'
-import { catalogSkills } from '../../../core/catalog'
 import type { HookId, ToolCall } from '../../../core/events'
-import { harnessProfile } from '../../../core/harness/index'
 import type { BashGuardOptions } from '../../../core/policy/bash-guard'
 import { mcpWritePaths } from '../../../core/policy/mcp-paths'
-import { coordinatorLine, laneWorker } from '../../../core/policy/orchestrator'
-import type { McpHealth } from '../../../core/policy/routing'
-import { compileDomain, domainCallText, domainsForCall, domainState, type CompiledSkill, type CompiledTriggers } from '../../../core/policy/skill-router'
+import { coordinatorLine } from '../../../core/policy/orchestrator'
 import { laneStateDenial } from '../../../core/policy/subagent-guard'
-import { markDomainNamed, type ReminderContext, type ReminderResult, type UsageLedger } from '../../../core/policy/usage'
+import type { CallCheck, CallContext } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { log } from '../../../engine/log'
 import { updateLedger } from '../../../workflow/ledger'
-import { notePauseChange } from '../../../workflow/plan-budget'
-import { noteActivity, noteUserWait, spentBudgetNotice } from '../../../workflow/run-clock'
 import { loadState, updateState } from '../../../workflow/session-store'
 import type { AdapterContext } from '../../registry'
 import { consentGate } from '../consent-store'
 import { earlyEdit } from '../plan-mode'
+import { laneWorkerSession } from '../lane-session'
 import { realWriteTarget } from '../realpath'
 import { buracleRepoFor } from '../repo'
 import { selfPaths } from '../self-paths'
 import { CONFIG_PARSERS } from '../write-content'
-import { mcpHealth, routingPolicy, workspaceFacts } from './health'
+import { wakePlan } from './prompt'
+import { workspaceFacts } from './health'
 import { denyReason, guardFailed, readWorkspace, type PipelineDeps } from './types'
 
 export interface PreToolInput {
@@ -31,7 +26,7 @@ export interface PreToolInput {
   subagent: boolean
   /** Guards only (a payload without a session): stop after the denials. */
   guardsOnly?: boolean
-  /** Whether the usage reminders (H24) count and judge this call; their verdict, where the harness ran them at an earlier event of the same call. */
+  /** Whether the usage step (H24) counts and judges this call; its verdict, where the harness ran it at an earlier event of the same call. */
   usage: boolean | UsageVerdict
   /** The files the call edits, for the early-edit note; absent when it is no edit. */
   edits?: readonly string[]
@@ -42,8 +37,8 @@ export interface PreToolInput {
 export interface UsageVerdict {
   deny?: string
   context?: string
-  /** The domain skills `context` names, recorded as named in this ledger once the context reaches the model. */
-  named?: { ledgerId: string, ids: string[] }
+  /** The path rules `context` delivers. */
+  rules?: string[]
 }
 
 export type PreToolDecision =
@@ -57,8 +52,8 @@ export interface WriteTargets {
   contents(guard: WriteGuardContext): NonNullable<WriteGuardContext['contents']>
 }
 
-/** What the usage reminders judge: the call as they see it, whose ledger counts it, and the servers that are up. */
-export interface UsagePlan extends Pick<ReminderContext, 'available' | 'edits' | 'pathRules'> { call: ToolCall, ledgerId: string }
+/** What the usage step judges: the call as it sees it, and whose ledger counts it. */
+export interface UsagePlan extends Pick<CallContext, 'edits' | 'pathRules'> { call: ToolCall, ledgerId: string }
 
 export interface PreToolPorts {
   /** A shell denial only this harness has, after the bash guard. */
@@ -67,9 +62,7 @@ export interface PreToolPorts {
   holdConsent?(command: string, reason: string): Promise<boolean>
   /** The files the call writes; undefined when it writes none the guard reads from the call. */
   writeTargets(call: ToolCall): WriteTargets | { deny: string } | undefined
-  /** The MCP servers the harness's own settings turn off; read only for the calls whose route depends on them. */
-  nativeOff(): string[]
-  usage(call: ToolCall, health: McpHealth): UsagePlan | undefined
+  usage(call: ToolCall): UsagePlan | undefined
   usageDone?(plan: UsagePlan): void | Promise<void>
 }
 
@@ -96,83 +89,27 @@ export async function writeGuardContext(d: Guarded & Pick<PipelineDeps, 'step' |
   }
 }
 
-const domainCache = new WeakMap<object, Pick<CompiledTriggers, 'skills'>>()
-
-/** The domain skills of the skill catalog (the host's own, or the canonical skill list), compiled once per list. */
-function domainSkills(d: Pick<PipelineDeps, 'ctx' | 'skills'>): Pick<CompiledTriggers, 'skills'> | undefined {
-  const list = Array.isArray(d.skills) ? d.skills : d.ctx.canonical?.skills
-  if (!Array.isArray(list)) return undefined
-  let c = domainCache.get(list)
-  if (c === undefined) {
-    const skills: CompiledSkill[] = []
-    for (const s of Array.isArray(d.skills) ? d.skills : catalogSkills(d.ctx.canonical.skills)) {
-      const domain = compileDomain(s)
-      if (domain !== undefined) skills.push({ id: s.id, explicit: false, userInvocable: s.userInvocable, short: '', domain })
-    }
-    c = { skills }
-    domainCache.set(list, c)
-  }
-  return c
-}
-
-/**
- * The domain-skill file signal (H24): an edit of a file of a domain skill's work, or a second such file read in one
- * turn, names the skill once per session. Never for a subagent, and never while `skills.autoload` is off.
- */
-function domainStep(l: UsageLedger, call: ToolCall, d: PipelineDeps, facts: ReminderContext['facts']): { ids: string[], text: string } | undefined {
-  const state = domainState(l, d.ctx.config.skills?.autoload)
-  if (state === undefined) return undefined
-  const base = { ...(facts?.root !== undefined ? { root: facts.root } : {}), cwd: call.cwd, ...(facts?.caseInsensitive === true ? { caseInsensitive: true } : {}) }
-  const hits = domainsForCall(call, domainSkills(d), { base, loaded: Object.keys(l.skills), state, reads: l.turnTools.read })
-  const text = domainCallText(hits, d.harness, id => skillFileOf(d, id))
-  return text !== undefined ? { ids: hits.map(h => h.id), text } : undefined
-}
-
-/** Where the harness reads a skill from, for a host that reads only its own folder (the profile's `skills.linkDir`). */
-function skillFileOf(d: Pick<PipelineDeps, 'ctx' | 'harness'>, id: string): string | undefined {
-  const { linkDir: dir, readsAgentsDir } = harnessProfile(d.harness).skills
-  return dir !== undefined && !readsAgentsDir ? join(d.ctx.paths.harnessConfigDir(d.harness), dir, id, 'SKILL.md') : undefined
-}
-
-/**
- * Records the domain skills of a usage verdict as named, once the note that names them is handed to the model: where
- * preTool applies the verdict, or where a host adds the verdict's context to the tool result itself.
- */
-export function markDelivered(d: Pick<PipelineDeps, 'harness'>, named: UsageVerdict['named']): void {
-  if (named === undefined || named.ids.length === 0) return
-  updateLedger(d.harness, named.ledgerId, l => markDomainNamed(l, named.ids))
-}
-
-/** The usage reminders (H24) for one call: count it in the ledger and judge it. */
-export async function usageVerdict(input: Pick<PreToolInput, 'call'> & { subagent?: boolean }, d: PipelineDeps & Pick<PreToolPorts, 'usage' | 'usageDone'>, health: McpHealth): Promise<UsageVerdict> {
-  const plan = d.usage(input.call, health)
+/** The usage step (H24) for one call: count it in the ledger, check an index root (H03) and bring the path rules of its files. */
+export async function usageVerdict(input: Pick<PreToolInput, 'call'> & { subagent?: boolean }, d: PipelineDeps & Pick<PreToolPorts, 'usage' | 'usageDone'>): Promise<UsageVerdict> {
+  const plan = d.usage(input.call)
   if (plan === undefined) return {}
   const { call, ledgerId, ...rest } = plan
-  const cfg = d.ctx.config.routing
-  const context: ReminderContext = { strictness: cfg.strictness, reminders: cfg.reminders, policy: routingPolicy(d.ctx), facts: workspaceFacts(d.ctx, readWorkspace(d.ctx, d.harness, input.call.sessionId)), ...rest }
-  let result: ReminderResult | undefined
-  let named: { ids: string[], text: string } | undefined
+  const context: CallContext = { facts: workspaceFacts(d.ctx, readWorkspace(d.ctx, d.harness, input.call.sessionId)), ...rest }
+  let result: CallCheck | undefined
   updateLedger(d.harness, ledgerId, l => {
-    result = d.core.reminders(l, call, context)
-    named = undefined
-    if (input.subagent !== true && result.deny === undefined) {
-      try { named = domainStep(result.next, call, d, context.facts) } catch (e) { log('warn', `${d.harness} hook: domain skill step failed; skipped`, { error: e }) }
-      if (named !== undefined) result = { ...result, context: result.context !== undefined ? `${result.context}\n\n${named.text}` : named.text }
-    }
+    result = d.core.checkCall(l, call, context)
     return result.next
   })
   if (result?.deny === undefined) await d.usageDone?.(plan)
-  // The skills are recorded as named where preTool hands the note over, not here: a host may never apply this verdict.
-  const ids = named?.ids ?? []
   return {
     ...(result?.deny !== undefined ? { deny: result.deny.reason } : {}), ...(result?.context !== undefined ? { context: result.context } : {}),
-    ...(result?.deny === undefined && ids.length > 0 ? { named: { ledgerId, ids } } : {}),
+    ...(result?.rules !== undefined ? { rules: result.rules } : {}),
   }
 }
 
 /**
- * preTool: the guards (H01 bash, the subagent guard, H20 consent, H02 write), then tool routing (H03), the question
- * check (H09), the usage reminders (H24) and the early-edit note (H03). The first denial ends it. The call's kind
+ * preTool: the guards (H01 bash, the subagent guard, H20 consent, H02 write), then the question check
+ * (H09), the usage step (H24, with H03's index root check and the path rules) and the early-edit note (H03). The first denial ends it. The call's kind
  * picks the steps; a guard that cannot run denies (fail closed).
  */
 export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPorts): Promise<PreToolDecision> {
@@ -185,7 +122,7 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
     return { action: 'deny', reason: guardFailed(hook, error), hook }
   }
   let held: { command: string, reason: string } | undefined
-  const worker = !input.subagent && laneWorker(d.hostEnv ?? d.env)
+  const worker = !input.subagent && laneWorkerSession(H, sid, d.hostEnv ?? d.env)
   if (call.kind === 'bash' && call.command !== undefined) {
     const command = call.command
     let verdict: { deny?: string }
@@ -231,18 +168,12 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
     return failed('H02', e, true)
   }
   if (input.guardsOnly === true) return { action: 'allow', context: [] }
-  let health: McpHealth | undefined
-  const healthOf = (): McpHealth => (health ??= mcpHealth(d.ctx, H, now, { sid, nativeOff: call.kind === 'web_search' || call.kind === 'web_fetch' ? d.nativeOff() : [] }))
-  const routed = await d.step('H03 routing', undefined as ReturnType<PipelineDeps['core']['routeTool']> | undefined, () => d.core.routeTool(call, routingPolicy(d.ctx), healthOf()))
-  if (routed?.action === 'deny') return deny(routed.hook, routed.reason)
-  const context: Array<string | undefined> = routed?.action === 'allow' && routed.context ? [...routed.context] : []
+  const context: Array<string | undefined> = []
   if (call.kind === 'ask_user') {
     const r = await d.step('H09 checkQuestion', {} as { context?: string }, () => d.core.checkQuestion(loadState(H, sid), call, now))
     const paused = !input.subagent && input.asyncQuestion === true && r.context !== undefined && await d.step('H09 async question pause', false, () => {
       let changed = false
-      let prev: ReturnType<typeof loadState> | undefined
-      const after = updateState(H, sid, s => { prev = s; const next = d.core.questionPause(s, call, now); changed = next !== s; return next })
-      if (changed) notePauseChange(prev, after, now)
+      updateState(H, sid, s => { const next = d.core.questionPause(s, call, now); changed = next !== s; return next })
       return changed
     })
     if (!input.subagent) context.push(paused ? d.core.ASYNC_QUESTION_PAUSED : r.context)
@@ -250,22 +181,16 @@ export async function preTool(input: PreToolInput, d: PipelineDeps & PreToolPort
   }
   if (input.usage !== false) {
     const ran = input.usage
-    const usage = ran !== true ? ran : await d.step('H24 usage', {} as UsageVerdict, () => usageVerdict(input, d, healthOf()))
+    const usage = ran !== true ? ran : await d.step('H24 usage', {} as UsageVerdict, () => usageVerdict(input, d))
     if (usage.deny !== undefined) return deny('H03', usage.deny)
     context.push(usage.context)
-    await d.step('H24 domain skills named', undefined, () => { markDelivered(d, usage.named) })
   }
   const early = input.edits !== undefined ? await d.step('H03 early edit', undefined, () => earlyEdit(H, sid, input.edits ?? [], call.cwd, d.ctx.config.plan.planApproval)) : undefined
   if (early !== undefined) {
     context.push(early.note)
     await d.step('H03 early edit mark', undefined, () => { early.commit() })
   }
-  if (!input.subagent && !worker) {
-    context.push(await d.step('H25 run clock', undefined as string | undefined, () => {
-      noteActivity(H, sid, 'user', now)
-      if (call.kind === 'ask_user') { if (input.asyncQuestion !== true) noteUserWait(H, sid, 'question', now); return undefined }
-      return spentBudgetNotice(H, sid, now)
-    }))
-  }
+  // A turn ended in a wait for work and no user wrote since: a tool call means that the work woke the session.
+  if (!input.subagent && !worker) context.push(await d.step('H10 wake', undefined as string | undefined, () => (loadState(H, sid).interaction?.asleep === true ? wakePlan(H, sid, now) : undefined)))
   return { action: 'allow', context: context.filter((s): s is string => s !== undefined), ...(held !== undefined ? { held } : {}) }
 }

@@ -1,5 +1,4 @@
 import { join } from 'node:path'
-import type { CatalogSkill } from '../../../core/catalog'
 import type * as CoreNs from '../../../core/index'
 import type { Harness, HookId } from '../../../core/events'
 import type { SpoolEntry } from '../../../core/memory/spool'
@@ -16,7 +15,7 @@ export const CONTEXT_BUDGET_BYTES = 9_600
 export type PipelineCore = Pick<typeof CoreNs,
   | 'ASYNC_QUESTION_PAUSED' | 'answerReceipt' | 'checkBash' | 'checkQuestion' | 'checkWrite' | 'consentVerdict' | 'detectSignals' | 'handoffNote'
   | 'isGuardContinuation' | 'subagentStateDenial' | 'ledgerAudited' | 'ledgerCall' | 'ledgerMcpResult' | 'ledgerPrompt' | 'promptInteraction' | 'questionPause'
-  | 'reminders' | 'restoreContext' | 'routeAuditAllowed' | 'routeTool' | 'stopGuardVerdict' | 'turnAudit' | 'validatePlan' | 'workspaceContext' | 'workspaceNotice'>
+  | 'checkCall' | 'restoreContext' | 'routeAuditAllowed' | 'stopGuardVerdict' | 'turnAudit' | 'validatePlan' | 'workspaceContext' | 'workspaceNotice'>
 
 /** The memory layer's entry points, each optional because the memory modules load lazily and may be missing. */
 export interface MemoryFns {
@@ -58,8 +57,6 @@ export interface PipelineDeps {
   realpath?(p: string): string | undefined
   buracleRepo?(cwd: string, ctx: AdapterContext): Promise<string | undefined>
   assetsSpawn?: AssetsSpawner
-  /** The skill catalog, where `ctx.canonical` holds no skills (an in-process host's baked data): the domain skills of H24 come from it. */
-  skills?: readonly CatalogSkill[]
 }
 
 export function memoryOff(d: Pick<PipelineDeps, 'env'>): boolean {

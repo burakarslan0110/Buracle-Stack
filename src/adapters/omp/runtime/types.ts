@@ -1,7 +1,6 @@
 import type { BuracleConfig } from '../../../core/config'
 import type { CatalogMcp, CatalogSkill } from '../../../core/catalog'
 import type { Notice } from '../../../core/notices'
-import type { RoutingPolicy } from '../../../core/policy/routing'
 import type { StatusLayout } from '../../../core/status/model'
 
 export type OmpMode = 'tui' | 'rpc' | 'json' | 'print'
@@ -96,7 +95,6 @@ export interface OmpGenerated {
   v: 1
   buracleVersion: string
   config: BuracleConfig
-  routing: RoutingPolicy
   mcp: CatalogMcp[]
   mcpIds: string[]
   skills: CatalogSkill[]

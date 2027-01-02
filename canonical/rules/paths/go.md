@@ -38,4 +38,4 @@ paths:
 - Compare values with `cmp.Diff` (go-cmp) when the repo uses it; otherwise `reflect.DeepEqual` plus a clear failure message.
 
 ## Library docs
-- Check third-party module APIs with context7, or `go doc pkg.Symbol` for modules already in go.mod, before relying on them.
+- Not sure of a third-party module API: look it up (`go doc pkg.Symbol` for modules in go.mod, or context7).

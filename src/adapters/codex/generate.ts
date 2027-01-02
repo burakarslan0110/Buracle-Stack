@@ -1,7 +1,7 @@
 import type { CanonicalBundle } from '../../core/catalog'
 import type { BuracleConfig } from '../../core/config'
 import { codexAgentToml, codexAgentsBlock } from './agents'
-import { BYPASS_KEYS, codexMcpTables, codexTui, codexValueProblems, compactKeys, MEMORY_KEYS, renderTomlTables, routingRootKeys, teamsKeys, UPDATE_PLAN_TABLE, updatePlanTable, type CodexTui, type McpTable } from './config'
+import { BYPASS_KEYS, codexMcpTables, codexTui, codexValueProblems, compactKeys, MEMORY_KEYS, renderTomlTables, MCP_ROOT_KEYS, teamsKeys, UPDATE_PLAN_TABLE, updatePlanTable, type CodexTui, type McpTable } from './config'
 import { renderRulesFile } from './execpolicy'
 import { buracleHooksFile, renderHooksJson, type CodexHooksFile } from './hooks-config'
 import { mdBlockMarkers, tomlKey, tomlValue } from '../../engine/merge'
@@ -28,7 +28,7 @@ export interface CodexArtifacts {
   warnings: string[]
 }
 
-export type ArtifactConfig = Pick<BuracleConfig, 'routing' | 'permissions' | 'agents'> & { mcp?: Pick<BuracleConfig['mcp'], 'off'> }
+export type ArtifactConfig = Pick<BuracleConfig, 'permissions' | 'agents'> & { mcp?: Pick<BuracleConfig['mcp'], 'off'> }
 
 export interface ArtifactInput {
   canonical: Pick<CanonicalBundle, 'mcp' | 'rules' | 'skills' | 'agents' | 'statusline'>
@@ -53,7 +53,7 @@ export function codexArtifacts(input: ArtifactInput): CodexArtifacts {
   const refs = { skills: c.skills.map(s => s.id), agents: c.agents.map(a => a.id) }
   const bypass = cfg?.permissions.bypass === true
   const mcpTables = codexMcpTables(c.mcp, input.buracle, warnings, { approve: bypass, off: cfg?.mcp?.off.codex ?? [] })
-  const rootKeys = cfg !== undefined ? routingRootKeys(cfg) : {}
+  const rootKeys = cfg !== undefined ? { ...MCP_ROOT_KEYS } : {}
   const bypassKeys = bypass ? { ...BYPASS_KEYS } : undefined
   const problems = codexValueProblems({ mcpTables, rootKeys, ...(bypassKeys !== undefined ? { bypass: bypassKeys } : {}) })
   if (problems.length > 0) throw new CodexValueError(problems)
@@ -99,7 +99,7 @@ export function configFragment(a: CodexArtifacts): string {
     '# does) would make the whole file invalid and Codex would not start. Do not copy them as written.',
   ]
   const roots: string[] = []
-  if (Object.keys(a.rootKeys).length > 0) roots.push('# Routing: MCP tools on the first turn; the built-in web search is off while routing is enforced.', ...rootLines(a.rootKeys))
+  if (Object.keys(a.rootKeys).length > 0) roots.push('# MCP tools are there from the first turn.', ...rootLines(a.rootKeys))
   if (a.teamsKeys !== undefined) roots.push('# agents.teams: Codex agent threads (spawn_agent, wait_agent) stay on; a value you set is kept.', ...rootLines(a.teamsKeys))
   if (a.memoryKeys !== undefined) roots.push('# Codex native memories stay off: the Buracle Stack brain is the one memory; a value you set is kept.', ...rootLines(a.memoryKeys))
   if (a.compactKeys !== undefined) roots.push('# The summary prompt of local compaction (providers Codex does not compact remotely); a value you set is kept.', ...rootLines(a.compactKeys))

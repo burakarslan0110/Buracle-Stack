@@ -54,6 +54,7 @@ Claude Code and Oh My Pi run these servers through their own LSP support, and Co
 | [Ruff](https://github.com/astral-sh/ruff) | A Python linter and formatter | The check after a Python edit, in projects that configure it | MIT |
 | [ShellCheck](https://github.com/koalaman/shellcheck) | Static analysis for shell scripts | The check after an edit of a `.sh` or `.bash` file | GPL-3.0 |
 | [golangci-lint](https://github.com/golangci/golangci-lint) | A runner for many Go linters | The check after a Go edit, in projects with a `.golangci` config | GPL-3.0 |
+| [Playwright CLI](https://github.com/microsoft/playwright-cli) | Browser automation from the shell, by Microsoft | User flows, parallel sessions, Firefox and WebKit (`playwright-cli`) | Apache-2.0 |
 
 The checks after an edit also run ESLint, go vet, gofmt and `dotnet format`, which come with the project or with its language toolchain. Buracle Stack does not install them.
 

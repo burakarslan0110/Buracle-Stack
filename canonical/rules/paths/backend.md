@@ -67,4 +67,4 @@ paths:
 
 ## Verification
 - Exercise changed endpoints for real: run the server and call it (curl, httpie), or write integration tests against a real database (for example a disposable container) when SQL or transaction behavior matters. Mocks cannot prove database semantics.
-- Check ORM, framework and driver APIs with context7 at the installed version.
+- Not sure of an ORM, framework or driver API: look it up for the installed version (context7 has the docs by version).

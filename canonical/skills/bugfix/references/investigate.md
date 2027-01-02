@@ -4,8 +4,6 @@ Exit gate: (1) a reproduction that fails reliably, and (2) a root-cause statemen
 
 ## Reproduce first
 
-Load the `testing-quality` skill before you write the reproduction.
-
 1. Run exactly what was reported:
    - a failing test: the project's runner on that file or test name;
    - a CLI: the exact command and arguments;
@@ -14,7 +12,7 @@ Load the `testing-quality` skill before you write the reproduction.
    - a CI failure: the failing job's log first (`gh run view <run-id> --log-failed` when gh is set up), then the same command locally. A local pass against a CI failure is itself a finding (environment or mocking drift), and the local output is your baseline either way.
 2. Read the complete output. The first error is usually the cause; later ones are often fallout.
 3. Save the command line; Prove re-runs it. For long output, capture it with `set -o pipefail` and `<command> 2>&1 | tee "${TMPDIR:-/tmp}/fix-<slug>.log"`, then read the file in ranges. Sweep the capture once for what sits above the failure: `rg -n -i "warn|error|exception|traceback|ignored|swallowed" "${TMPDIR:-/tmp}/fix-<slug>.log"`. One warning line often names the cause.
-4. Minimize: the smallest input and the fastest command that still fail, ideally under 30 seconds. When only a run of more than about ten minutes shows the failure, it is a long run: SKILL.md, *Budget*, says how often it may run.
+4. Minimize: the smallest input and the fastest command that still fail, ideally under 30 seconds. When only a long run shows the failure, see SKILL.md, *Long runs and waits*.
 5. Flaky or timing-dependent: make it deterministic before going further (fixed seed, fake clock, forced ordering, a barrier inside a test). When it stays rare, raise its rate until it is debuggable: loop the trigger 50 to 100 times, or run copies in parallel. A 1% failure is not a reproduction.
 
 ### Cannot reproduce
@@ -38,19 +36,19 @@ Only the user may choose the static path. Reading code while you wait is fine; c
 Work backwards from the symptom to the place where the bad value or state is first created.
 
 1. `rg -n "<exact error text>"` finds where the error is raised; open that frame.
-2. codegraph from the failing frame: its callers (who passed the bad input?) and callees (what returned the bad value?). Step back one layer at a time.
-3. semble `search` for other code that produces or transforms the same data.
+2. From the failing frame: its callers (who passed the bad input?) and callees (what returned the bad value?); codegraph shows both. Step back one layer at a time.
+3. Other code that produces or transforms the same data (semble `search` finds it by intent).
 4. History: `git log -S'<symbol or literal>' --oneline`, `git log -L :<function>:<file>`, `git blame -L <from>,<to> <file>`. A recent change near the symptom is a strong lead. With a known good and a known bad commit, bisect in a throwaway worktree, never in the user's checkout:
    - `git worktree add --detach "${TMPDIR:-/tmp}/bisect-<slug>" <bad-commit>`
    - inside it: `git bisect start <bad-commit> <good-commit>`, then `git bisect run <reproduction command>`
    - afterwards: `git bisect reset` there, then `git worktree remove --force "${TMPDIR:-/tmp}/bisect-<slug>"`.
-5. Libraries: context7 for the documented behavior of the installed version; web-search the exact error message for known issues and the versions that fixed them.
+5. Libraries: the documented behavior of the installed version when you are not sure of it (context7); a web search for the exact error message shows known issues and the versions that fixed them.
 6. When reading is not enough (async code, timing, UI state), add temporary logging that contains the marker `BURACLE-DEBUG`: the inputs entering the suspect function, the branch taken, intermediate values, the values returned at layer boundaries. Every such line goes before Finish.
 7. Unknown caller: when shared code is reached from many places and you do not know which one passes the bad input, log the call stack under the marker, for example `console.error("BURACLE-DEBUG", { args, stack: new Error().stack })` (Python: `traceback.print_stack()`), run the reproduction, and trace upward from the caller it names.
 
 ### Performance regressions
 
-Value logging is the wrong tool here. Measure first: a timing harness, a profiler, or the query plan (`EXPLAIN`), giving the current time against the expected one on the same workload. Then bisect on that measurement (step 4), and fix second. A measurement of more than about ten minutes runs twice in the whole bugfix (SKILL.md, *Budget*), so bisect and compare attempts on a small sample.
+Value logging is the wrong tool here. Measure first: a timing harness, a profiler, or the query plan (`EXPLAIN`), giving the current time against the expected one on the same workload. Then bisect on that measurement (step 4), and fix second. When the measurement takes long, bisect and compare attempts on a small sample (SKILL.md, *Long runs and waits*).
 
 ## Hypotheses
 

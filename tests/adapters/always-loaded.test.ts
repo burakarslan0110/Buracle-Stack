@@ -52,7 +52,7 @@ describe('what every session loads', () => {
   // when the list outgrows its budget (Claude Code: 1% of the context window, Codex: 2%). A cut description loses its triggers.
   test('the descriptions of the skills the agent loads by itself stay under 9,500 characters together, and each under 600', () => {
     const listed = canonical.skills.filter(s => invocationOf(s) === 'implicit').map(s => ({ id: s.id, chars: neutralDescription(s).length }))
-    expect(listed.length).toBeGreaterThan(10)
+    expect(listed.length).toBeGreaterThan(5)
     expect(listed.filter(s => s.chars > 600)).toEqual([])
     expect(listed.reduce((n, s) => n + s.chars, 0)).toBeLessThan(9500)
   })
@@ -70,8 +70,8 @@ describe('what every session loads', () => {
 
   test('the always-on rules name what the hooks enforce and point at the detail in the skills', () => {
     const text = always.map(r => r.body).join('\n')
-    for (const s of ['Stop guard:', 'Approvals:', 'Routing:', 'Self-protection:', '## Parallel agents', '# Plain language', '## Language', '# Tool routing (strict)', '| Need | Use first | Fallback |',
-      '`references/working-rules.md`', '`references/lanes.md`', '`references/plain-language.md`', 'Load the `memory` skill']) {
+    for (const s of ['Stop guard:', 'Approvals:', 'Self-protection:', '## Parallel agents', '# Plain language', '## Language', '# Tools', '| Need | Works well |',
+      '`references/working-rules.md`', '`references/lanes.md`', '`references/plain-language.md`']) {
       expect({ has: s, ok: text.includes(s) }).toEqual({ has: s, ok: true })
     }
     for (const file of ['buracle/references/working-rules.md', 'buracle/references/lanes.md', 'buracle/references/plain-language.md', 'memory/references/memory-rules.md']) {

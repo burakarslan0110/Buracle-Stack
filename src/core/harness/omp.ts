@@ -34,6 +34,7 @@ export const ompProfile: HarnessProfile = {
     readOnly: { name: "Oh My Pi's plan mode", leave: 'leave plan mode' },
     approval: true,
   },
+  wakesOnWork: true,
   mcp: {
     prefix: 'mcp__',
     separator: '_',

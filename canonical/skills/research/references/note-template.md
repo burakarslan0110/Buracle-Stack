@@ -28,7 +28,7 @@ As of <YYYY-MM-DD> · depth <quick|standard|deep> · tools: <memory, context7, w
 - <Source [2] says X, source [5] says Y; [2] is the newer primary source, so X. Settled by …>
 
 ### Not checked
-- <What was out of budget, unreachable or deliberately skipped>
+- <What was unreachable or deliberately skipped>
 
 ### Sources
 [1] <title> · <publisher or repository> · <URL> · <published, updated or version> · accessed <YYYY-MM-DD>

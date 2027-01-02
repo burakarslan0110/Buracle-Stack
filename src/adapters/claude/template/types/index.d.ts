@@ -9,12 +9,6 @@ export type BandFlowEntry = {
   phase?: { id: string; since: number; note?: string }
   step?: { text: string; done?: number; total?: number; at: number }
   ended?: { outcome: BandFlowOutcome; at: number }
-  usage?: {
-    pausedMs: number; pausedSince?: number; pausedBy?: 'question' | 'turn'
-    reviews: number; fixRounds: number; longRuns: number; grants: number
-    grantedAt?: { activeMs: number; reviews: number; fixRounds: number; longRuns: number }
-    noticedAt?: number
-  }
 }
 
 export type BandFlowRecord = {
@@ -37,7 +31,6 @@ export type BandPlan = {
   total: number
   current?: string
   rounds?: number
-  roundCap?: number
   criteria?: BandCriterion[]
 }
 

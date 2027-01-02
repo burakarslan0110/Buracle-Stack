@@ -25,7 +25,7 @@ In a terminal, `buracle update` checks every part and applies what is new, one s
 
 After an update that changed Buracle Stack or a skill source, it rebuilds and installs again, and the MCP handshake runs again for each server that moved. If that install fails, the hooks keep the old runtime and the checkout goes back to its previous commit. A part whose check failed is reported as not checked, never as up to date.
 
-`update.minReleaseAgeDays` holds back npm and PyPI releases younger than that many days. The default is 0, so new releases are used at once.
+`update.minReleaseAgeDays` holds back npm and PyPI releases younger than that many days. The default is 3, because a hijacked release is usually found and pulled within days. 0 uses new releases at once.
 
 ## Health checks
 

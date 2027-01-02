@@ -17,6 +17,7 @@ const quill: HarnessProfile = {
   bin: 'quill',
   proc: { base: /^quill(?:-nightly)?$/, pidEnv: 'QUILL_PID' },
   runtime: 'command',
+  wakesOnWork: false,
   editBudgetMs: 15_000,
   configDir: { key: 'quillDir', env: 'QUILL_HOME', envSubdir: 'cfg', under: '.quill' },
   relocationEnv: ['QUILL_HOME'],

@@ -34,7 +34,7 @@ Kinds and names (any number; none means everything):
   self      the Buracle Stack checkout: git fetch; apply: git merge --ff-only, then install
   skills    skill sources (config skills.sources) and skills from \`buracle skills add\`
   mcp       the MCP server packages of the Buracle Stack toolchain (npm, PyPI), at their newest
-            release (update.minReleaseAgeDays, 0 by default, can hold younger ones back)
+            release (update.minReleaseAgeDays, 3 by default, holds younger ones back)
   tools     the Homebrew tools and the toolchain's language servers and npm/PyPI tools
   <name>    one part, such as codegraph or pyright
 

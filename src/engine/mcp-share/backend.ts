@@ -19,7 +19,7 @@ import { createMux, type MuxOut } from './mux'
 
 export interface BackendOptions {
   stderr: { write(s: string): void }
-  /** Marks the server down in health.json for the routing (src/cli/commands/mcp.ts, recordLaunchFailure). */
+  /** Marks the server down in health.json for the capability card (src/cli/commands/mcp.ts, recordLaunchFailure). */
   recordFailure?: (error: string, nowMs: number) => Promise<void> | void
   /** Called when the toolchain lacks the package and the package runner starts it: fills the toolchain in the background. */
   onFallback?: () => Promise<void> | void

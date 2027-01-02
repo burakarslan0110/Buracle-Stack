@@ -14,8 +14,8 @@ import { withSandbox } from '../../helpers/sandbox'
 import { ctx, deps, payload, SID } from './hook-helpers'
 
 const CODEX = Bun.which('codex')
-const quiet = { checkBash: () => ({}), checkWrite: () => ({}), checkQuestion: () => ({}), routeTool: () => ({ action: 'allow' as const }), detectIntent: () => null }
-const guarded = { checkWrite: () => ({}), checkQuestion: () => ({}), routeTool: () => ({ action: 'allow' as const }), detectIntent: () => null, capabilityCard: () => 'c', restoreContext: () => undefined }
+const quiet = { checkBash: () => ({}), checkWrite: () => ({}), checkQuestion: () => ({}), detectIntent: () => null }
+const guarded = { checkWrite: () => ({}), checkQuestion: () => ({}), detectIntent: () => null, capabilityCard: () => 'c', restoreContext: () => undefined }
 const ID = '0123456789abcdef'
 const CODEX_ENV = { CODEX_THREAD_ID: SID, SHELL: '/bin/sh' }
 // The prompt needs a shim path Codex's prefix rules can match literally (an absolute POSIX path). A shim

@@ -41,7 +41,7 @@ export function fakeDeps(o: FakeOptions = {}): PipelineDeps & { rec: Recorder } 
     writeHandoff: async input => { rec.handoffs.push(input); return { id: 'handoff-app', path: 'handoff-app', rel: 'handoff-app' } },
     ...o.memory,
   }
-  const canonical = { routing: { categories: [] }, notices: [], ...o.canonical } as unknown as AdapterContext['canonical']
+  const canonical = { notices: [], ...o.canonical } as unknown as AdapterContext['canonical']
   return {
     harness: H, core: { ...core, ...o.core }, env: o.env ?? {}, workspace: o.workspace ?? {},
     ctx: { repoRoot: join(import.meta.dir, '..', '..', '..', '..'), config: o.config ?? defaultConfig(), canonical, paths, buracleBin: '/nonexistent/buracle/bin' },

@@ -39,12 +39,12 @@ curl -fsSL https://stack.buracle.dev/install.sh | bash
 You may use Claude Code today, Codex tomorrow and OpenCode for a side project. Each one has its own config format, its own skills folder and its own memory, so they drift apart. Buracle Stack keeps one setup and writes it into Claude Code, Codex CLI, OpenCode, Oh My Pi, Qwen Code, Pi and AGY CLI.
 
 - One setup: skills, rules, MCP servers, hooks and status lines live in `canonical/`. `buracle install` writes each agent's own format and keeps a backup, a journal and a rollback for every agent it touches.
-- Skills: 12 domain skills (backend, cloud, data, DevOps, frontend, LLMOps, MLOps, observability, performance, security, architecture and testing) that the agent is pointed to when the work calls for one. A skill you add to one agent by hand can be shared with the others when you start `/share-skill`.
+- Skills: only the workflows and the tools around them. Buracle Stack ships no engineering playbooks, so the model keeps its own judgment. A skill you add to one agent by hand can be shared with the others when you start `/share-skill`.
 - One memory: a local CortexDB file with a brain for each project and one for you. A decision you make in one agent is there in the next. A session is captured when it ends or after 10 quiet minutes.
-- Workflows with proof: `/requirements` turns a fuzzy idea into an approved PRD. `/plan-build`, `/goal-build` and `/bugfix` start each behavior change with a failing test, get an independent review and end when the result is proven. A run size caps the hours, checks, reviews and fix rounds of a plan-build or goal-build run, and a bugfix has a fixed budget of 2 hours, one review and one fix round.
-- Orchestrators: the harnesses work inside Orca, herdr and t3code, and lanes of a plan can run there or in other terminals. `BURACLE_ORCHESTRATED=worker` marks a worker that reports to its coordinator.
+- Workflows with proof: `/requirements` turns a fuzzy idea into an approved PRD. `/plan-build`, `/goal-build` and `/bugfix` start each behavior change with a failing test, get an independent review and end when the result is proven. A run takes the steps and the time the work needs, and an approved plan does not stop halfway.
+- Orchestrators: the harnesses work inside Orca, herdr and t3code, and lanes of a plan can run there or in other terminals. A session that gets a lane brief works as a worker that reports to its coordinator, whichever of them started it.
 - Guards: hooks deny catastrophic commands, ask before hard-to-undo ones and mask secrets, so the agents can run without approval prompts.
-- Tools: nine MCP servers and six language servers, with routing that sends each question to the right one.
+- Tools: nine MCP servers and six language servers, which the agents pick from as they see fit, beside the harness's own tools.
 - The Buracle Stack Console: a local web page for the memory, plan reviews and workflow settings.
 
 ## Install
@@ -100,7 +100,7 @@ Buracle Stack installs and connects these projects. Each keeps its own license, 
 | [Bun](https://github.com/oven-sh/bun) | Runs Buracle Stack | MIT |
 | [beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid) | Draws the diagrams on the Console's review page | MIT |
 
-The language servers are Pyright, typescript-language-server, gopls, rust-analyzer, csharp-ls and Eclipse JDT LS. The toolchain adds ripgrep, ast-grep, jq, GitHub CLI, Ruff, ShellCheck, golangci-lint, tmux, uv and Node.js.
+The language servers are Pyright, typescript-language-server, gopls, rust-analyzer, csharp-ls and Eclipse JDT LS. The toolchain adds ripgrep, ast-grep, jq, GitHub CLI, Ruff, ShellCheck, golangci-lint, Playwright CLI, tmux, uv and Node.js.
 
 ## Development
 

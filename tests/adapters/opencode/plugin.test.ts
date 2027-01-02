@@ -52,7 +52,6 @@ interface RuntimeOpts {
   settleMs?: number
   now?: () => number
   memoryText?: string
-  routing?: ReturnType<typeof testBaked>['routing']
   capture?: PluginDeps['capture']
   maint?: PluginDeps['maint']
   workspace?: PluginDeps['workspace']
@@ -63,7 +62,7 @@ interface RuntimeOpts {
 async function runtime(dir: string, opts: RuntimeOpts = {}) {
   const f = fakeServerContext(dir)
   const mem = fakeMemory(opts.memoryText)
-  const baked = testBaked(opts.routing !== undefined ? { routing: opts.routing } : {})
+  const baked = testBaked()
   const maintCalls: Array<{ nowMs: number, keep: string[] }> = []
   const deps: PluginDeps = {
     baked, memory: mem, settleMs: opts.settleMs ?? 0, runChecker: opts.runChecker ?? (async () => ({ code: 0, stdout: '', stderr: '' })),
@@ -350,16 +349,15 @@ describe('opencode server plugin: permission.evaluate guards', () => {
     expect(mem.appended.flatMap(a => a.entries)).toEqual([])
   }))
 
-  test('H03 enforce denies the built-in websearch while web-search is usable; down → allowed', () => withSandbox(async ({ root, buracleHome }) => {
-    const routing = { strictness: 'enforce' as const, categories: [{ id: 'web-search', intent: 'search the web', prefer: ['mcp:web-search/search'], fallback: ['builtin:web_search'], deny_builtin: ['web_search'] }] }
-    const { f } = await runtime(root, { routing })
-    const denied = await f.trigger('permission.evaluate', evaluation('websearch', ['bun 1.4 release notes']))
-    expect(denied.effect).toBe('deny')
-    expect(denied.message).toContain('web-search_search')
+  test('the built-in websearch and webfetch are never denied, whatever state the web-search server is in (criterion 2)', () => withSandbox(async ({ root, buracleHome }) => {
+    const { f } = await runtime(root)
+    const check = async () => {
+      for (const tool of ['websearch', 'webfetch']) expect({ tool, effect: (await f.trigger('permission.evaluate', evaluation(tool, ['bun 1.4 release notes']))).effect }).toEqual({ tool, effect: 'allow' })
+    }
+    await check()
     mkdirSync(join(buracleHome, 'state'), { recursive: true })
     writeFileSync(join(buracleHome, 'state', 'health.json'), JSON.stringify({ mcp: { 'web-search': 'down' } }))
-    const allowed = await f.trigger('permission.evaluate', evaluation('websearch', ['bun 1.4 release notes']))
-    expect(allowed.effect).toBe('allow')
+    await check()
   }))
 
   test('H09 denies no question while an approved plan runs: "should I continue?" and a real question are both allowed', () => withSandbox(async ({ root }) => {
@@ -445,7 +443,7 @@ describe('opencode server plugin: tool results, context, compaction, prompts, sh
     await f.trigger('session.context', ev)
     const texts = ev.system.map(p => p.text)
     expect(texts[0]).toBe('host prompt')
-    expect(texts.at(-2)).toBe(capabilityCard({ policy: baked.routing, mcp: baked.mcp, plugins: baked.plugins, harness: 'opencode' }))
+    expect(texts.at(-2)).toBe(capabilityCard({ mcp: baked.mcp, plugins: baked.plugins, harness: 'opencode' }))
     expect(texts.at(-3)).toBe(memoryText)
     expect(mem.contexts).toEqual([{ cwd: root, maxBytes: expect.any(Number) }])
     expect(mem.contexts[0]?.maxBytes).toBeLessThan(CONTEXT_BUDGET_BYTES)
@@ -710,7 +708,7 @@ describe('opencode server plugin: stage-B contract rules', () => {
     await f.trigger('session.context', ev)
     const healthy = baked.mcp.filter(m => m.id !== 'semble')
     expect(healthy.some(m => m.id === 'grep')).toBe(true)
-    expect(ev.system.at(-1)?.text).toBe(capabilityCard({ policy: baked.routing, mcp: healthy, plugins: baked.plugins, harness: 'opencode' }))
+    expect(ev.system.at(-1)?.text).toBe(capabilityCard({ mcp: healthy, plugins: baked.plugins, harness: 'opencode' }))
   }))
 
   test('BURACLE_NO_CAPTURE: a session that starts with capture off gets no spool, stub note or finalizer', () => withSandbox(async ({ root }) => {

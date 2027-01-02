@@ -3,9 +3,10 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { CANONICAL_EVENTS, type StopInput } from '../../../../src/core/events'
 import type { PromptRoute } from '../../../../src/core/policy/skill-router'
 import type { StopGuardResult } from '../../../../src/core/plan/state'
-import type { ReminderContext } from '../../../../src/core/policy/usage'
+import type { CallContext } from '../../../../src/core/policy/usage'
 import type { WriteGuardContext } from '../../../../src/core/policy/write-guard'
 import type { WorkspaceInfo } from '../../../../src/core/workspace'
+import * as core from '../../../../src/core/index'
 import * as paths from '../../../../src/engine/paths'
 import * as pipeline from '../../../../src/adapters/shared/pipeline/index'
 import {
@@ -20,10 +21,10 @@ import { call, fakeDeps, H, NOW, plan, planState, SID, type FakeOptions } from '
 
 function preToolDeps(o: FakeOptions = {}, ports: Partial<PreToolPorts> = {}) {
   return {
-    ...fakeDeps({ ...o, core: { checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' as const }), reminders: l => ({ next: l }), ...o.core } }),
+    ...fakeDeps({ ...o, core: { checkBash: () => ({}), checkWrite: () => ({}), checkCall: l => ({ next: l }), ...o.core } }),
     writeTargets: () => undefined,
     nativeOff: () => [],
-    usage: (c: ReturnType<typeof call>) => ({ call: c, ledgerId: SID, available: ['semble'] }),
+    usage: (c: ReturnType<typeof call>) => ({ call: c, ledgerId: SID }),
     ...ports,
   }
 }
@@ -66,21 +67,21 @@ describe('pipeline: the shared output helpers', () => {
 })
 
 describe('pipeline preTool', () => {
-  test('allows a call and returns the route, usage and early-edit context in that order', () => withSandbox(async () => {
+  test('allows a call and returns the usage and early-edit context in that order', () => withSandbox(async () => {
     updateState(H, SID, () => ({ ...planState(), plan: { ...plan, status: 'PENDING' as const, phase: 'plan' as const } }))
-    let seen: ReminderContext | undefined
-    const d = preToolDeps({ core: { routeTool: () => ({ action: 'allow', context: ['prefer rg'] }), reminders: (l, _c, ctx) => { seen = ctx; return { next: { ...l, turn: l.turn + 1 }, context: 'load the skill' } } } })
+    let seen: CallContext | undefined
+    const d = preToolDeps({ core: { checkCall: (l, _c, ctx) => { seen = ctx; return { next: { ...l, turn: l.turn + 1 }, context: 'a path rule' } } } })
     const r = await preTool(pre({ call: call({ tool: 'apply_patch', kind: 'patch', paths: ['/work/app/src/a.ts'] }), edits: ['/work/app/src/a.ts'] }), d)
-    expect(r).toMatchObject({ action: 'allow', context: ['prefer rg', 'load the skill', expect.stringContaining('is still in its plan phase')] })
+    expect(r).toMatchObject({ action: 'allow', context: ['a path rule', expect.stringContaining('is still in its plan phase')] })
     expect(loadState(H, SID).guard.earlyEditNoted).toBe(true)
     expect(loadLedger(H, SID).turn).toBe(1)
-    expect(seen).toMatchObject({ strictness: d.ctx.config.routing.strictness, available: ['semble'], policy: { categories: [] }, facts: { home: paths.home(), codegraphIndexed: false } })
+    expect(seen).toMatchObject({ facts: { home: paths.home() } })
     expect(d.rec.failed).toEqual([])
   }))
 
   test('the call\'s kind picks the steps: a question is checked, and usage runs only where the harness counts the call', () => withSandbox(async () => {
     const ran: string[] = []
-    const core = { checkBash: () => { ran.push('bash'); return {} }, checkQuestion: () => { ran.push('question'); return { context: 'ask once' } }, reminders: ((l: unknown) => { ran.push('usage'); return { next: l } }) as never }
+    const core = { checkBash: () => { ran.push('bash'); return {} }, checkQuestion: () => { ran.push('question'); return { context: 'ask once' } }, checkCall: ((l: unknown) => { ran.push('usage'); return { next: l } }) as never }
     const asked = await preTool(pre({ call: call({ tool: 'request_user_input', kind: 'ask_user' }), usage: false }), preToolDeps({ core }))
     expect(asked).toEqual({ action: 'allow', context: ['ask once'] })
     expect(ran).toEqual(['question'])
@@ -90,7 +91,7 @@ describe('pipeline preTool', () => {
 
   test('the bash guard denies with its hook id before any later step runs', () => withSandbox(async () => {
     const ran: string[] = []
-    const d = preToolDeps({ core: { checkBash: () => ({ deny: 'rm -rf / is blocked' }), routeTool: () => { ran.push('route'); return { action: 'allow' } } } })
+    const d = preToolDeps({ core: { checkBash: () => ({ deny: 'rm -rf / is blocked' }), checkCall: l => { ran.push('usage'); return { next: l } } } })
     expect(await preTool(pre({ call: call({ command: 'rm -rf /' }) }), d)).toEqual({ action: 'deny', hook: 'H01', reason: 'Buracle Stack H01: rm -rf / is blocked' })
     expect(ran).toEqual([])
     expect(await preTool(pre(), preToolDeps({}, { shellDenial: async () => 'Buracle Stack: plan-build-review is a read-only reviewer' }))).toEqual({ action: 'deny', hook: 'H01', reason: 'Buracle Stack H01: plan-build-review is a read-only reviewer' })
@@ -129,32 +130,29 @@ describe('pipeline preTool', () => {
     expect(held).toMatchObject({ action: 'allow', held: { command: 'git push', reason: 'git push needs consent' } })
   }))
 
-  test('routing and the usage gate deny with their hook; guards-only stops after the guards', () => withSandbox(async () => {
-    expect(await preTool(pre(), preToolDeps({ core: { routeTool: () => ({ action: 'deny', reason: 'use the search server', hook: 'H03' }) } })))
-      .toEqual({ action: 'deny', hook: 'H03', reason: 'Buracle Stack H03: use the search server' })
-    expect(await preTool(pre(), preToolDeps({ core: { reminders: l => ({ next: l, deny: { reason: 'Buracle Stack: load plan-build first', key: 'k' } }) } })))
-      .toEqual({ action: 'deny', hook: 'H03', reason: 'Buracle Stack H03: load plan-build first' })
-    const quiet = await preTool(pre({ guardsOnly: true }), preToolDeps({ core: { routeTool: () => ({ action: 'deny', reason: 'x', hook: 'H03' }) } }))
+  test('the usage step denies as H03; guards-only stops after the guards', () => withSandbox(async () => {
+    expect(await preTool(pre(), preToolDeps({ core: { checkCall: l => ({ next: l, deny: { reason: 'Buracle Stack: the home folder is no project', key: 'k' } }) } })))
+      .toEqual({ action: 'deny', hook: 'H03', reason: 'Buracle Stack H03: the home folder is no project' })
+    const quiet = await preTool(pre({ guardsOnly: true }), preToolDeps({ core: { checkCall: l => ({ next: l, deny: { reason: 'x', key: 'k' } }) } }))
     expect(quiet).toEqual({ action: 'allow', context: [] })
   }))
 
-  test('the harness\'s own off servers are read for web calls only', () => withSandbox(async () => {
-    const asked: string[] = []
-    const core = { routeTool: ((c: ReturnType<typeof call>, _p: unknown, health: Record<string, unknown>) => { asked.push(`${c.kind}:${Object.keys(health).join(',')}`); return { action: 'allow' } }) as never }
-    const ports = { nativeOff: () => ['web-search'] }
-    await preTool(pre(), preToolDeps({ core }, ports))
-    await preTool(pre({ call: call({ tool: 'WebSearch', kind: 'web_search' }) }), preToolDeps({ core }, ports))
-    expect(asked).toEqual(['bash:', 'web_search:web-search'])
+  test('a web search or a page read passes without a word, whatever server is up (criterion 2)', () => withSandbox(async () => {
+    for (const [tool, kind] of [['WebSearch', 'web_search'], ['WebFetch', 'web_fetch']] as const) {
+      const d = preToolDeps({ core: { checkCall: core.checkCall } })
+      expect(await preTool(pre({ call: call({ tool, kind, input: { query: 'x', url: 'https://example.com' } }) }), d)).toEqual({ action: 'allow', context: [] })
+      expect(d.rec.failed).toEqual([])
+    }
   }))
 
   test('a failing step falls back and the call goes on', () => withSandbox(async () => {
-    const d = preToolDeps({ core: { routeTool: () => { throw new Error('no policy') } } })
+    const d = preToolDeps({ core: { checkCall: () => { throw new Error('no ledger') } } })
     expect((await preTool(pre(), d)).action).toBe('allow')
-    expect(d.rec.failed).toEqual(['H03 routing'])
+    expect(d.rec.failed).toEqual(['H24 usage'])
   }))
 })
 
-const ROUTE: PromptRoute = { invoked: ['plan-build'], load: ['tdd'], candidates: [], categories: [] }
+const ROUTE: PromptRoute = { invoked: ['plan-build'], load: ['tdd'], candidates: [] }
 
 function promptDeps(o: FakeOptions = {}, ports: Partial<PromptPorts> = {}) {
   return {

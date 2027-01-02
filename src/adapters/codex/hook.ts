@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import * as core from '../../core/index'
 import type { Harness, ToolCall } from '../../core/events'
 import type { SessionState, StopGuardResult } from '../../core/plan/state'
-import type { McpHealth } from '../../core/policy/routing'
 import type { HookHealth } from '../../core/status/model'
 import type { WorkspaceInfo } from '../../core/workspace'
 import type { AdapterContext } from '../registry'
@@ -16,10 +15,9 @@ import { loadLedger } from '../../workflow/ledger'
 import type { SpoolEntry } from '../../core/memory/spool'
 import type { AssetsSpawner } from '../shared/project-assets'
 import {
-  captureOff as pipelineCaptureOff, denyReason, guardFailed, mcpHealth, postTool, preCompact, preTool, prompt as promptEvent, routingPolicy, sessionEnd,
+  captureOff as pipelineCaptureOff, denyReason, guardFailed, mcpHealth, postTool, preCompact, preTool, prompt as promptEvent, sessionEnd,
   sessionStart, spool, stop, workspaceStart, type MemoryFns, type PipelineDeps, type UsagePlan,
 } from '../shared/pipeline/index'
-import { projectDeps as readProjectDeps } from '../shared/project-deps'
 import { reviewAgentIds } from './agents'
 import { removedByFile } from '../shared/checker-scan'
 import { captureApprovedPlan, noteProposedPlan } from './plan-capture'
@@ -32,7 +30,7 @@ import {
 } from './hook-io'
 import { reviewErrors } from './review'
 import {
-  availableServers, codexPathRules, knownServers, loadWorkspaceInfo, recordWorkflowStart, resumeNotice, routeUserPrompt, workflowStart,
+  codexPathRules, knownServers, recordWorkflowStart, resumeNotice, routeUserPrompt, workflowStart,
 } from './route'
 import { codexOffServers } from '../shared/native-off'
 import { POST_MASK_HANDLER } from './hooks-config'
@@ -74,7 +72,6 @@ export interface CodexHookDeps {
   prepareWorkspace?: (cwd: string, ctx: AdapterContext, nowMs: number) => Promise<WorkspaceInfo | undefined>
   workspaceInfo?: (cwd: string, ctx: AdapterContext, nowMs: number) => Promise<WorkspaceInfo | undefined>
   refreshWorkspace?: (info: WorkspaceInfo, ctx: AdapterContext, nowMs: number) => WorkspaceInfo
-  projectDeps?: (root: string) => string[]
   assetsSpawn?: AssetsSpawner
   lspEdits?: (files: readonly string[], opts: { cwd: string, deadlineMs: number, now: () => number }) => Promise<string[]>
   hookHealth?: (nowMs: number) => Promise<HookHealth>
@@ -108,7 +105,6 @@ export function defaultDeps(): CodexHookDeps {
   return {
     core, memory: () => (memo ??= loadMemoryFns()), now: () => Date.now(), run: runProcess, env: () => process.env,
     ...workspaceReaders,
-    projectDeps: readProjectDeps,
     async lspEdits(files, opts) {
       return (await import('../../engine/toolchain/lsp-edits')).editDiagnostics(files, opts)
     },
@@ -173,7 +169,7 @@ async function contextWarning(ctx: AdapterContext, event: string, sid: string, u
 export function capabilityCardText(ctx: AdapterContext, deps: CodexHookDeps, sid?: string): string {
   const health = mcpHealth(ctx, H, deps.now(), { nativeOff: codexOffServers(), ...(sid !== undefined ? { sid } : {}) })
   const mcp = deps.core.catalogMcp(ctx.canonical.mcp, H).filter(m => !deps.core.mcpUnavailable(health[m.id]))
-  return deps.core.capabilityCard({ policy: routingPolicy(ctx), mcp, plugins: [], harness: H })
+  return deps.core.capabilityCard({ mcp, plugins: [], harness: H })
 }
 
 /** What the shared pipeline needs from Codex: its step log, memory and workspace readers. */
@@ -218,13 +214,7 @@ async function onUserPromptSubmit(p: Payload, sid: string, cwd: string, ctx: Ada
   const r = await promptEvent({ harness: H, sessionId: sid, cwd, text, now }, {
     ...pipelineDeps(ev, ctx, deps),
     granted: () => step(ev, 'H12 plan capture', undefined as string | undefined, () => captureApprovedPlan(ctx, sid, text, cwd, rollout, now)),
-    routePrompt() {
-      const depsOf = deps.projectDeps ?? readProjectDeps
-      return step(ev, 'H22 route', undefined, () => routeUserPrompt(text, {
-        ctx, core: deps.core, policy: routingPolicy(ctx), ledger: loadLedger(H, sid),
-        available: availableServers(ctx, deps.core, mcpHealth(ctx, H, now, { sid, nativeOff: codexOffServers() })), deps: depsOf(loadWorkspaceInfo(ctx, sid)?.root ?? cwd),
-      }))
-    },
+    routePrompt: () => step(ev, 'H22 route', undefined, () => routeUserPrompt(text, { ctx, core: deps.core, ledger: loadLedger(H, sid) })),
     async promptRouted(route) {
       const start = workflowStart(route, text, deps.core)
       if (start !== undefined) await step(ev, 'H25 flow start', undefined, () => { recordWorkflowStart(sid, start, now) })
@@ -271,8 +261,7 @@ async function onPreToolUse(p: Payload, sid: string, sessionCwd: string, ctx: Ad
     ...pipelineDeps(ev, ctx, deps),
     holdConsent: command => step(ev, 'H20 consent prompt', false, () => canPromptConsent(p, ctx, command, env) && !unaskedConsent(sid, command, now)),
     writeTargets: c => writeTargets(p, c, cwd, deps.core),
-    nativeOff: codexOffServers,
-    usage: (c, health) => usagePlan(p, c, sid, ctx, deps, health),
+    usage: c => usagePlan(p, c, sid, ctx, deps),
     usageDone: plan => (plan.ledgerId === sid ? step(ev, 'H25 skill load', undefined, () => skillLoad(plan.call, sid, deps, now)) : undefined),
   })
   if (decision.action === 'deny') return denyOutput(decision.reason)
@@ -297,8 +286,8 @@ function editedPaths(p: Payload, call: ToolCall, deps: CodexHookDeps): string[] 
   return sp.kind === 'patch' ? deps.core.patchEdits(sp.body).map(e => e.path) : []
 }
 
-/** What the usage reminders judge: a shell apply_patch counts as a patch, and a subagent has a ledger of its own. */
-function usagePlan(p: Payload, call: ToolCall, sid: string, ctx: AdapterContext, deps: CodexHookDeps, health: McpHealth): UsagePlan | undefined {
+/** What the usage step judges: a shell apply_patch counts as a patch, and a subagent has a ledger of its own. */
+function usagePlan(p: Payload, call: ToolCall, sid: string, ctx: AdapterContext, deps: CodexHookDeps): UsagePlan | undefined {
   const ledgerId = isSubagentPayload(p) ? subagentLedgerId(p, sid, ctx) : sid
   if (ledgerId === undefined) return undefined
   const sp = shellPatchOf(p)
@@ -306,7 +295,7 @@ function usagePlan(p: Payload, call: ToolCall, sid: string, ctx: AdapterContext,
   const edits = sp.kind === 'patch' ? deps.core.patchEdits(sp.body).map(e => ({ file: e.path, removed: e.removed, added: e.added })) : undefined
   const isEdit = judged.kind === 'patch' || judged.kind === 'edit' || judged.kind === 'write'
   const pathRules = isEdit || judged.kind === 'bash' ? codexPathRules(ctx, deps.core) : undefined
-  return { call: judged, ledgerId, available: availableServers(ctx, deps.core, health), ...(edits !== undefined ? { edits } : {}), ...(pathRules !== undefined ? { pathRules } : {}) }
+  return { call: judged, ledgerId, ...(edits !== undefined ? { edits } : {}), ...(pathRules !== undefined ? { pathRules } : {}) }
 }
 
 function skillLoad(call: ToolCall, sid: string, deps: CodexHookDeps, now: number): void {

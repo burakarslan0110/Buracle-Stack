@@ -85,7 +85,7 @@ export function testDeps(overrides: Partial<PiDeps> = {}): { deps: Partial<PiDep
   const deps: Partial<PiDeps> = {
     now: () => 1_791_400_000_000,
     policy: {
-      checkBash: () => notImplemented('checkBash'), checkWrite: () => notImplemented('checkWrite'), routeTool: () => ({ action: 'allow' }),
+      checkBash: () => notImplemented('checkBash'), checkWrite: () => notImplemented('checkWrite'),
       capabilityCard: () => 'CARD', checkQuestion: () => notImplemented('checkQuestion'), detectIntent: base.policy.detectIntent,
       isGuardContinuation: () => false,
     },
@@ -111,5 +111,5 @@ export function testDeps(overrides: Partial<PiDeps> = {}): { deps: Partial<PiDep
 }
 
 export function testGenerated(over: Partial<PiGenerated> = {}): PiGenerated {
-  return { v: 1, buracleVersion: '9.9.9', config: defaultConfig(), routing: { strictness: 'enforce', categories: [] }, mcp: [], mcpIds: [], skills: [], ...over }
+  return { v: 1, buracleVersion: '9.9.9', config: defaultConfig(), mcp: [], mcpIds: [], skills: [], ...over }
 }

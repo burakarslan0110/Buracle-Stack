@@ -15,7 +15,7 @@ describe("omp eval cells and the user's guards.bash.extraDeny", () => {
     mkdirSync(cwd, { recursive: true })
     const t = testDeps({
       evalGuard: defaultDeps().evalGuard,
-      policy: { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' as const }) },
+      policy: { ...testDeps().deps.policy! },
       config: d => ({ config: { ...d, guards: { ...d.guards, bash: { extraDeny: ['kubectl\\s+delete'] } } }, vault: '/v', shim: '/s', source: 'defaults' }),
     })
     const fp = fakePi({ thinking: 'high' })
@@ -35,7 +35,7 @@ describe("omp eval cells and the user's guards.bash.extraDeny", () => {
   test.skipIf(defaultDeps().evalGuard === undefined)('a main session marked BURACLE_ORCHESTRATED=worker cannot change the lead\'s plan state from a cell (H01); unmarked it can', () => withSandbox(async sb => {
     const cwd = join(sb.root, 'work')
     mkdirSync(cwd, { recursive: true })
-    const t = testDeps({ evalGuard: defaultDeps().evalGuard, policy: { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' as const }) } })
+    const t = testDeps({ evalGuard: defaultDeps().evalGuard, policy: { ...testDeps().deps.policy! } })
     const fp = fakePi({ thinking: 'high' })
     createBuracleExtension(testGenerated(), t.deps)(fp.pi)
     const ctx = fakeCtx({ cwd, sid: SID })

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { CommandIO } from '../router'
 import type { Harness } from '../../core/events'
@@ -460,6 +460,11 @@ async function uiCommand(p: Parsed, io: CommandIO, json: boolean): Promise<numbe
     return outcome === 'still-running' ? 1 : 0
   }
   if (p.bools.has('serve')) {
+    // A detached start can come after an uninstall removed the home: serving would bring it back and keep running there.
+    if (!existsSync(paths.buracleHome())) {
+      io.stderr.write(`buracle mem ui: ${paths.buracleHome()} does not exist, so there is no memory to serve (run \`buracle install\`, or open the UI with \`buracle mem ui\`).\n`)
+      return 1
+    }
     const { sameUiBuild, uiBuildId } = await import('../../memory/ui-build')
     const build = uiBuildId()
     const live = await ui.liveUi()

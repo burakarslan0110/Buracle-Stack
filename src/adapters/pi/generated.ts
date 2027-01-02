@@ -42,7 +42,7 @@ export function piGeneratedData(canonical: CanonicalBundle, version: string): Pi
   const ids = new Set(piMcpServerIds(canonical))
   const mcp: CatalogMcp[] = catalogMcp(canonical.mcp, 'pi').filter(s => ids.has(s.id))
   const out: PiGenerated = {
-    v: 1, buracleVersion: version, config: canonical.config, routing: canonical.routing, mcp,
+    v: 1, buracleVersion: version, config: canonical.config, mcp,
     mcpIds: Object.keys(canonical.mcp.servers).sort(), skills: catalogSkills(canonical.skills),
   }
   const pathRules = pathRuleIndex(canonical.rules)

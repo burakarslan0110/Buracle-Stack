@@ -116,7 +116,7 @@
       },
       {
         "value": 9,
-        "label": "MCP servers, routed per question"
+        "label": "MCP servers to pick from"
       },
       {
         "value": 6,
@@ -127,7 +127,7 @@
         "label": "hooks guarding every tool call"
       },
       {
-        "value": 26,
+        "value": 14,
         "label": "skills, the same text in every agent"
       },
       {
@@ -438,8 +438,8 @@
   },
   "tools": {
     "eyebrow": "Tools",
-    "title": "Each question goes to the tool built for it",
-    "sub": "Routing sends each kind of question to one of nine MCP servers. Pick a server to see the question it answers and what it adds.",
+    "title": "A tool for each kind of question",
+    "sub": "Nine MCP servers stand beside your harness's own tools, and the agent decides which to use. Pick a server to see the question it answers and what it adds.",
     "routerLabel": "The nine MCP servers",
     "ask": "The agent asks",
     "servers": [

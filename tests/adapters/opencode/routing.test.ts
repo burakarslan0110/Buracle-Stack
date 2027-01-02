@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NoticeReader } from '../../../src/adapters/opencode/runtime/notice-board'
 import { BuracleRuntime, createBuraclePlugin, REGISTRY_KEY, type PluginDeps } from '../../../src/adapters/opencode/runtime/plugin'
 import { clearRepoCache } from '../../../src/adapters/opencode/runtime/adapter-rules'
 import { routeUserPrompt } from '../../../src/adapters/opencode/runtime/routing'
-import { defaultConfig } from '../../../src/core/config'
 import { ROUTE_TEXT_MAX_BYTES, utf8Bytes } from '../../../src/core/policy/skill-router'
 import type { CommandDefinition, PermissionEvaluation, PromptInput, SessionContextEvent, SessionPromptEvent, ToolExecuteAfter } from '../../../src/adapters/opencode/runtime/types'
 import { clearPreparedWorkspaces } from '../../../src/adapters/opencode/runtime/workspace'
@@ -87,7 +86,7 @@ describe('H22 route.prompt: explicit asks are attached, the rest is routing text
     const { f } = await runtime(root, { skills: ['research', 'plan-build'] })
     const ev = await f.trigger('session.prompt', prompt('$research compare bun and node'))
     expect(ev.prompt.skills).toEqual([{ id: 'research' }])
-    const text = (await contextTexts(f)).find(t => t.startsWith('Buracle Stack routing for this prompt:')) ?? ''
+    const text = (await contextTexts(f)).find(t => t.startsWith('Buracle Stack: the skills this prompt asks for:')) ?? ''
     expect(text).toContain('The user asked for the research skill: its skill is attached to this message')
     expect(loadLedger('opencode', SID).prompt?.route.invoked).toEqual(['research'])
   }))
@@ -96,7 +95,7 @@ describe('H22 route.prompt: explicit asks are attached, the rest is routing text
     const { f } = await runtime(root, { skills: ['plan-build'] })
     const ev = await f.trigger('session.prompt', prompt('$research compare bun and node'))
     expect(ev.prompt.skills).toBeUndefined()
-    const text = (await contextTexts(f)).find(t => t.startsWith('Buracle Stack routing for this prompt:')) ?? ''
+    const text = (await contextTexts(f)).find(t => t.startsWith('Buracle Stack: the skills this prompt asks for:')) ?? ''
     expect(text).toContain('load it before any other step and follow it (skill tool, research)')
     expect(loadLedger('opencode', SID).prompt?.route.load).toEqual(['research'])
   }))
@@ -115,13 +114,13 @@ describe('H22 route.prompt: explicit asks are attached, the rest is routing text
     expect(loadLedger('opencode', SID).skills['plan-build']).toBeDefined()
     const again = await f.trigger('session.prompt', prompt('$plan-build add an audit log', { messageID: 'msg_q' }))
     expect(again.prompt.skills).toEqual([{ id: 'plan-build' }])
-    expect((await contextTexts(f)).find(t => t.startsWith('Buracle Stack routing for this prompt:'))).toContain('The user asked for the plan-build workflow: its skill is attached to this message')
+    expect((await contextTexts(f)).find(t => t.startsWith('Buracle Stack: the skills this prompt asks for:'))).toContain('The user asked for the plan-build workflow: its skill is attached to this message')
   }))
 
   test('the attach line counts toward the route text budget (core ROUTE_TEXT_MAX_BYTES)', () => {
     const baked = testBaked()
     const prompt = '$research this: last time we decided on zod, remember this. Which is the latest version of zod and how do I configure it? Also check the agent instructions and do a before and after comparison.'
-    const r = routeUserPrompt({ text: prompt, attached: [], loaded: [], available: baked.mcp.map(m => m.id), deps: ['zod'], known: new Set(baked.skills.map(s => s.id)) }, baked, defaultConfig())
+    const r = routeUserPrompt({ text: prompt, attached: [], loaded: [], known: new Set(baked.skills.map(s => s.id)) }, baked)
     expect(r.attach).toEqual(['research'])
     const text = r.text ?? ''
     expect(text.split('\n')[1]).toBe('- The user asked for the research skill: its skill is attached to this message; follow it, and treat the rest of the prompt as its input.')
@@ -194,7 +193,7 @@ describe('H22 prompt delivery: a prompt takes effect at the request that carries
     await f.trigger('session.prompt', prompt(research, { messageID: 'msg_2' }))
     await f.trigger('session.prompt', prompt(history, { messageID: 'msg_3' }))
     const both = await requestTexts(f, ['msg_1', 'msg_2', 'msg_3'])
-    expect(both.match(/Buracle Stack routing for this prompt:/g)?.length).toBe(1)
+    expect(both.match(/Buracle Stack: the skills this prompt asks for:/g)?.length).toBe(1)
     expect(both).toContain('- The user asked for the research skill: its skill is attached to this message')
     expect(both).toContain('Skills: the user starts a workflow with /<id>')
     expect(loadLedger('opencode', SID)).toMatchObject({ turn: 2, prompt: { route: { invoked: ['research'] } } })
@@ -325,7 +324,7 @@ describe('H26 prompt signals and H14 capture', () => {
   }))
 })
 
-describe('H24 usage ledger: reminders and the deny-once gates (reported as H03)', () => {
+describe('H24 usage ledger: the index root check (reported as H03) and the path rules', () => {
   test('a semble repo or codegraph projectPath at the home folder is denied every time and names the project root', () => withSandbox(async ({ root, home }) => {
     const project = join(root, 'proj')
     const { f, rt } = await runtime(root, { workspace: async cwd => info(cwd, { root: project }) })
@@ -363,7 +362,7 @@ describe('H24 usage ledger: reminders and the deny-once gates (reported as H03)'
     expect((await verdict(alpha)).effect).toBe('allow')
   }))
 
-  test('path rules (R5): the first read of a matching file carries the rule; the first edit of an undelivered one is denied once with it', () => withSandbox(async ({ root }) => {
+  test('path rules (R5): the first read of a matching file carries the rule; the first edit of an undelivered one goes through and its result carries it, once', () => withSandbox(async ({ root }) => {
     const rules = paths.pathRulesDir()
     mkdirSync(rules, { recursive: true })
     writeFileSync(join(rules, 'frontend.md'), '---\npaths:\n  - "**/*.tsx"\n---\n# Frontend\n\n- Semantic elements first.\n')
@@ -384,12 +383,18 @@ describe('H24 usage ledger: reminders and the deny-once gates (reported as H03)'
     expect((await f.trigger('permission.evaluate', evaluation('edit', [edit.filePath], 'call_pe1'))).effect).toBe('allow')
     const go = { filePath: join(root, 'cmd', 'main.go'), content: 'package main\n' }
     await f.trigger('tool.execute.before', { tool: 'write', sessionID: SID, agent: 'build', messageID: 'msg_1', id: 'call_pw1', input: go })
-    const denied = await f.trigger('permission.evaluate', evaluation('edit', [go.filePath], 'call_pw1'))
-    expect(denied.effect).toBe('deny')
-    expect(denied.message).toStartWith('Buracle Stack H03: cmd/main.go matches the path rule `go`, which this session has not read yet.')
-    expect(denied.message).toContain('# Go\n\n- Format with gofmt.')
+    expect((await f.trigger('permission.evaluate', evaluation('edit', [go.filePath], 'call_pw1'))).effect).toBe('allow')
+    const wrote = (id: string): ToolExecuteAfter => ({ tool: 'write', sessionID: SID, agent: 'build', messageID: 'msg_1', id, input: go, status: 'completed', result: { output: {}, content: [{ type: 'text', text: 'Wrote the file' }] } })
+    const text = (a: ToolExecuteAfter) => a.status === 'completed' ? (a.result.content as unknown as Array<{ text: string }>).map(c => c.text).join('\n') : ''
+    const first = wrote('call_pw1')
+    await f.trigger('tool.execute.after', first)
+    expect(text(first)).toContain('cmd/main.go matches the path rule `go`. Nothing was held back: follow it for this change')
+    expect(text(first)).toContain('# Go\n\n- Format with gofmt.')
     await f.trigger('tool.execute.before', { tool: 'write', sessionID: SID, agent: 'build', messageID: 'msg_1', id: 'call_pw2', input: go })
     expect((await f.trigger('permission.evaluate', evaluation('edit', [go.filePath], 'call_pw2'))).effect).toBe('allow')
+    const second = wrote('call_pw2')
+    await f.trigger('tool.execute.after', second)
+    expect(text(second)).not.toContain('matches the path rule')
   }))
 
   test('a history question gets no reminder in the tool result: H24 reads no history phrases', () => withSandbox(async ({ root }) => {
@@ -423,54 +428,19 @@ describe('H24 MCP results and the session\'s health (core ledgerMcpResult, sessi
   const failSearch = (f: F) => call(f, 'web-search_search', { query: 'bun 1.4 release notes' }, false)
   const failFetch = (f: F) => call(f, 'web-fetch_fetch_url', { url: 'https://html.duckduckgo.com/html/?q=bun+1.4' }, false)
 
-  test('two failed web-search calls send the built-in websearch to web-fetch, two failed web-fetch calls let it through with the fallback note; a success resets the count', () => withSandbox(async ({ root }) => {
+  test('failed calls of a server are counted in a row and a success resets them; the built-in websearch passes all along', () => withSandbox(async ({ root }) => {
     const { f } = await runtime(root)
+    expect((await webSearch(f)).ev.effect).toBe('allow')
     await failSearch(f)
-    expect((await webSearch(f)).ev.message).toContain('web-search_search')
     await failSearch(f)
     expect(loadLedger('opencode', SID).mcpErrors).toEqual({ 'web-search': 2 })
-    const redirected = (await webSearch(f)).ev
-    expect(redirected.effect).toBe('deny')
-    expect(redirected.message).toContain('web-fetch_fetch_url')
     await failFetch(f)
     await failFetch(f)
     const { ev, after } = await webSearch(f)
     expect(ev.effect).toBe('allow')
-    const text = after.status === 'completed' ? JSON.stringify(after.result.content) : ''
-    expect(text).toContain('MCP server is down, so the built-in web search is allowed as a fallback; mention the fallback in your report.')
+    expect(after.status === 'completed' ? after.result.content : []).toEqual([{ type: 'text', text: 'results' }])
     await call(f, 'web-search_search', { query: 'bun 1.4 release notes' }, true)
     expect(loadLedger('opencode', SID).mcpErrors).toEqual({ 'web-fetch': 2 })
-    expect((await webSearch(f)).ev.message).toContain('web-search_search')
-  }))
-
-  test('servers in mcp.off.opencode are unavailable for good: websearch goes to web-fetch, and with both off it is allowed with an "off" note', () => withSandbox(async ({ root, buracleHome }) => {
-    const snapshot = join(buracleHome, 'state', 'runtime-config.json')
-    const writeOff = (opencode: string[], when: number) => {
-      mkdirSync(join(buracleHome, 'state'), { recursive: true })
-      writeFileSync(snapshot, JSON.stringify({ v: 1, config: { mcp: { off: { opencode, claude: ['web-fetch'] } } } }))
-      utimesSync(snapshot, when, when)
-    }
-    writeOff(['web-search'], 1_000)
-    const { f } = await runtime(root)
-    const redirected = (await webSearch(f)).ev
-    expect(redirected.effect).toBe('deny')
-    expect(redirected.message).toContain('web-fetch_fetch_url')
-    writeOff(['web-search', 'web-fetch'], 2_000)
-    const { ev, after } = await webSearch(f)
-    expect(ev.effect).toBe('allow')
-    expect(after.status === 'completed' ? JSON.stringify(after.result.content) : '').toContain('MCP server is off, so the built-in web search is allowed as a fallback')
-  }))
-
-  test('OpenCode\'s own `disabled: true` counts too, in the project\'s opencode.jsonc (comments allowed) and in the global config', () => withSandbox(async ({ root }) => {
-    writeFileSync(join(root, 'opencode.jsonc'), '{\n  // the user turned web-search off\n  "mcp": { "servers": { "web-search": { "type": "local", "command": ["x"], "disabled": true, }, }, },\n}\n')
-    const { f } = await runtime(root)
-    const redirected = (await webSearch(f)).ev
-    expect(redirected.effect).toBe('deny')
-    expect(redirected.message).toContain('web-fetch_fetch_url')
-    mkdirSync(paths.opencodeConfigDir(), { recursive: true })
-    writeFileSync(join(paths.opencodeConfigDir(), 'opencode.json'), JSON.stringify({ mcp: { servers: { 'web-fetch': { type: 'local', command: ['y'], disabled: true } } } }))
-    const { ev } = await webSearch(f)
-    expect(ev.effect).toBe('allow')
   }))
 
   test('a call Buracle Stack denied fails at the host too, but it is no failure of the server', () => withSandbox(async ({ root, home }) => {
@@ -483,15 +453,6 @@ describe('H24 MCP results and the session\'s health (core ledgerMcpResult, sessi
     expect(loadLedger('opencode', SID).mcpErrors).toBeUndefined()
   }))
 
-  test('a failed start in health.json holds until its `until` by the plugin\'s clock, without a change of the file', () => withSandbox(async ({ root, buracleHome }) => {
-    let t = Date.UTC(2026, 9, 10, 12, 0, 0)
-    mkdirSync(join(buracleHome, 'state'), { recursive: true })
-    writeFileSync(join(buracleHome, 'state', 'health.json'), JSON.stringify({ v: 1, mcp: { 'web-search': { status: 'down', source: 'launch', until: new Date(t + 60_000).toISOString() } } }))
-    const { f } = await runtime(root, { now: () => t })
-    expect((await webSearch(f)).ev.message).toContain('web-fetch_fetch_url')
-    t += 60_000
-    expect((await webSearch(f)).ev.message).toContain('web-search_search')
-  }))
 })
 
 describe('H23 route.audit: one re-prompt after the turn', () => {

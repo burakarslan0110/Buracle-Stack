@@ -3,6 +3,54 @@
 Buracle Stack follows [semantic versioning](https://semver.org). CI publishes every release on `main` with a tag
 `v<version>` and the install script attached; the GitHub release notes list each change.
 
+## Unreleased
+
+### Added
+
+- The toolchain installs [Playwright CLI](https://github.com/microsoft/playwright-cli) (`playwright-cli`), and the agents
+  use it beside `chrome-devtools` for user flows, parallel browser sessions, Firefox and WebKit. It uses the Chrome you
+  have. The guards check the files it writes.
+- `buracle plan pause --for background --reason "<what>"` records a wait for CI, a deploy, a long build, a download or
+  other work outside the turn. It asks nothing and approves nothing, and the plan goes on when the session wakes. Where
+  nothing wakes the session (Codex and Pi without an orchestrator) it is refused, and the agent waits in the foreground.
+- `buracle plan full-check` records the tree the full checks proved (before: `buracle plan budget --full-check`).
+
+### Removed
+
+- The 12 domain skills (`backend-engineering`, `testing-quality`, `security-engineering` and the others), the routing
+  that named them on prompts and edits, and the setting `skills.autoload`. The workflows no longer load them either. An
+  install removes the copies it made. A `skills.autoload` line in your `config.yaml` is ignored with a warning.
+- Run sizes and budgets: `plan.size`, the `size:` line of a plan, `buracle plan set size`, `buracle plan budget`,
+  `buracle flow budget`, the yes for `large` and every limit on hours, tasks, waves, checks, reviews and rounds. A run
+  ends on evidence: the agent asks when the same failure comes back with nothing new learned. An old plan with `size:`
+  goes on.
+- Tool routing: the denial of built-in web search and page fetch, the tool reminders, the MCP lines added to prompts,
+  and the settings `routing.strictness` and `routing.reminders`. Codex's own web search is no longer turned off.
+  `buracle install` takes `plan.size` and `routing` out of your `config.yaml`.
+
+### Changed
+
+- A session whose prompt holds a whole lane brief is a lane worker, under any orchestrator or none: it cannot change the
+  lead's plan state and its turn is never held. Before, only `BURACLE_ORCHESTRATED=worker` said so, which most
+  orchestrators cannot set for one worker. A role set in the environment still wins.
+- The first install asks in a terminal whether the agents may work without approval prompts (`permissions.bypass`).
+- The agent chooses its tools. The tooling rule is a short list of what works well, and the workflows suggest a tool with
+  the reason. The agent writes a memory only when you ask or when an important decision would be lost.
+- On Codex, OpenCode and Pi, a path rule arrives as a note with the first edit of a matching file. Before, that edit was
+  denied once.
+- npm and PyPI releases are used 3 days after they are out (`update.minReleaseAgeDays`, was 0).
+
+### Fixed
+
+- The install failed for root on Linux ("nothing was installed"): the build took the `/root` in the guards' own patterns
+  for a leaked home path.
+- `buracle mem ui --serve` that starts after `~/.buracle` was removed (an uninstall while a session was starting) no longer
+  brings the folder back and keeps running there for 30 minutes.
+- Memory of a session that goes on after a pause: new work gets its own capture tries after an earlier capture was given
+  up, a prompt sent during the model call keeps the session marked as active, and the same evidence is added to a memory
+  once instead of after every pause.
+- A skill that is no longer shipped leaves no empty folder in `~/.agents/skills`.
+
 ## 1.2.0
 
 ### Added

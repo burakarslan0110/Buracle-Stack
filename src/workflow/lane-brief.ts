@@ -98,12 +98,12 @@ export interface BriefFacts {
   base: string
   baseCommit: string
   leadCheckout: string
-  budget: string
+  budget?: string
   goal?: string
   context?: string
 }
 
-export const DEFAULT_BUDGET = 'about 60 tool calls; stop and report `no_progress` when two attempts in a row change nothing'
+const WHEN_TO_STOP = 'Work until the lane is done. When the same failure comes back and you found out nothing new about it, stop and report `no_progress` with what you tried; when only somebody else can remove the obstacle, report `blocked`.'
 
 /** The text of one brief. Harness-neutral and orchestrator-neutral: it names no harness's tool. */
 export function briefText(f: BriefFacts, lane: LaneGroup, n: number, total: number, others: readonly LaneGroup[]): string {
@@ -113,7 +113,7 @@ export function briefText(f: BriefFacts, lane: LaneGroup, n: number, total: numb
   const out = [
     `# Lane ${n} of ${total}: ${f.slug}, Task${tasks.length > 1 ? 's' : ''} ${tasks.join(', ')}`,
     '',
-    `For the runner: start one fresh agent session with this whole file as its task, in a Git worktree of its own made from \`${f.base}\`, with \`${ORCHESTRATED_ENV}=worker\` in its environment where you can set it. The end of its turn, or its report message, is the result; hand that text back to the lead.`,
+    `For the runner: start one fresh agent session with this whole file as its task, in a Git worktree of its own made from \`${f.base}\`. Hand the file over unchanged, because Buracle Stack recognizes the worker by it. The end of its turn, or its report message, is the result; hand that text back to the lead.`,
     '',
     '## Goal',
     '',
@@ -135,9 +135,9 @@ export function briefText(f: BriefFacts, lane: LaneGroup, n: number, total: numb
     `- When you are in the lead's checkout (\`${f.leadCheckout}\`) or in no worktree of your own, do not edit there: create one with \`buracle worktree create ${f.slug}-${n} --base ${f.base} --json\` and work under the path it prints. When that fails, report \`blocked\`.`,
     '- Commit your work on your branch as each task finishes. `git status --porcelain` is empty when you report.',
     '',
-    '## Tool routing',
+    '## Tools',
     '',
-    'Find code with codegraph (projectPath: your worktree root) and semble (repo: your worktree root), exact text with `rg`, and check a library API with context7 before you write code against it.',
+    'Your tools are your choice. codegraph (projectPath: your worktree root) shows callers fast, semble (repo: your worktree root) finds code by intent, and context7 has the docs of a library API you are not sure of.',
     '',
     '## Write set',
     '',
@@ -151,13 +151,14 @@ export function briefText(f: BriefFacts, lane: LaneGroup, n: number, total: numb
     '',
     `- The ${what} file and its boxes: the lead ticks them.`,
     ...(otherFiles.length > 0 ? [`- Other lanes' files: ${otherFiles.map(p => `\`${p}\``).join(', ')}.`] : []),
-    '- Plan and workflow state: no `buracle plan` or `buracle flow` command that changes state (register, pause, resume, set, complete, verify, approve-result; flow start, phase, end; a budget count or grant) and no `buracle worktree cleanup`. Read-only ones such as `buracle plan status` are fine.',
+    '- Plan and workflow state: no `buracle plan` or `buracle flow` command that changes state (register, pause, resume, set, complete, verify, approve-result; flow start, phase, end) and no `buracle worktree cleanup`. Read-only ones such as `buracle plan status` are fine.',
     '- Memory writes, other branches, and git history: no merge, rebase, reset, push or force.',
     '- The user: never ask the user and never wait for an answer. A question goes into a `blocked` report with its options and your recommendation.',
     '',
-    '## Budget',
+    '## When to stop',
     '',
-    `${f.budget.charAt(0).toUpperCase()}${f.budget.slice(1)}.`,
+    WHEN_TO_STOP,
+    ...(f.budget !== undefined ? ['', `Limit the lead set: ${f.budget}`] : []),
     '',
     '## Report',
     '',
@@ -227,8 +228,8 @@ export async function lanesBrief(pathArg: string | undefined, o: BriefOptions, c
   const goal = section(r.value, ['goal', 'behavior contract'])
   const context = section(r.value, ['context'])
   const bf: BriefFacts = {
-    planPath, slug, type: plan.header.type, base, baseCommit: sha.out, leadCheckout: facts.top, budget: o.budget?.trim() || DEFAULT_BUDGET,
-    ...(goal !== undefined ? { goal } : {}), ...(context !== undefined ? { context } : {}),
+    planPath, slug, type: plan.header.type, base, baseCommit: sha.out, leadCheckout: facts.top,
+    ...(o.budget !== undefined && o.budget.trim() !== '' ? { budget: o.budget.trim() } : {}), ...(goal !== undefined ? { goal } : {}), ...(context !== undefined ? { context } : {}),
   }
   ensureDirSync(outDir)
   const total = grouping.lanes.length
@@ -249,7 +250,7 @@ export async function lanesBrief(pathArg: string | undefined, o: BriefOptions, c
     `${total} lane brief(s) for ${shown(planPath)} from ${base} (${sha.out.slice(0, 9)}) in ${outDir}:`,
     ...lanes.map(l => `  lane ${l.lane}: Task ${l.tasks.join(', ')} → ${l.brief} (writes ${l.writes.join(', ')})`),
     ...grouping.kept.map(k => `  kept by the lead: Task ${k.task} (${k.reason})`),
-    `Start each brief in a worker session with ${ORCHESTRATED_ENV}=worker; collect each report, verify it, merge the lane branches and tick the boxes yourself.`,
+    `Give each brief, unchanged and whole, to a worker session of its own; collect each report, verify it, merge the lane branches and tick the boxes yourself.`,
   ]
   return ok({ ok: true, plan: planPath, type: plan.header.type, base, baseCommit: sha.out, outDir, lanes, kept: grouping.kept, removed: stale, env: { [ORCHESTRATED_ENV]: 'worker' } }, lines, warnings)
 }

@@ -1,9 +1,9 @@
 import { join } from 'node:path'
 import type { BuracleConfig } from '../core/config'
-import { defaultConfig, mergeConfigLenient } from '../core/config'
+import { defaultConfig, mergeConfigLenient, RETIRED_CONFIG_KEYS } from '../core/config'
 import { loadConfigSync, writeRuntimeConfig } from './config'
 import { atomicWriteSync, readTextSync } from './fsx'
-import { parseKeyPath, yamlParse, yamlSet, type KeyPath } from './merge'
+import { getIn, parseKeyPath, yamlParse, yamlSet, type KeyPath } from './merge'
 import * as paths from './paths'
 import { opsDeps } from './update/deps'
 import { errText, tilde } from './update/output'
@@ -46,4 +46,23 @@ export async function setConfigValue(key: string, value: unknown): Promise<{ ok:
   atomicWriteSync(file, after)
   try { await writeRuntimeConfig(loadConfigSync({ repoRoot })) } catch {  }
   return { ok: true, changed: true }
+}
+
+/** Take the settings this Buracle Stack no longer has out of the user's config.yaml; returns the keys it removed. */
+export function removeRetiredConfig(): string[] {
+  const file = paths.userConfigFile()
+  const cur = readTextSync(file)
+  if (!cur.ok || cur.value.trim() === '') return []
+  let text = cur.value
+  const removed: string[] = []
+  for (const key of RETIRED_CONFIG_KEYS) {
+    if (!getIn(yamlParse(text), [...key]).found) continue
+    text = yamlSet(text, [...key], undefined)
+    const parent = key.slice(0, -1)
+    const left = parent.length === 0 ? undefined : getIn(yamlParse(text), parent).value
+    if (left !== null && typeof left === 'object' && Object.keys(left).length === 0) text = yamlSet(text, parent, undefined)
+    removed.push(key.join('.'))
+  }
+  if (removed.length > 0) atomicWriteSync(file, text)
+  return removed
 }

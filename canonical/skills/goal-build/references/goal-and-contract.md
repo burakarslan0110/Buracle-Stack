@@ -7,13 +7,13 @@ Outcome: a validated, reviewed and locked run file whose criteria anyone could r
 1. If the session is in a read-only plan mode, ask the user to leave it first: this workflow writes its own run file. Then mark the phase: `buracle flow phase goal`.
 2. Restate the goal as an end state in one to three sentences: what exists or works when the build is done. You will show it to the user together with your questions, or alone if you have none.
 3. `buracle config get plan` prints the switches as JSON; this run uses `branchIsolation`, `questions`, `reviews.goal`, `reviews.changes`, `reviews.companion` and `goalVerification`. If the command fails, use the shipped defaults (all on).
-4. Research just enough to write criteria you can judge, about ten calls at most: `memory_search` for earlier work on the area; semble and codegraph for what already exists; context7 for what the installed libraries can do; web-search and web-fetch for outside facts.
+4. Research just enough to write criteria you can judge: earlier work on the area (`memory_search`), what already exists (semble and codegraph find it fast), what the installed libraries can do (context7), and outside facts (the web).
 5. Reference: a named, obtainable thing to compare the result with (a URL, a screenshot, an existing screen, another tool's output, a benchmark). Obtain it now, in this phase, and write under `## Reference` the exact command, URL or path that obtains it again; it must be comparable side by side with what you will build.
    - The user named one: use it.
    - The user named none, but a genuine A/B exists: pick the most useful one you can reach yourself and say in one line which you took and why. Ask only when the candidates would send the build somewhere genuinely different.
    - No genuine A/B: write "None." and say so in one line. Never invent a comparison.
    - A rewrite or migration: capture the "before" state now, before the first edit (`git show <base>:<path>`, a saved screenshot path, a recorded command output). Once editing starts it is gone.
-6. Clarify. This is the only planned conversation, so make it count: at most three questions per round and two rounds, through your structured-question tool. Keep asking until you have:
+6. Clarify. This is the only planned conversation, so make it count: batch the questions of a round into your structured-question tool. Keep asking until you have:
    - **an oracle:** one observable signal that would convince the user the goal is met;
    - **evidence for every criterion:** what you will run or look at to rule it;
    - **a false-pass risk:** a believable way the result could look finished while being wrong.
@@ -42,7 +42,7 @@ Criteria rules:
 
 Task rules:
 
-- **Run size.** Pick `small` or `standard` from the goal and record it with `buracle plan set size <small|standard>` before the review. `large` is the user's choice: ask for it only when the goal cannot be split into several runs, and set it after their yes. The size caps the judge rounds (2, 3, 4), the review launches, the full-check runs and the active hours (`buracle plan budget`). Work bigger than large is several runs; say so.
+- No size, round or time limit applies. Work that holds several goals worth shipping on their own is several runs; say so.
 - Size each task as the largest slice you can finish and verify in one go: a working screen, a working endpoint, a path fixed end to end, a section that reads through. Safe means bounded, verified and reversible, not small; a task that adds one more helper or config file moves no criterion. Use as many tasks as the dependencies need, at least three; name the criteria each serves in its Objective.
 - Same card format as plan-build plans (Objective, Files, a Definition of Done ending in `Verify:`, the checkbox line). The validator requires only the Objective and the checkbox on build cards, but goal-build-review and changes-review rely on Files and the Definition of Done to judge scope and proof. Keep the cards short.
 - No `TBD`, `TODO` or `FIXME`.
@@ -55,7 +55,6 @@ approved: false
 worktree: false
 type: Build
 rounds: 0
-size: standard
 ---
 # Offline mode for the notes app
 

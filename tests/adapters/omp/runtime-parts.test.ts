@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { renderCommand } from '../../../src/adapters/omp/build'
 import { OMP_BUILTIN_COMMANDS, OMP_UTILITY_COMMANDS, statusViewOf } from '../../../src/adapters/omp/runtime/commands'
@@ -8,13 +8,11 @@ import { FLOW_WIDGET_KEY, FlowWidget, flowWidgetLines } from '../../../src/adapt
 import { workflowCommandBody, workflowOfExpanded, workflowOfInput } from '../../../src/adapters/omp/runtime/flow-track'
 import { isModelPrompt, noTurnCommand } from '../../../src/adapters/omp/runtime/prompt'
 import { reviewAgentOf, reviewProblems, reviewYieldReason, yieldReport } from '../../../src/adapters/omp/runtime/review'
-import { availableServers, createDepsReader, isDeviceWrite, promptRouting, routerData } from '../../../src/adapters/omp/runtime/routing'
+import { isDeviceWrite, promptRouting, skillIndex } from '../../../src/adapters/omp/runtime/routing'
 import { fitParts, workspaceFacts } from '../../../src/adapters/shared/pipeline/index'
 import { defaultConfig } from '../../../src/core/config'
-import type { RoutingPolicy } from '../../../src/core/policy/routing'
-import { emptyLedger, reminders, rootProblem as coreRootProblem, type WorkspaceFacts } from '../../../src/core/policy/usage'
+import { checkCall, emptyLedger, rootProblem as coreRootProblem, type WorkspaceFacts } from '../../../src/core/policy/usage'
 import * as paths from '../../../src/engine/paths'
-import { codegraphDataDir } from '../../../src/workflow/workspace'
 import type { BandView } from '../../../src/core/flow/band'
 import { bandView } from '../../../src/core/flow/band'
 import { flowStart } from '../../../src/core/flow/record'
@@ -37,8 +35,8 @@ function rootFacts(info: WorkspaceInfo | undefined, env: RootEnv): WorkspaceFact
   return facts
 }
 const rootProblem = (value: string, info: WorkspaceInfo | undefined, env: RootEnv): string | undefined => coreRootProblem(value, rootFacts(info, env))
-function rootCheck(call: ToolCall, info: WorkspaceInfo | undefined, strictness: RoutingPolicy['strictness'], env: RootEnv): { deny?: string, context?: string } {
-  const r = reminders(emptyLedger(), call, { strictness, available: [], facts: rootFacts(info, env) })
+function rootCheck(call: ToolCall, info: WorkspaceInfo | undefined, env: RootEnv): { deny?: string, context?: string } {
+  const r = checkCall(emptyLedger(), call, { facts: rootFacts(info, env) })
   return { ...(r.deny !== undefined ? { deny: r.deny.reason } : {}), ...(r.context !== undefined ? { context: r.context } : {}) }
 }
 const stripAnsi = (s: string) => s.split(ESC).map((part, i) => (i === 0 ? part : part.replace(/^\[[0-9;]*m/, ''))).join('')
@@ -179,12 +177,10 @@ describe('omp review gate (H19)', () => {
 })
 
 describe('omp routing helpers (H03, H22, H24)', () => {
-  test('device writes, available servers', () => {
+  test('device writes', () => {
     expect(isDeviceWrite('write', { path: 'xd://mcp__semble_search', content: '{}' })).toBe(true)
     expect(isDeviceWrite('write', { path: 'src/a.ts' })).toBe(false)
     expect(isDeviceWrite('read', { path: 'xd://mcp__semble_search' })).toBe(false)
-    const mcp = [{ id: 'context7', description: '', transport: 'stdio' as const, critical: true, routing: [], harnesses: ['omp' as const] }, { id: 'semble', description: '', transport: 'stdio' as const, critical: true, routing: [], harnesses: ['omp' as const] }]
-    expect(availableServers(mcp, { semble: 'down', context7: 'unknown' })).toEqual(['context7'])
   })
 
   test('the root check: home, a parent of the project, a folder of projects; relative paths are not judged', () => {
@@ -199,48 +195,23 @@ describe('omp routing helpers (H03, H22, H24)', () => {
     const folder: WorkspaceInfo = { cwd: '/h/code', children: ['/h/code/a', '/h/code/b'], index: { codegraph: { state: 'none' }, semble: { state: 'none' } } }
     expect(rootProblem('/h/code', folder, env)).toBe('a folder of projects, not a project')
     const call = (input: Record<string, unknown>): ToolCall => ({ harness: 'omp', sessionId: 's', cwd: '/h/code/app', tool: 'mcp__semble_search', kind: 'mcp', input, paths: [], mcp: { server: 'semble', tool: 'search' } })
-    expect(rootCheck(call({ repo: '/h' }), info, 'enforce', env).deny).toBe('Buracle Stack: semble `repo` is /h, your home folder; indexing it is slow and searches the wrong tree. Pass the project root /h/code/app instead.')
-    expect(rootCheck(call({ repo: '/h' }), info, 'nudge', env).context).toStartWith('Buracle Stack: semble `repo` is /h')
-    expect(rootCheck(call({ repo: '/h' }), info, 'off', env)).toEqual({})
-    expect(rootCheck(call({ repo: '/h/code' }), folder, 'enforce', env).deny).toContain('Pass one of its projects instead (a, b), as /h/code/<name>.')
-    expect(rootCheck(call({ query: 'x' }), info, 'enforce', env)).toEqual({})
+    expect(rootCheck(call({ repo: '/h' }), info, env).deny).toBe('Buracle Stack: semble `repo` is /h, your home folder; indexing it is slow and searches the wrong tree. Pass the project root /h/code/app instead.')
+    expect(rootCheck(call({ repo: '/h/code' }), folder, env).deny).toContain('Pass one of its projects instead (a, b), as /h/code/<name>.')
+    expect(rootCheck(call({ query: 'x' }), info, env)).toEqual({})
   })
 
-  test('workspace facts: the root, home, excluded folders; codegraph only counts with an index and the tool on', () => {
+  test('workspace facts: the root, home, excluded folders', () => {
     return withSandbox(async sb => {
       const root = join(sb.root, 'w')
-      mkdirSync(join(root, codegraphDataDir(root)), { recursive: true })
-      writeFileSync(join(root, codegraphDataDir(root), 'codegraph.db'), '')
+      mkdirSync(root, { recursive: true })
       const info: WorkspaceInfo = { cwd: root, root, children: [], index: { codegraph: { state: 'ready' }, semble: { state: 'ready' } } }
       const ctx = () => ({ paths: { ...paths, home: () => '/h', oldVaultRoot: () => '/v' }, config: defaultConfig() })
-      expect(workspaceFacts(ctx(), info)).toMatchObject({ home: '/h', codegraphIndexed: true, root, cwd: root })
+      expect(workspaceFacts(ctx(), info)).toMatchObject({ home: '/h', root, cwd: root })
       expect(workspaceFacts(ctx(), info).exclusion?.vault).toBe('/v')
-      expect(workspaceFacts(ctx(), { ...info, root: join(sb.root, 'unindexed') }).codegraphIndexed).toBe(false)
       const none = workspaceFacts(ctx(), undefined)
-      expect({ home: none.home, indexed: none.codegraphIndexed, root: none.root }).toEqual({ home: '/h', indexed: false, root: undefined })
+      expect({ home: none.home, root: none.root }).toEqual({ home: '/h', root: undefined })
     })
   })
-
-  test('the project deps reader reads the manifests and re-reads only when one changes', () => withSandbox(async sb => {
-    const root = join(sb.root, 'proj')
-    mkdirSync(root, { recursive: true })
-    const read = createDepsReader()
-    expect(read(root)).toBeUndefined()
-    expect(read(undefined)).toBeUndefined()
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { zod: '1' }, devDependencies: { typescript: '6' } }))
-    expect(read(root)).toEqual(['typescript', 'zod'])
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { zod: '1', yaml: '2' } }))
-    utimesSync(join(root, 'package.json'), new Date(), new Date(Date.now() + 5000))
-    expect(read(root)).toEqual(['yaml', 'zod'])
-  }))
-
-  test('the project deps reader reads the members of an npm workspace, as on every other harness', () => withSandbox(async sb => {
-    const mono = join(sb.root, 'mono')
-    mkdirSync(join(mono, 'packages', 'app'), { recursive: true })
-    writeFileSync(join(mono, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/*'], devDependencies: { turbo: '2', typescript: '6' } }))
-    writeFileSync(join(mono, 'packages', 'app', 'package.json'), JSON.stringify({ dependencies: { 'lodash-es': '4', zod: '4' } }))
-    expect(createDepsReader()(mono)).toEqual(['lodash-es', 'turbo', 'typescript', 'zod'])
-  }))
 
   test('the root check is core\'s: the extension\'s exclusion decides what is never indexed (index.exclude names too)', () => {
     const env = { home: '/h', caseInsensitive: false, canonical: (p: string) => p.replace(/\/+$/, ''), excluded: (d: string) => (d === '/h' ? 'your home folder' : /\/vendor(?:\/|$)/.test(d) ? 'excluded by index.exclude (vendor)' : undefined) }
@@ -250,11 +221,11 @@ describe('omp routing helpers (H03, H22, H24)', () => {
   })
 
   test('promptRouting: an explicit ask loads the skill through skill://; a native invocation loads nothing more', () => {
-    const data = routerData([{ id: 'research', description: 'Research with sources.', userInvocable: true, invocation: 'implicit' }], { strictness: 'enforce', categories: [] }, 'enforce')
-    const on = promptRouting('$research compare zod and valibot', data, { loaded: [], available: ['buracle-memory'], strictness: 'enforce' })
+    const data = skillIndex([{ id: 'research', description: 'Research with sources.', userInvocable: true, invocation: 'implicit' }])
+    const on = promptRouting('$research compare zod and valibot', data, { loaded: [] })
     expect(on.route.load).toEqual(['research'])
     expect(on.text).toContain('(read skill://research)')
-    const invoked = promptRouting('/skill:research zod', data, { loaded: [], available: [], strictness: 'enforce' })
+    const invoked = promptRouting('/skill:research zod', data, { loaded: [] })
     expect(invoked.route.invoked).toEqual(['research'])
     expect(invoked.text).toBeUndefined()
   })

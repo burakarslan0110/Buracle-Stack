@@ -508,7 +508,8 @@ describe('finalize', () => {
     })
   })
 
-  test('a brain that cannot read the session memory owes a retry that spends a try, not a done capture (PRD R2)', async () => {
+  // Needs the fake engine's fault switch, which the real binary does not have.
+  test.skipIf(REAL_CORTEXDB)('a brain that cannot read the session memory owes a retry that spends a try, not a done capture (PRD R2)', async () => {
     await withBrain(async ({ repo }) => {
       const t0 = Date.now()
       await spooled(repo, SID)
@@ -554,4 +555,45 @@ describe('finalize', () => {
       expect(r.capture?.state).toBe('done')
     })
   })
+})
+
+describe('a session that goes on after it was captured', () => {
+  const GOTCHA = { type: 'gotcha', scope: 'project', title: 'The parser needs a trailing newline', description: 'The parser drops the last line without a trailing newline', body: 'It reads line by line.', confidence: 0.9, sources: [] }
+  const reply = (...candidates: unknown[]) => answer({ summary: 'Work was done.', candidates })
+  const down: DistillRunner = async () => ({ ok: false, text: '', error: 'down' })
+  const work = (n: number): void => appendSpool('codex', SID, [{ ts: Date.now() + n * 5000, ev: 'prompt', excerpt: `please do step ${n}` }, { ts: Date.now() + n * 5000 + 1, ev: 'turn', excerpt: `Step ${n} is done.` }])
+
+  test('a prompt during the model call keeps the session active', () => withBrain(async ({ repo }) => {
+    await spooled(repo, SID)
+    await finalize('codex', SID, { pending: false, runner: async (p, o) => { promptSeen('codex', SID); return reply()(p, o) } })
+    expect(readSessionRecord('codex', SID)).toMatchObject({ status: 'active', capture: { state: 'done' } })
+  }))
+
+  test('new work after a given-up capture gets its own tries; a redo of the same work does not', () => withBrain(async ({ repo }) => {
+    await spooled(repo, SID)
+    for (let i = 0; i < 3; i++) await finalize('codex', SID, { pending: false, force: true, runner: down })
+    expect(readSessionRecord('codex', SID)?.capture).toMatchObject({ state: 'gave-up', tries: 3 })
+    promptSeen('codex', SID)
+    work(1)
+    await finalize('codex', SID, { pending: false, runner: down })
+    expect(readSessionRecord('codex', SID)?.capture).toMatchObject({ state: 'retry', tries: 1 })
+    await finalize('codex', SID, { pending: false, runner: down })
+    expect(readSessionRecord('codex', SID)?.capture).toMatchObject({ state: 'retry', tries: 2 })
+  }))
+
+  test('the same evidence is added once, other evidence of the session beside it', () => withBrain(async ({ repo }) => {
+    await spooled(repo, SID)
+    await finalize('codex', SID, { pending: false, runner: reply(GOTCHA) })
+    const id = (await listAll(projectRef('demo'))).find(i => i.kind === 'gotcha')?.id as string
+    const next = async (n: number, description: string): Promise<void> => {
+      promptSeen('codex', SID)
+      work(n)
+      await finalize('codex', SID, { pending: false, runner: reply({ ...GOTCHA, description, update: id }) })
+    }
+    for (let n = 1; n < 4; n++) await next(n, GOTCHA.description)
+    await next(4, 'Windows files with CRLF endings hit the same path')
+    const body = (await getStored(projectRef('demo'), id))?.item.body ?? ''
+    expect(body.match(/^- .*\(from /gm)).toHaveLength(2)
+    expect(body).toContain('CRLF')
+  }))
 })

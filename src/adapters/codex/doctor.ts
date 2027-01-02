@@ -9,7 +9,7 @@ import { hostLimitRows } from '../shared/host-limits'
 import { resolveArgv, resolveCommandLine, type Env } from '../shared/command'
 import { pathRuleFiles } from '../shared/rules'
 import { valueHash } from '../../engine/merge'
-import { BYPASS_KEYS, CRITICAL_OMIT_TOOLS_FROM, hostedSearchOff } from './config'
+import { BYPASS_KEYS, CRITICAL_OMIT_TOOLS_FROM } from './config'
 import { AGENTS_BLOCK_ID, codexArtifacts, RULES_FILE } from './generate'
 import { CODEX_HOOK_EVENTS, duplicateBuracleHandlers, findBuracleHandlers, type FoundHandler } from './hooks-config'
 
@@ -154,9 +154,8 @@ export function routingCheck(toml: Record<string, unknown>, ctx: Pick<AdapterCon
   })
   if (hidden.length > 0) problems.push(`the tools of ${hidden.join(', ')} can hide behind tool_search or code mode (omit_tools_from lacks ${CRITICAL_OMIT_TOOLS_FROM.join(' or ')})`)
   if (toml['mcp_optional_startup_grace_ms'] !== 0) problems.push(`mcp_optional_startup_grace_ms is ${toml['mcp_optional_startup_grace_ms'] === undefined ? 'unset (1 s)' : JSON.stringify(toml['mcp_optional_startup_grace_ms'])}, so an MCP server still starting misses the first turn`)
-  if (hostedSearchOff(ctx.config) && toml['web_search'] !== 'disabled') problems.push(`web_search is ${toml['web_search'] === undefined ? 'unset (cached)' : JSON.stringify(toml['web_search'])} while routing is enforced, so the built-in web search competes with the web-search MCP server`)
   if (problems.length > 0) return { level: 'warn', check, detail: `${problems.join('; ')}; run \`buracle install codex\` (a value you set yourself is kept)` }
-  return { level: 'ok', check, detail: `critical MCP tools are top-level from the first turn${ctx.config.routing.strictness === 'enforce' ? '; the built-in web search is off (routing enforced)' : ''}` }
+  return { level: 'ok', check, detail: 'critical MCP tools are top-level from the first turn' }
 }
 
 /** `tooOld`: the oldest supported Codex, given when the installed one is older (it cannot read the keys Buracle Stack writes). */

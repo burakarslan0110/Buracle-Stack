@@ -4,7 +4,7 @@ description: What each of the nine MCP servers adds and where it comes from, how
 order: 7
 ---
 
-Buracle Stack installs nine MCP servers and six language servers, and its routing hooks send each question to the tool made for it.
+Buracle Stack installs nine MCP servers and six language servers, and your agents pick from them as they see fit.
 
 ## MCP servers
 
@@ -14,70 +14,70 @@ Every server below reaches every harness, with two exceptions: `chrome-devtools`
 
 buracle-memory is the shared brain. Every harness searches, reads and writes the same [memory](memory.md) through six tools: `memory_search`, `memory_get`, `memory_write`, `memory_update`, `memory_status` and `memory_context`. A session sees only the current project's bucket and yours.
 
-- Routing sends it: "Why did we pick SQLite for the cache last time?"
+- A question for it: "Why did we pick SQLite for the cache last time?"
 - Upstream: Buracle Stack's own server (`buracle mcp memory`, MIT), on [CortexDB](https://github.com/liliang-cn/cortexdb) (MIT).
 
 ### context7
 
 context7 returns current docs and code examples for the library version your project uses, so the agent stops guessing APIs. It resolves a library name to a Context7 ID, then queries the docs for that ID, with a version in the query when the version matters.
 
-- Routing sends it: "How do I tag cache entries in Next.js 15?"
+- A question for it: "How do I tag cache entries in Next.js 15?"
 - Upstream: [Context7](https://github.com/upstash/context7) by Upstash, MIT. Buracle Stack runs the npm package `@upstash/context7-mcp`, and the docs come from Upstash's hosted service.
 
 ### codegraph
 
 codegraph keeps a local graph of the symbols in the current repository, with their callers, callees and impact, so every change comes with its blast radius. One `codegraph_explore` call returns the source of the relevant symbols and the call paths between them. A file watcher keeps the index current while the server runs.
 
-- Routing sends it: "Who calls sumItems, and what breaks if I change it?"
+- A question for it: "Who calls sumItems, and what breaks if I change it?"
 - Upstream: [CodeGraph](https://github.com/colbymchenry/codegraph) by colbymchenry, MIT. Buracle Stack runs the npm package `@colbymchenry/codegraph` with its telemetry and update check turned off.
 
 ### semble
 
 semble finds code by what it does. It runs on the CPU with no API key, searches local folders or git URLs and finds code similar to a known location (`find_related`).
 
-- Routing sends it: "Where do we parse dates from user input?"
+- A question for it: "Where do we parse dates from user input?"
 - Upstream: [Semble](https://github.com/MinishLab/semble) by MinishLab, MIT. Buracle Stack installs `semble[mcp]` from PyPI with uv, on Python 3.12, with Hugging Face telemetry turned off.
 
 ### web-search
 
 web-search searches the web with no API key and no sign-in. DuckDuckGo is the default engine, and results come back with a title, a URL and a description.
 
-- Routing sends it: "What changed in the latest Bun release?"
+- A question for it: "What changed in the latest Bun release?"
 - Upstream: [Open-WebSearch](https://github.com/Aas-ee/open-webSearch) by Aas-ee, Apache-2.0. Buracle Stack runs the npm package `open-websearch`.
 
 ### web-fetch
 
 web-fetch reads a page in a headless Chromium through Playwright and returns its main content as Markdown, HTML or plain text, so pages that need JavaScript work too. `fetch_urls` reads several pages at once.
 
-- Routing sends it: "Read the migration notes at this URL."
+- A question for it: "Read the migration notes at this URL."
 - Upstream: [Fetcher MCP](https://github.com/jae-jae/fetcher-mcp) by jae-jae, MIT (the npm manifest says ISC). Buracle Stack runs the npm package `fetcher-mcp` and gives each call up to 180 seconds.
 
 ### grep
 
 grep finds real usage in public GitHub code, with literal or regular-expression searches filtered by language, repository or path.
 
-- Routing sends it: "How do other projects configure Vitest workspaces?"
+- A question for it: "How do other projects configure Vitest workspaces?"
 - Upstream: [grep.app](https://grep.app) by Vercel, a hosted service. Buracle Stack connects to its remote MCP endpoint `https://mcp.grep.app` and installs nothing.
 
 ### chrome-devtools
 
 chrome-devtools drives a real Chrome: navigation, clicks and typing, screenshots and page snapshots, console messages, network requests, performance traces and Lighthouse audits.
 
-- Routing sends it: "Why does the checkout page log an error after I click Pay?"
+- A question for it: "Why does the checkout page log an error after I click Pay?"
 - Upstream: [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) by Google's Chrome DevTools team, Apache-2.0. Buracle Stack runs it with an isolated profile and with usage statistics and CrUX lookups turned off.
 
 ### lsp
 
 lsp gives Codex and OpenCode the diagnostics, hover, definitions, references and symbols of the six [language servers](#toolchain). Claude Code and Oh My Pi reach the same servers through their own LSP support.
 
-- Routing sends it: "Does this file still have type errors after the edit?"
+- A question for it: "Does this file still have type errors after the edit?"
 - Upstream: Buracle Stack's own bridge (`buracle lsp mcp`, MIT). The language servers are listed under [Toolchain](#toolchain).
 
-## Routing
+## Which tool the agent uses
 
-With `routing.strictness` at `enforce` (the default), a harness's built-in web search and web fetch are denied while the matching MCP server is healthy, and the denial names the tool to use. `nudge` allows the call with a note, and `off` turns routing off. A server that cannot start is marked down for 10 minutes, and routing lets the built-in tool through until then.
+The agent decides. A short rule lists what works well for which need, and a workflow may suggest a tool with the reason. Any other tool that answers the question is fine, and Buracle Stack never denies a harness's built-in web search or page fetch. A server that is off or cannot start is no problem either.
 
-The same routing note names a [domain skill](workflows.md#domain-skills) when the prompt or the files the agent edits call for one, once per skill and session. `skills.autoload` turns that part off.
+One check stays: semble and codegraph cannot index your home folder or the root of the file system.
 
 ## Shared servers
 
@@ -99,7 +99,7 @@ Each session runs a thin forwarder per server. `context7`, `semble`, `web-search
 | `buracle mcp enable <id>` | Turns it on again, the same way |
 | `buracle mcp stop [<id>]` | Stops the shared backends now. The next call starts them again |
 
-After `disable`, the harness's next session lists none of the server's tools, and routing allows the built-in tool it stood in for.
+After `disable`, the harness's next session lists none of the server's tools, and the agent works with the ones it has.
 
 ## The context7 key
 
@@ -125,7 +125,7 @@ Your home folder, `~/.buracle` and the folders in `index.exclude` are never inde
 
 ## Toolchain
 
-The toolchain also brings `rg`, `ast-grep`, `jq`, `gh`, `tmux`, `ruff`, `shellcheck`, `golangci-lint` and the six language servers:
+The toolchain also brings `rg`, `ast-grep`, `jq`, `gh`, `tmux`, `ruff`, `shellcheck`, `golangci-lint`, `playwright-cli` and the six language servers:
 
 | Language server | Language | Needs |
 |---|---|---|
@@ -137,6 +137,8 @@ The toolchain also brings `rg`, `ast-grep`, `jq`, `gh`, `tmux`, `ruff`, `shellch
 | jdtls | Java | Java 21 or newer |
 
 Claude Code and Oh My Pi run these servers through their own LSP support. Codex and OpenCode reach them through the `lsp` MCP server. Qwen Code, Pi and AGY CLI get no language servers. `buracle lsp check` starts each server and runs its handshake.
+
+[Playwright CLI](https://github.com/microsoft/playwright-cli) gives the agents a second way to a browser, from the shell: longer user flows, several sessions at once, Firefox and WebKit. It uses the Chrome you have. Without one, `playwright-cli install-browser` downloads a browser. The agents use the browser it opens and attach to your own only when you ask.
 
 ## Checks after each edit
 

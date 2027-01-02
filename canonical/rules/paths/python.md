@@ -44,4 +44,4 @@ paths:
 - Use hypothesis only where the repo already does or the input space is large.
 
 ## Library docs
-- Check third-party APIs with context7 at the version pinned in the lockfile before using unfamiliar calls.
+- Not sure of a third-party API: look it up for the version pinned in the lockfile (context7 has it by version).

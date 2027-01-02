@@ -72,7 +72,7 @@ Bir konakta Buracle Stack'in ihtiyaç duyduğu bir şey eksikse [`src/adapters/s
 | Kayıt | Harness | Konakta ne yok | Yedek yol |
 |---|---|---|---|
 | `codex.consent-dialog` | Codex | Hook kullanıcıya soru soramaz, `codex exec`, `--yolo` ve `-a never` onay istemi göstermez | Ret, ajana ne soracağını söyler |
-| `codex.background-wait` | Codex | Bir arka plan komutu bitince turu hiçbir şey uyandırmaz | Durdurma koruması turu açık tutar |
+| `codex.background-wait` | Codex | Bir arka plan komutu bitince turu hiçbir şey uyandırmaz | Ajan işi ön planda bekler. Oturumu uyandıran bir orkestratör yoksa durdurma koruması turu açık tutar |
 | `codex.quiet-stop-feedback` | Codex | Stop hook'u turu yalnızca bir engelle sürdürebilir | Durdurma korumasının gerekçesi o isteme yazılır |
 | `codex.commands-without-turn` | Codex | Özel slash komutu yok | `$memory`, CLI karşılıkları ve Codex'in `/side` komutu |
 | `codex.live-exec-mask` | Codex | Çalışan bir komutun `write_stdin` yoklamaları hiçbir hook'a ulaşmaz | Tamamlanan her shell ve MCP sonucu maskelenir |
@@ -94,7 +94,8 @@ Bir konakta Buracle Stack'in ihtiyaç duyduğu bir şey eksikse [`src/adapters/s
 | `agy.no-subagent-result` | AGY CLI | Alt ajan sonradan ve kendi başına rapor veriyor, bu yüzden hiçbir hook inceleme raporunu görmüyor (H19) | İnceleme adımları raporu kendileri denetler |
 | `agy.no-session-end` | AGY CLI | Konuşma sonu olayı yok, yalnızca her turda bir Stop var | Her Stop bekleyen yakalamayı kurar, yakalama son turdan 10 dakika sonra çalışır |
 | `pi.no-subagents` | Pi | Alt ajan aracı yok, bu yüzden inceleme ajanı da yok | Ajan kurulmaz, H19 bağlanmaz, incelemeler ana oturumda yapılır |
-| `pi.no-path-rules` | Pi | Dosya yoluna bağlı kural yok | `AGENTS.md` bloğu kuralları sayar, H03 eşleşen bir dosyanın ilk düzenlemesinde ilgili kuralı verir |
+| `pi.background-wait` | Pi | Arka plan komutu ve alt ajan yok, bu yüzden boştaki oturumu hiçbir şey uyandırmaz | Codex'teki gibi |
+| `pi.no-path-rules` | Pi | Dosya yollarına bağlı kural yok | `AGENTS.md` bloğu kuralları adlandırır, eşleşen bir dosyanın ilk düzenlemesinde bir not ilgili kuralı getirir |
 
 ## En düşük sürümler
 

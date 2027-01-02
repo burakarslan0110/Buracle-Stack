@@ -4,8 +4,6 @@ import { handleAgyHook } from '../../src/adapters/agy/hook'
 import { handleCodexHook } from '../../src/adapters/codex/hook'
 import { handleQwenHook } from '../../src/adapters/qwen/hook'
 import type { AdapterContext } from '../../src/adapters/registry'
-import { hookBundle } from '../../src/cli/hook-data'
-import type { CanonicalBundle } from '../../src/core/catalog'
 import { defaultConfig } from '../../src/core/config'
 import type { Harness } from '../../src/core/events'
 import type { SessionState } from '../../src/core/plan/state'
@@ -26,14 +24,8 @@ function ctx(): AdapterContext {
   return { repoRoot: paths.repoRoot(), config: defaultConfig(), canonical: loadCanonicalSync(paths.repoRoot() + '/canonical'), paths, buracleBin: paths.shimPath() }
 }
 
-function claudeCtx(): AdapterContext {
-  const routing = hookBundle(paths.repoRoot(), () => loadCanonicalSync(paths.repoRoot() + '/canonical')).routing
-  const canonical = new Proxy({}, { get: (_t, key) => key === 'routing' ? routing : undefined }) as CanonicalBundle
-  return { repoRoot: paths.repoRoot(), config: defaultConfig(), paths, buracleBin: paths.shimPath(), get canonical(): CanonicalBundle { return canonical } }
-}
-
 const ENTRIES: ReadonlyArray<{ h: Harness, stop: () => Promise<{ stdout: string }> }> = [
-  { h: 'claude', stop: () => claudeHook('Stop', JSON.stringify({ session_id: SID, hook_event_name: 'Stop', cwd: CWD, stop_hook_active: false, last_assistant_message: 'Task 2 is done.' }), claudeCtx(), { ...defaultHookDeps }) },
+  { h: 'claude', stop: () => claudeHook('Stop', JSON.stringify({ session_id: SID, hook_event_name: 'Stop', cwd: CWD, stop_hook_active: false, last_assistant_message: 'Task 2 is done.' }), ctx(), { ...defaultHookDeps }) },
   { h: 'codex', stop: () => handleCodexHook('Stop', JSON.stringify({ session_id: SID, turn_id: 't1', transcript_path: null, cwd: CWD, hook_event_name: 'Stop', model: 'gpt-6.1-sol', permission_mode: 'default', stop_hook_active: false, last_assistant_message: 'Task 2 is done.' }), ctx()) },
   { h: 'qwen', stop: () => handleQwenHook('Stop', JSON.stringify({ session_id: SID, transcript_path: '/t.jsonl', cwd: CWD, hook_event_name: 'Stop', permission_mode: 'default', last_assistant_message: 'Task 2 is done.', stop_hook_active: false }), ctx()) },
   { h: 'agy', stop: () => handleAgyHook('Stop', JSON.stringify({ conversationId: SID, workspacePaths: [CWD], transcriptPath: '/t.jsonl', artifactDirectoryPath: '/a', modelName: 'auto', lastUserInput: '', hookEventName: 'Stop', cwd: CWD, executionNum: 0, terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false }), ctx()) },

@@ -1,12 +1,12 @@
 # Verify phase (feature)
 
-Outcome: the plan is VERIFIED on evidence, or it goes back to implement with the gaps written down, or it is handed back at the budget's cap. Tests passing is necessary, never sufficient: the real program must show the behavior.
+Outcome: the plan is VERIFIED on evidence, or it goes back to implement with the gaps written down. Tests passing is necessary, never sufficient: the real program must show the behavior.
 
 Two rules keep this phase short. **Evidence is reused:** a row recorded in implement stands while no file it covers changed since. **The final tree is proven once:** every code fix (review findings included) lands first, then one final run covers all of them together. Evidence about code that changed afterwards is no evidence.
 
 ## V0. Setup
 
-1. `buracle plan status --json`: status COMPLETE. If `phase` is not `verify`, run `buracle plan set phase verify`. Mark the phase: `buracle flow phase verify`. Re-read the whole plan. Read the `Budget:` line: the fix rounds and review launches left.
+1. `buracle plan status --json`: status COMPLETE. If `phase` is not `verify`, run `buracle plan set phase verify`. Mark the phase: `buracle flow phase verify`. Re-read the whole plan.
 2. Worktree run: work and run commands under the worktree path (`buracle worktree detect --json`).
 3. Scope: `buracle review-scope --json` (add `--slug <slug>` in a worktree run). It returns `mode`, `base_ref`, `diff_range` and possibly `warning`. A `warning` means the diff is probably wrong or empty (uncommitted worktree changes, wrong base): resolve it before anything else, because every later check reads this diff. When the warning says no default branch was found, or that HEAD is the default branch, re-run it with `--base <ref>` naming the branch or commit this run started from (a branch made with `buracle worktree branch` records its base, so review-scope already uses it); never assemble a range by hand.
 4. Plan against diff: `buracle plan audit --json` (same `--slug` and `--base` as step 3) compares every task's Files with the diff. Exit 0: the diff matches. Exit 2: each warning (`unimplemented`, `delete-pending`, `rename-mismatch`, `unplanned`, `inventory-open`; `buracle plan --help` explains them) is missing work or an unexplained file. An existing Test path the diff leaves alone is only `info`: fine when the task only runs that test.
@@ -18,7 +18,7 @@ Two rules keep this phase short. **Evidence is reused:** a row recorded in imple
 
 Launch the `changes-review` agent with your subagent tool, in the background when the harness supports it, using the input block from SKILL.md (*Review agents*): `plan_file`, `slug`, `base_ref`, `diff_range`, `worktree_path` (worktree runs), `changed_files`, `audit` (the V0 audit result: "clean", or its warning lines), `test_commands` (the full checks), `evidence` (the `## Evidence` rows from implement), and `user_request` if you still have it verbatim. Record it at once: `buracle plan review start --role changes --handle <the agent's id or session id>`. The same holds for every other reviewer of this diff, such as one the user asks for in another terminal or on another model: launch it now, on the same diff, and record it with `--also`. With `reviews.companion` not `off`, start the second opinion too (SKILL.md, *Review agents*, `--role changes`). Run V2 while they work; collect the reports in V3.
 
-The run launches this review once. A second verify pass after a fix round does not launch it again: it gets the scoped re-review of V3 when its fixes added a code path.
+A second verify pass after a fix round does not launch the whole review again: it gets the scoped re-review of V3 when its fixes added a code path.
 
 **Review off** (`reviews.changes: false` in `buracle config get plan`; a Bugfix plan ignores it, see [bugfix-verify.md](bugfix-verify.md) BV1): do not launch it. In V3, review the diff yourself against the concerns in changes-review's instructions (plan deviations, correctness, regressions, error handling, security, tests, docs) and add "independent review off (plan.reviews.changes)" under `## Unverified`.
 
@@ -41,7 +41,7 @@ Collect the changes-review report (wait for it if it is still running) and valid
 - **Out of scope:** do not fix it; list it under `## Follow-ups`.
 - **Truths:** a `failed` truth is a gap until fixed. Every `unverified` truth must be settled by your own evidence: note which V4 or V5 row will settle it. A truth nobody settles goes to `## Unverified`.
 - Decline a finding only when it is wrong or conflicts with the approved plan, and write the reason under `## Review Notes`.
-- **Scoped re-review:** only when a fix added a function, an API or a code path, and only while the budget has a review launch left: record it with `buracle plan review start` and launch changes-review once more with `changed_files` set to the files those fixes touched and `focus: the fixes for <finding titles>`, and triage it the same way. The second opinion does not run again. A fix that added no code path gets no re-review.
+- **Scoped re-review:** only when a fix added a function, an API or a code path: record it with `buracle plan review start` and launch changes-review with `changed_files` set to the files those fixes touched and `focus: the fixes for <finding titles>`, and triage it the same way. The second opinion does not run again. A fix that added no code path gets no re-review.
 - Record the collected review once the fixes are in: `buracle plan review done --role changes --verdict <pass|needs_changes|incomplete>`. A later stale-review warning from `approve-result` or `verify` needs a re-run only when the later change added a code path; otherwise say in the report why it needs none.
 
 From here on the code is final. A later fix (a failing scenario, a DoD gap) runs the tests that cover it, and V6 covers it.
@@ -69,7 +69,7 @@ A failing scenario is in scope: fix it, run the tests that cover the fix, and re
 
 ## V6. Final run and DoD audit
 
-1. **Final run.** On the final tree, run the long checks the plan deferred to the end, always, and the full checks once: the full test suite, the type check, lint and the build. Record each as an `## Evidence` row and count the run with `buracle plan budget --full-check`, which records the tree it proved. Skip the full checks only when `buracle plan budget` prints `Tree: unchanged since the full-check run` of the last wave; git's status and diff stat do not show a committed edit. A V4 or V5 row recorded before a later fix that touched its surface is re-run, or marked "superseded" with the new row next to it.
+1. **Final run.** On the final tree, run the long checks the plan deferred to the end, always, and the full checks once: the full test suite, the type check, lint and the build. Record each as an `## Evidence` row, then run `buracle plan full-check`, which records the tree it proved. Skip the full checks only when `buracle plan status` prints `Tree: unchanged since the full-check run` of the last wave; git's status and diff stat do not show a committed edit. A V4 or V5 row recorded before a later fix that touched its surface is re-run, or marked "superseded" with the new row next to it.
 2. **DoD audit.** Check every DoD bullet of every task, and the plan's "Done when" lines, against the evidence you now hold. Add one row per mitigation in `## Risks` (the code or check that shows it is in place; an accepted risk or "None." needs no row) and one row per `## Inventory` row (the test or run that shows the old behavior still works where its task keeps it):
 
 ```markdown
@@ -87,8 +87,8 @@ Then settle each `unverified` truth from V3 with the row that covers it, or move
 Everything green: the user's code notes and the result review below, then V8. Otherwise:
 
 1. Add or extend `## Gaps` with one line per failure, prefixed with the iteration: `- Iteration 1: SC-2 fails, 429 missing Retry-After (Evidence row 7)`.
-2. **Budget left** (`iterations` below the size's fix rounds in `buracle plan budget`): append fix tasks at the end of `## Tasks` (`### Task N: Fix …`, with Files and a DoD that ends in `Verify:`), raise `iterations` by one (`buracle plan set iterations <n>`), run `buracle plan set status IN_PROGRESS` and `buracle plan set phase implement`, and continue with [implement.md](implement.md). No user prompt is needed. The next verify pass re-checks only what the fix tasks touched, then V6 once.
-3. **At the cap**, or when closing a gap needs a product decision: hand back. `buracle plan pause --kind decision --reason "budget: <the open gaps>"`, show the gaps with their evidence, and ask: one more fix round / accept them as known issues (they move to `## Unverified`) / stop. One more round is the user's grant, never yours: record it with `buracle plan budget --grant`, which raises the limits by one round and ends the stop guard's hand-back note, then go back to step 2.
+2. **A gap you can close:** append fix tasks at the end of `## Tasks` (`### Task N: Fix …`, with Files and a DoD that ends in `Verify:`), raise `iterations` by one (`buracle plan set iterations <n>`), run `buracle plan set status IN_PROGRESS` and `buracle plan set phase implement`, and continue with [implement.md](implement.md). No user prompt is needed. The next verify pass re-checks only what the fix tasks touched, then V6.
+3. **A gap that needs the user:** the same failure came back after a fix with nothing new learned, or closing it needs a product decision or something only the user has. `buracle plan pause --kind decision --reason "<the open gaps>"`, show the gaps with their evidence and what you tried, and ask: another approach / accept them as known issues (they move to `## Unverified`) / stop.
 
 ### The user's code notes
 
@@ -99,10 +99,10 @@ The user may pin notes to changed lines in the review page (`/brain review`). Be
 While `plan.resultApproval` is on (the default), the user reviews the verified result before anything is merged or marked verified. This is the one planned stop between the approved plan and VERIFIED; `buracle plan verify` refuses until the approval is recorded.
 
 1. `buracle plan pause --kind decision --reason "result review"`.
-2. Show at most 15 lines: what changed, the checks that passed (command → result), the runtime evidence, `## Unverified`, the review findings you declined and the `Budget:` line. In a worktree run, put the V8 merge choice into the same structured-question tool call.
+2. Show at most 15 lines: what changed, the checks that passed (command → result), the runtime evidence, `## Unverified` and the review findings you declined. In a worktree run, put the V8 merge choice into the same structured-question tool call.
 3. Ask with your structured-question tool: approve the result (recommended) / request changes / I will test it first.
    - Approve: `buracle plan approve-result` (it ends the pause), then V8 and V9.
-   - Request changes (in the reply, or as notes on the review page; read them as above): `buracle plan resume`. Make a small in-scope fix and run the tests that cover it; send anything larger through the loop back above. The edit makes the final run stale (`buracle plan budget` says `Tree: changed`), so run V6 step 1 again after the last edit, then ask again from step 1. `approve-result` and `verify` warn while the tree changed after the last full-check run.
+   - Request changes (in the reply, or as notes on the review page; read them as above): `buracle plan resume`. Make a small in-scope fix and run the tests that cover it; send anything larger through the loop back above. The edit makes the final run stale (`buracle plan status` says `Tree: changed`), so run V6 step 1 again after the last edit, then ask again from step 1. `approve-result` and `verify` warn while the tree changed after the last full-check run.
    - Test first: keep the pause and end the turn; ask again when the user reports back.
 
 Only an explicit approval of this result counts. A bare "continue", silence or green checks are no approval, and Buracle Stack keeps the pause on a bare "continue".
@@ -116,7 +116,7 @@ Worktree runs only, before marking anything verified (a run on a branch made wit
 3. Squash-merge with git in the main checkout, on the base branch (the CLI does not merge): `git merge --squash <branch>`, then `git commit` with a message of your own. Then:
    - **Merged**: the post-merge check below, then `buracle worktree cleanup <slug>` (after the merge it needs no `--force`).
    - **A conflict or an error**: undo the attempt with `git reset --merge`; never stash or discard the user's own changes. If the base moved on, merge it into the worktree branch (`git -C <worktree> merge <base>`; never rebase), resolve conflicts in files this run changed, re-run the checks and retry once; otherwise pause and ask. Never clean up in this state.
-4. **Post-merge check.** `git diff --quiet <branch> HEAD` exits 0 when the merged tree is the tree V6 proved: record "post-merge: same tree as the final run" and run nothing more. Exit 1 (the base moved on): the full checks once in the main checkout plus one smoke run of a changed entry point, as `## Evidence` rows marked post-merge, counted with `buracle plan budget --full-check`. A failure is fixed on the base branch as a separate commit (`fix: post-merge regression from plan-build/<slug>`), then the failing check runs again. Do not verify before all of them are green.
+4. **Post-merge check.** `git diff --quiet <branch> HEAD` exits 0 when the merged tree is the tree V6 proved: record "post-merge: same tree as the final run" and run nothing more. Exit 1 (the base moved on): the full checks once in the main checkout plus one smoke run of a changed entry point, as `## Evidence` rows marked post-merge, recorded with `buracle plan full-check`. A failure is fixed on the base branch as a separate commit (`fix: post-merge regression from plan-build/<slug>`), then the failing check runs again. Do not verify before all of them are green.
 5. Keep: leave the worktree; the report names the branch and path. Discard: confirm a second time, then `buracle worktree cleanup <slug> --discard`, `buracle plan unregister` and `buracle flow end --outcome cancelled`. A discarded plan is not VERIFIED.
 
 ## V9. Mark verified

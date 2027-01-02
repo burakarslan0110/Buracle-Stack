@@ -8,34 +8,30 @@ import { fakeMemory, planState, testDeps, testGenerated } from './fakes'
 const SID = '01a118a8-8d01-740c-9360-f4f796699f4b'
 
 describe('omp host: what the extension hands the shared pipeline', () => {
-  test('the adapter context carries the baked routing and notices, the live config, and the live vault and home', () => {
+  test('the adapter context carries the baked notices, the live config, and the live vault and home', () => {
     const config = defaultConfig()
     const data = testGenerated({ notices: [{ id: 'n', since: '0.1.0', message: 'A notice.' }] })
     const ctx = adapterContext(data, { config, vault: '/v', shim: '/s', repoRoot: '/repo', source: 'runtime-config' }, () => '/h')
     expect({ repoRoot: ctx.repoRoot, bin: ctx.buracleBin, vault: ctx.paths.oldVaultRoot(), home: ctx.paths.home() }).toEqual({ repoRoot: '/repo', bin: '/s', vault: '/v', home: '/h' })
     expect(ctx.config).toBe(config)
-    expect(ctx.canonical.routing).toBe(data.routing)
     expect(ctx.canonical.notices).toEqual(data.notices ?? [])
     expect(adapterContext(testGenerated(), { config, vault: '/v', shim: '/s', source: 'defaults' }, () => '/h').repoRoot).toBe('')
   })
 
-  test('the pipeline core calls the injected functions; a switched-off stop guard and switched-off routing never reach them', () => {
+  test('the pipeline core calls the injected functions; a switched-off stop guard never reaches them', () => {
     const called: string[] = []
     const base = testDeps().deps
     const core = pipelineCore({
-      policy: { ...base.policy!, detectIntent: () => 'pause', routeTool: () => { called.push('routeTool'); return { action: 'deny', reason: 'x', hook: 'H03' } } },
+      policy: { ...base.policy!, detectIntent: () => 'pause' },
       plan: { ...base.plan!, stopGuardVerdict: s => { called.push('stopGuardVerdict'); return { decision: { action: 'block', reason: 'x', hook: 'H08' }, next: s, why: 'blocked' } } },
       compact: base.compact!,
     })
-    const call: ToolCall = { harness: 'omp', sessionId: SID, cwd: '/w', tool: 'web_search', kind: 'web_search', input: {}, paths: [] }
     expect(core.detectSignals('dur')).toEqual({ control: 'pause', recall: false, write: false })
-    expect(core.routeTool(call, { strictness: 'off', categories: [] }, {})).toEqual({ action: 'allow' })
-    expect(core.routeTool(call, { strictness: 'enforce', categories: [] }, {}).action).toBe('deny')
     const plan = defaultConfig().plan
     const input = { harness: 'omp' as const, sessionId: SID, cwd: '/w', now: 1 }
     expect(core.stopGuardVerdict(planState(), input, { ...plan, stopGuard: false }, undefined)).toEqual({ decision: { action: 'allow' }, next: planState(), why: 'disabled' })
     expect(core.stopGuardVerdict(planState(), input, { ...plan, stopGuard: true }, undefined).decision.action).toBe('block')
-    expect(called).toEqual(['routeTool', 'stopGuardVerdict'])
+    expect(called).toEqual(['stopGuardVerdict'])
   })
 
   test('the memory entry points and the UI hooks go to the bridge, which names the harness itself', async () => {

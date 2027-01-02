@@ -4,25 +4,23 @@ import { docDirFor } from '../core/plan/doc-dirs'
 import type { PlanStatus, PlanType } from '../core/plan/format'
 import { criteriaTable, planSkeleton, validatePlan, type Finding } from '../core/plan/format'
 import type { SessionState } from '../core/plan/state'
-import { approveResult, dropResultApproval, goalVerificationOf, isPlanFinished, lockedSwitchesText, needsResultApproval, resumePlan, waitsForWorkers, type LockedSwitches } from '../core/plan/state'
+import { approveResult, dropResultApproval, goalVerificationOf, isPlanFinished, lockedSwitchesText, needsResultApproval, resumePlan, resumeWait, waitsForWork, type LockedSwitches, type WorkWait } from '../core/plan/state'
 import { nativeBinding, withoutNativeBinding } from '../core/plan/native'
 import { RESULT_REVIEW_REASON, VERIFICATION_OFF_REASON, isResultReview } from '../core/policy/intents'
-import { waitsOnWorkers } from '../core/policy/orchestrator'
+import { harnessProfile } from '../core/harness/index'
+import { orchestration, waitsOnWorkers } from '../core/policy/orchestrator'
 import { loadConfigSync } from '../engine/config'
 import { toplevel } from '../engine/git'
 import type { ResolvedSession } from './session-store'
 import { loadState, updateState } from './session-store'
 import { parseFrontmatter } from '../core/frontmatter'
 import {
-  PHASES, RUN_SIZES, SETTABLE_STATUSES, analyzePlan, isValidSlug, localDate, normalizePhase, normalizeSize, normalizeStatus, parseBool,
+  PHASES, SETTABLE_STATUSES, analyzePlan, isValidSlug, localDate, normalizePhase, normalizeStatus, parseBool,
   planSections, readPlanFile, sectionFilled, slugFromPlanPath, slugFromTitle, updateFrontmatterText, writePlanHeader,
-  type HeaderValue, type Phase, type PlanInfo, type RunSize,
+  type HeaderValue, type Phase, type PlanInfo,
 } from './plan-file'
 import { syncFlowFromPlan } from './flow'
-import {
-  BUDGET_HANDBACK, LARGE_UNCHOSEN, TREE_CHANGED, budgetJson, budgetLines, budgetView, budgetWarnings, closeRunWait, grantBase, loopCapReached, notePauseChange, readTally, sizeOf, BUDGETS,
-  treeFingerprint, treeLine, treeState, updateTally,
-} from './plan-budget'
+import { TREE_CHANGED, recordFullCheck, treeLine, treeState } from './plan-run'
 import { shownPath } from './plan-capture'
 import { reviewWarnings, reviewsView } from './plan-review'
 import { fail, isResult, ok, partial, sessionJson, type CmdResult, type WorkflowCtx } from './result'
@@ -156,37 +154,12 @@ export async function planInit(o: { type?: string, title?: string, slug?: string
   return fail('exists', `50 plan files named ${created}-${baseSlug}*.md already exist in ${dir}; pass --slug`)
 }
 
+function pauseName(i: Interaction): string {
+  return i.on === 'background' ? 'waiting for background work' : i.on === 'workers' ? 'waiting for workers' : i.kind ?? 'discussion'
+}
+
 function pausedLine(i: Interaction): string {
-  return `paused (${waitsForWorkers(i) ? 'waiting for workers' : i.kind ?? 'discussion'})${i.reason !== undefined ? `: ${i.reason}` : ''}`
-}
-
-function budgetFindings(info: PlanInfo, text: string, path: string): Finding[] {
-  if (info.type === 'Plan' || info.type === undefined) return []
-  const out: Finding[] = []
-  if (info.frontmatter['size'] !== undefined && info.size === undefined) {
-    out.push({ level: 'warning', code: 'budget-size', message: `size must be small, standard or large (got ${JSON.stringify(info.frontmatter['size'])}); set it with 'buracle plan set size <s>'` })
-  }
-  const { size, unchosenLarge } = sizeOf(info, readTally(path))
-  if (unchosenLarge === true) out.push({ level: 'warning', code: 'budget-size', message: LARGE_UNCHOSEN })
-  const max = BUDGETS[size].tasks
-  if (info.tasks.total > max) {
-    const larger = size === 'small' ? "set the size standard when the change is that big ('buracle plan set size standard'), or " : ''
-    const byUser = size === 'standard' ? " (only the user chooses the size large, so ask them when the work cannot be split: 'buracle plan set size large')" : ''
-    out.push({ level: 'warning', code: 'budget-tasks', message: `${info.tasks.total} tasks are more than the ${max} of a ${size} run: ${larger}split the work into sequential plans${byUser}` })
-  }
-  const waves = wavesOf(text)
-  if (waves !== undefined && waves > BUDGETS[size].waves) {
-    out.push({ level: 'warning', code: 'budget-waves', message: `the Waves: line names ${waves} waves, more than the ${BUDGETS[size].waves} of a ${size} run: merge waves, or split the work into sequential plans` })
-  }
-  return out
-}
-
-/** The number of waves the `Waves:` line under `## Approach` names (`Waves: 1-4 · 5-8 · 9-12`); one wave without the line. */
-function wavesOf(text: string): number | undefined {
-  const approach = planSections(parseFrontmatter(text).body).get('Approach') ?? []
-  const line = approach.find(l => /^\s*(?:[-*]\s+)?\**Waves:?\**:?\s/i.test(l))
-  if (line === undefined) return undefined
-  return line.replace(/^[^:]*:\s*/, '').split(/\s*[·|;]\s*/).filter(w => /\d/.test(w)).length
+  return `paused (${pauseName(i)})${i.reason !== undefined ? `: ${i.reason}` : ''}`
 }
 
 export function planValidate(pathArg: string | undefined, strict: boolean, ctx: WorkflowCtx): CmdResult {
@@ -200,7 +173,6 @@ export function planValidate(pathArg: string | undefined, strict: boolean, ctx: 
   } catch (e) {
     return fail('validator_unavailable', `the plan validator failed: ${e instanceof Error ? e.message : String(e)}`, { path })
   }
-  findings.push(...budgetFindings(r.info, r.text, path))
   const errors = findings.filter(f => f.level === 'error').length
   const warnings = findings.filter(f => f.level === 'warning').length
   const code = errors > 0 ? 1 : strict && warnings > 0 ? 2 : 0
@@ -270,8 +242,6 @@ export async function planRegister(pathArg: string | undefined, phaseArg: string
   }
   if (replaced !== undefined && replaced.status !== 'VERIFIED') warnings.push(`replaced the earlier binding ${replaced.path} (status ${replaced.status}); run 'buracle plan register ${replaced.path}' to go back to it`)
   const b = next.plan as Binding
-  closeRunWait(path, 'user', ctx.now)
-  updateTally(path, ctx.now, next)
   syncFlowFromPlan(s, flowPlan(b, info), ctx.now)
   const view = planView(b, next, info)
   const lines = [
@@ -317,12 +287,10 @@ export async function planStatus(ctx: WorkflowCtx, s: ResolvedSession): Promise<
   if (info !== undefined && info.tasks.open.length > 0 && info.tasks.open.length <= 12) {
     lines.push(`Open tasks: ${info.tasks.open.map(t => `${t.n}${t.title !== '' ? ` (${t.title})` : ''}`).join(', ')}`)
   }
-  const budget = budgetView(b.path, b.type, info, state, ctx.now)
   if (b.type !== 'Plan' && b.status !== 'SAVED') {
     const tree = await treeState(b.path)
-    data['budget'] = { ...budgetJson(budget), tree }
-    lines.push(...budgetLines(budget), treeLine(tree))
-    if (b.status !== 'VERIFIED') warnings.push(...budgetWarnings(budget))
+    data['tree'] = tree
+    lines.push(treeLine(tree))
   }
   const reviews = reviewsView(state)
   if (reviews.length > 0) data['reviews'] = reviews
@@ -339,7 +307,7 @@ interface Transition {
   state: (st: SessionState, b: Binding) => SessionState
 }
 
-async function apply(t: Transition, b: Binding, text: string, ctx: WorkflowCtx, s: ResolvedSession): Promise<{ state: SessionState, info: PlanInfo } | CmdResult> {
+async function apply(t: Transition, b: Binding, text: string, s: ResolvedSession): Promise<{ state: SessionState, info: PlanInfo } | CmdResult> {
   let newText = text
   if (Object.keys(t.header).length > 0) {
     try {
@@ -349,10 +317,8 @@ async function apply(t: Transition, b: Binding, text: string, ctx: WorkflowCtx, 
     }
   }
   let state: SessionState
-  let before: SessionState | undefined
   try {
-    state = updateState(s.harness, s.sessionId, st => { before = st; return st.plan !== undefined && st.plan.path === b.path ? t.state(st, st.plan) : st })
-    notePauseChange(before, state, ctx.now)
+    state = updateState(s.harness, s.sessionId, st => (st.plan !== undefined && st.plan.path === b.path ? t.state(st, st.plan) : st))
   } catch (e) {
     return fail('state_failed', `the plan file was updated but the session state could not be saved (${e instanceof Error ? e.message : String(e)}); re-run the command`, { path: b.path })
   }
@@ -386,14 +352,11 @@ export function actOnMergeDecision(s: ResolvedSession | undefined, wt: { slug: s
   }
   if (!merging(loadState(s.harness, s.sessionId))) return undefined
   let acted = false
-  let before: SessionState | undefined
-  const after = updateState(s.harness, s.sessionId, st => {
-    before = st
+  updateState(s.harness, s.sessionId, st => {
     if (!merging(st)) return st
     acted = true
     return resumePlan(st, now)
   })
-  notePauseChange(before, after, now)
   return acted ? MERGE_DECISION_ACTED : undefined
 }
 
@@ -504,7 +467,7 @@ export async function planComplete(ctx: WorkflowCtx, s: ResolvedSession): Promis
   const blockers = completeBlockers(rb.info, b)
   if (blockers.length > 0) return refused('complete', b, blockers, ctx)
   const held = decisionHeld(bp.state)
-  const res = await apply({ header: { status: 'COMPLETE' }, state: (st, cur) => actOnDecision(withPlan(st, cur, { status: 'COMPLETE' }), ctx.now) }, b, rb.text, ctx, s)
+  const res = await apply({ header: { status: 'COMPLETE' }, state: (st, cur) => actOnDecision(withPlan(st, cur, { status: 'COMPLETE' }), ctx.now) }, b, rb.text, s)
   if (isResult(res)) return res
   return finishTransition('complete', b, res, { status: { from: b.status, to: 'COMPLETE' } }, ctx, s, ["Implementation complete; verification is next ('buracle plan set phase verify').", ...(held ? [DECISION_ACTED] : [])])
 }
@@ -518,7 +481,7 @@ export async function planVerify(ctx: WorkflowCtx, s: ResolvedSession, action = 
   if (b.status === 'VERIFIED') {
     const changed: Record<string, { from: unknown, to: unknown }> = {}
     if (b.phase !== 'done' || rb.info.status !== 'VERIFIED' || rb.info.phase !== 'done') {
-      const res = await apply({ header: { status: 'VERIFIED', phase: 'done' }, state: (st, cur) => withPlan(st, cur, { status: 'VERIFIED', phase: 'done' }) }, b, rb.text, ctx, s)
+      const res = await apply({ header: { status: 'VERIFIED', phase: 'done' }, state: (st, cur) => withPlan(st, cur, { status: 'VERIFIED', phase: 'done' }) }, b, rb.text, s)
       if (isResult(res)) return res
       if (b.phase !== 'done') changed['phase'] = { from: b.phase, to: 'done' }
       return finishTransition(action, b, res, changed, ctx, s)
@@ -531,14 +494,14 @@ export async function planVerify(ctx: WorkflowCtx, s: ResolvedSession, action = 
     return refused(action, b, blockers, ctx)
   }
   const stale = [...await reviewWarnings('result', bp.state, ctx), ...await treeWarnings(b.path)]
-  const res = await apply({ header: { status: 'VERIFIED', phase: 'done' }, state: (st, cur) => withPlan(st, cur, { status: 'VERIFIED', phase: 'done' }) }, b, rb.text, ctx, s)
+  const res = await apply({ header: { status: 'VERIFIED', phase: 'done' }, state: (st, cur) => withPlan(st, cur, { status: 'VERIFIED', phase: 'done' }) }, b, rb.text, s)
   if (isResult(res)) return res
   const changed: Record<string, { from: unknown, to: unknown }> = { status: { from: b.status, to: 'VERIFIED' } }
   if (b.phase !== 'done') changed['phase'] = { from: b.phase, to: 'done' }
   return finishTransition(action, b, res, changed, ctx, s, ['Plan VERIFIED; the stop guard releases this run.'], stale)
 }
 
-export const SET_FIELDS = ['status', 'phase', 'approved', 'iterations', 'rounds', 'worktree', 'size'] as const
+export const SET_FIELDS = ['status', 'phase', 'approved', 'iterations', 'rounds', 'worktree'] as const
 export type SetField = typeof SET_FIELDS[number]
 
 export async function planSet(field: string | undefined, value: string | undefined, ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
@@ -551,11 +514,7 @@ export async function planSet(field: string | undefined, value: string | undefin
   let phase: Phase | undefined
   let flag: boolean | undefined
   let count: number | undefined
-  let size: RunSize | undefined
-  if (f === 'size') {
-    size = normalizeSize(value)
-    if (size === undefined) return fail('usage', `size must be one of ${RUN_SIZES.join(', ')} (got '${value}')`)
-  } else if (f === 'status') {
+  if (f === 'status') {
     status = normalizeStatus(value)
     if (status === undefined || !SETTABLE_STATUSES.includes(status)) return fail('usage', `status must be one of ${SETTABLE_STATUSES.join(', ')} (got '${value}')`)
   } else if (f === 'phase') {
@@ -642,12 +601,6 @@ export async function planSet(field: string | undefined, value: string | undefin
       }
       break
     }
-    case 'size': {
-      const to = size as RunSize
-      if (info.size !== to) changed['size'] = { from: info.size ?? null, to }
-      t = { header: info.size !== to ? { size: to } : {}, state: st => st }
-      break
-    }
     case 'worktree': {
       const to = flag as boolean
       const from = info.worktree ?? false
@@ -665,7 +618,7 @@ export async function planSet(field: string | undefined, value: string | undefin
       break
     }
   }
-  const res = await apply(t, b, rb.text, ctx, s)
+  const res = await apply(t, b, rb.text, s)
   if (isResult(res)) return res
   const extra: string[] = []
   if (f === 'approved' && flag === false && (b.status === 'APPROVED' || b.status === 'IN_PROGRESS' || b.status === 'COMPLETE')) {
@@ -675,65 +628,54 @@ export async function planSet(field: string | undefined, value: string | undefin
   const locked = f === 'approved' && flag === true ? res.state.approvals?.switches : undefined
   if (locked !== undefined) extra.push(`Locked for this run: ${lockedSwitchesText(locked)} (a later config change does not alter them).`)
   const stale = f === 'approved' && flag === true ? await reviewWarnings('approve', res.state, ctx) : []
-  const budgetNotes: string[] = []
-  // The consent gate held `set size large` for the user's yes, or the user typed it: the size is their choice.
-  if (f === 'size') updateTally(b.path, ctx.now, res.state, ({ largeAt: _old, ...t }) => (size === 'large' ? { ...t, largeAt: ctx.now } : t))
-  if (f === 'iterations' || f === 'rounds' || f === 'size') {
-    const v = budgetView(b.path, b.type, res.info, res.state, ctx.now)
-    if (f === 'size') extra.push(budgetLines(v)[0] as string)
-    else if (v.over.length === 0 && loopCapReached(v)) extra.push(`This is the last ${f === 'rounds' ? 'judge round' : 'fix round'} a ${v.size} run allows: when it fails again, ${BUDGET_HANDBACK}.`)
-    budgetNotes.push(...budgetWarnings(v))
-  }
-  return finishTransition(`set ${f}`, b, res, changed, ctx, s, extra, [...stale, ...budgetNotes])
+  return finishTransition(`set ${f}`, b, res, changed, ctx, s, extra, stale)
 }
 
-export async function planBudget(o: { fullCheck?: boolean, grant?: boolean }, ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
+/** `buracle plan full-check`: the full checks ran together on this tree, so a later edit shows that they no longer prove it. */
+export async function planFullCheck(ctx: WorkflowCtx, s: ResolvedSession): Promise<CmdResult> {
   const bp = boundPlan(s)
   if (isResult(bp)) return bp
   const b = bp.plan
-  const r = readPlanFile(b.path)
-  const info = r.ok ? r.info : undefined
-  const done: string[] = []
-  if (o.fullCheck === true || o.grant === true) {
-    if (isPlanFinished(bp.state)) return refused(`budget --${o.grant === true ? 'grant' : 'full-check'}`, b, [`the plan is ${b.status}; nothing is counted after it is finished`], ctx)
+  if (isPlanFinished(bp.state)) return refused('full-check', b, [`the plan is ${b.status}; a run after it finished proves nothing for it`], ctx)
+  let done: string
+  try {
+    done = await recordFullCheck(b.path, ctx.cwd, ctx.now) !== undefined
+      ? 'Recorded the full-check run and the tree it ran on.'
+      : `${ctx.cwd} is not a git checkout, so the tree this run proved is not recorded.`
+  } catch (e) {
+    return fail('io', `could not record the full-check run: ${e instanceof Error ? e.message : String(e)}`, { path: b.path })
   }
-  if (o.fullCheck === true) {
-    const tree = await treeFingerprint(ctx.cwd, [b.path])
-    updateTally(b.path, ctx.now, bp.state, t => ({ ...t, fullChecks: t.fullChecks + 1, ...(tree !== undefined ? { lastFullCheck: { at: ctx.now, dir: tree.root, fingerprint: tree.fingerprint } } : {}) }))
-    if (tree === undefined) done.push(`${ctx.cwd} is not a git checkout, so the tree this run proved is not recorded.`)
-  }
-  if (o.grant === true) {
-    const at = grantBase(budgetView(b.path, b.type, info, bp.state, ctx.now))
-    updateTally(b.path, ctx.now, bp.state, ({ noticedAt: _told, ...t }) => ({ ...t, grants: t.grants + 1, grantedAt: at }))
-    done.push("Recorded the user's grant of one more round (a fix or judge round, its final full-check run, one scoped review and half the size's hours).")
-  }
-  const v = budgetView(b.path, b.type, info, bp.state, ctx.now)
-  if (o.fullCheck === true) done.unshift(`Recorded full-check run ${v.used.fullChecks} of ${v.limits.fullChecks}.`)
   const tree = await treeState(b.path)
-  const lines = [...done, ...budgetLines(v), treeLine(tree)]
-  return ok({ ok: true, plan: b.path, budget: { ...budgetJson(v), tree } }, lines, budgetWarnings(v))
+  return ok({ ok: true, plan: b.path, tree }, [done, treeLine(tree)])
 }
 
 function pauseText(i: Interaction): string {
-  return `${waitsForWorkers(i) ? 'waiting for workers' : i.kind ?? 'discussion'}${i.reason !== undefined ? `: ${i.reason}` : ''}`
+  return `${pauseName(i)}${i.reason !== undefined ? `: ${i.reason}` : ''}`
 }
 
-/** What a pause outranks: a wait for workers gives way to every pause that waits for the user. */
-function pauseRank(kind: PauseKind, workers: boolean): number {
-  return workers ? 0 : PAUSE_RANK[kind]
+/** What a pause outranks: a wait for work gives way to every pause that waits for the user. */
+function pauseRank(kind: PauseKind, on: WorkWait | undefined): number {
+  return on !== undefined ? 0 : PAUSE_RANK[kind]
 }
+
+const WAIT_RULE = 'Do not ask the user whether to go on, and end the turn once: no empty turns while you wait.'
+const WAIT_TARGETS: readonly string[] = ['user', 'workers', 'background']
 
 export function planPause(kindArg: string | undefined, reason: string | undefined, ctx: WorkflowCtx, s: ResolvedSession, forArg?: string): CmdResult {
   const target = forArg?.toLowerCase()
-  if (target !== undefined && target !== 'workers' && target !== 'user') return fail('usage', `--for must be workers or user (got '${forArg}')`)
-  const asked = (kindArg ?? (target === 'workers' ? 'manual' : 'discussion')).toLowerCase() as PauseKind
+  if (target !== undefined && !WAIT_TARGETS.includes(target)) return fail('usage', `--for must be user, workers or background (got '${forArg}')`)
+  const work = target === 'workers' || target === 'background' ? target : undefined
+  const asked = (kindArg ?? (work !== undefined ? 'manual' : 'discussion')).toLowerCase() as PauseKind
   if (!PAUSE_KINDS.includes(asked)) return fail('usage', `--kind must be one of ${PAUSE_KINDS.join(', ')} (got '${kindArg}')`)
-  if (target === 'workers' && asked === 'decision') return fail('usage', '--for workers does not go with --kind decision: a decision waits for the user')
+  if (work !== undefined && asked === 'decision') return fail('usage', `--for ${work} does not go with --kind decision: a decision waits for the user`)
   const given = reason?.trim()
   const trimmed = given !== undefined && given !== '' ? given : undefined
-  // A reason that names the workers says the same as the flag, so a forgotten flag does not stop the run's clock.
-  const workers = target === 'workers' || (target === undefined && asked !== 'decision' && waitsOnWorkers(trimmed))
-  const kind: PauseKind = workers ? 'manual' : asked
+  if (target === 'background' && trimmed === undefined) return fail('usage', '--for background needs --reason "<what you wait for>" (the CI run, the deploy, the build, the download)')
+  // A reason that names the workers says the same as the flag.
+  const on: WorkWait | undefined = work ?? (target === undefined && asked !== 'decision' && waitsOnWorkers(trimmed) ? 'workers' : undefined)
+  const kind: PauseKind = on !== undefined ? 'manual' : asked
+  const profile = harnessProfile(s.harness)
+  const woken = profile.wakesOnWork || orchestration(ctx.env) !== undefined
   const state = loadState(s.harness, s.sessionId)
   if (state.plan === undefined) {
     return ok({ ok: true, changed: false, plan: null, interaction: interactionView(state.interaction), note: 'no plan is registered; nothing to pause' },
@@ -743,20 +685,22 @@ export function planPause(kindArg: string | undefined, reason: string | undefine
     return ok({ ok: true, changed: false, plan: state.plan.path, interaction: interactionView(state.interaction), note: 'the plan is finished; nothing to pause' },
       [`${display(state.plan.path, ctx.cwd)} is ${state.plan.status} (phase ${state.plan.phase}); the stop guard no longer holds this session, so there is nothing to pause.`])
   }
+  if (on === 'background' && !woken) {
+    return partial({ ok: false, refused: true, action: 'pause', on, interaction: interactionView(state.interaction) }, [],
+      [`refused: nothing wakes a ${profile.label} session when background work ends, so a turn that ends now would leave the plan hanging.`, '  - Wait in the foreground with a command that returns when the work is done, then check the result and continue.'])
+  }
   let changed = false
   let kept: { i: Interaction, why: 'weaker' | 'same' } | undefined
   const next = updateState(s.harness, s.sessionId, st => {
     if (st.plan === undefined || isPlanFinished(st)) return st
     const cur = st.interaction
     const i: Interaction = { state: 'paused', kind, since: ctx.now }
-    if (workers) i.on = 'workers'
+    if (on !== undefined) i.on = on
     if (trimmed !== undefined) i.reason = trimmed
     if (cur?.state === 'paused') {
       const curKind: PauseKind = cur.kind !== undefined && PAUSE_KINDS.includes(cur.kind) ? cur.kind : 'discussion'
-      const curWorkers = waitsForWorkers(cur)
-      if (pauseRank(curKind, curWorkers) > pauseRank(kind, workers)) { kept = { i: cur, why: 'weaker' }; return st }
-      // A pause that replaces a wait for workers starts now: the time before it was no wait for the user.
-      if (curWorkers === workers) {
+      if (pauseRank(curKind, cur.on) > pauseRank(kind, on)) { kept = { i: cur, why: 'weaker' }; return st }
+      if (cur.on === on) {
         if (typeof cur.since === 'number' && Number.isFinite(cur.since)) i.since = cur.since
         if (trimmed === undefined && cur.reason !== undefined) i.reason = cur.reason
         if (curKind === kind && i.reason === cur.reason) { kept = { i: cur, why: 'same' }; return st }
@@ -765,15 +709,20 @@ export function planPause(kindArg: string | undefined, reason: string | undefine
     changed = true
     return { ...st, interaction: i }
   })
-  if (next.plan !== undefined) updateTally(next.plan.path, ctx.now, next)
   const i: Interaction = next.interaction ?? { state: 'running', since: ctx.now }
-  const weaker = workers ? "a wait for workers does not replace it. When that pause is settled, run 'buracle plan resume' first" : `a ${kind} pause does not replace it`
+  const weaker = on !== undefined ? "a wait for work does not replace it. When that pause is settled, run 'buracle plan resume' first" : `a ${kind} pause does not replace it`
   const lines = kept !== undefined
     ? [kept.why === 'weaker' ? `Already paused (${pauseText(kept.i)}); ${weaker}.` : `Already paused (${pauseText(kept.i)}); nothing changed.`]
-    : [`Paused (${pauseText(i)})`, workers
-      ? "The stop guard lets the turn end while the workers run, and the run's clock goes on. Run 'buracle plan resume' when their reports are in."
-      : "The stop guard lets the turn end; run 'buracle plan resume' after the user answers."]
+    : [`Paused (${pauseText(i)})`, ...(on !== undefined ? waitLines(on, woken, profile.label) : ["The stop guard lets the turn end; run 'buracle plan resume' after the user answers."])]
   return ok({ ok: true, changed, interaction: interactionView(next.interaction) }, lines)
+}
+
+function waitLines(on: WorkWait, woken: boolean, label: string): string[] {
+  const back = on === 'workers' ? 'the reports are in' : 'the work is done'
+  return [
+    `The stop guard lets the turn end. When the session wakes, check the result first, run 'buracle plan resume' if the plan is still paused, and continue. ${WAIT_RULE}`,
+    ...(woken ? [] : [`Nothing wakes a ${label} session by itself: wait for workers you started here in the foreground. When the user runs them elsewhere, say that their next message after ${back} continues the run.`]),
+  ]
 }
 
 export function planResume(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
@@ -781,8 +730,7 @@ export function planResume(ctx: WorkflowCtx, s: ResolvedSession): CmdResult {
   if (state.interaction?.state !== 'paused') {
     return ok({ ok: true, changed: false, interaction: interactionView(state.interaction) }, ['Nothing is paused.'])
   }
-  const next = updateState(s.harness, s.sessionId, st => resumePlan(st, ctx.now))
-  if (next.plan !== undefined) updateTally(next.plan.path, ctx.now, next)
+  const next = updateState(s.harness, s.sessionId, st => (waitsForWork(st.interaction) ? resumeWait(st, ctx.now) : resumePlan(st, ctx.now)))
   return ok({ ok: true, changed: true, interaction: interactionView(next.interaction) }, [`Resumed${state.plan !== undefined ? ` ${display(state.plan.path, ctx.cwd)}` : ''}.`])
 }
 
@@ -803,7 +751,6 @@ export async function planApproveResult(ctx: WorkflowCtx, s: ResolvedSession): P
   const held = bp.state.interaction?.state === 'paused'
   const stale = [...await reviewWarnings('result', bp.state, ctx), ...await treeWarnings(b.path)]
   const next = updateState(s.harness, s.sessionId, st => (st.plan !== undefined && st.plan.path === b.path ? approveResult(st, ctx.now) : st))
-  notePauseChange(bp.state, next, ctx.now)
   const lines = [
     `Result approved for ${display(b.path, ctx.cwd)}.`,
     ...(held ? ['Resumed: the pause ended and the stop guard holds the run again.'] : []),

@@ -75,8 +75,7 @@ this codebase. Every command and path in them is verified here and now.
 | Past decisions about this repo's conventions | `buracle-memory`: `memory_search`, then `memory_get` |
 | A page the repo's own docs link to | `web-fetch` MCP |
 
-Read files with your file-read tool, in narrow ranges. Never `grep -r`, `find … | xargs grep` or
-`cat` dumps. An empty search result is not proof of absence: rephrase once or switch tools.
+Read files with your file-read tool, in narrow ranges. The table is a suggestion, not a rule. An empty search result is not proof of absence: rephrase once or switch tools.
 MCP tools may be deferred. Load the semble, codegraph, context7 and buracle-memory tools with the
 harness's tool search before concluding that they are unavailable.
 
@@ -111,7 +110,7 @@ Track the phases with your todo tool.
   `rg --files --hidden -g 'AGENTS.md' -g 'CLAUDE.md' -g '**/.claude/rules/**' -g '**/.agents/**' -g '**/.cursor/rules/**' -g '.github/copilot-instructions.md' -g 'GEMINI.md' -g 'CONTRIBUTING.md'`.
   `CLAUDE.local.md` is usually gitignored, so `rg` skips it: check for it directly with
   `ls CLAUDE.local.md`.
-- Quick memory pass (the `memory` skill): at most 3 `memory_search` queries such as
+- Quick memory pass: `memory_search` queries such as
   `conventions`, `test command`, `<repo name> decision`.
 - Pick the mode: **create** (no guidance yet), **refresh** (guidance exists), **audit** (the user
   asked only for a review: write nothing but the report).
@@ -172,7 +171,7 @@ finding as `path:line — problem — evidence — proposed fix`. In audit mode,
   goes stale. Under `## Project tools` add one line each: what it is for and when to consult it.
   In the report, name per server the harnesses that cannot reach it; offer to add the missing
   declaration only with your structured-question tool, and say it is a second copy to keep in step. Buracle Stack's global
-  servers are already covered by its routing card; do not list them.
+  servers are already covered by its rules; do not list them.
 
 **Approval gate.** When you would change or remove human-written content, show a compact summary
 (sections added, removed and changed; line counts before → after; anything dropped and why) and

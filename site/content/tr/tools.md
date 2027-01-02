@@ -4,7 +4,7 @@ description: Dokuz MCP sunucusunun her birinin ne kattığı ve nereden geldiği
 order: 7
 ---
 
-Buracle Stack dokuz MCP sunucusu ve altı dil sunucusu kurar, yönlendirme hook'ları da her soruyu o iş için yapılmış araca gönderir.
+Buracle Stack dokuz MCP sunucusu ve altı dil sunucusu kurar, ajanların da bunları uygun gördükçe kullanır.
 
 ## MCP sunucuları
 
@@ -14,70 +14,70 @@ Buracle Stack dokuz MCP sunucusu ve altı dil sunucusu kurar, yönlendirme hook'
 
 buracle-memory ortak beyindir. Her harness aynı [hafızada](memory.md) altı araçla arar, okur ve yazar: `memory_search`, `memory_get`, `memory_write`, `memory_update`, `memory_status` ve `memory_context`. Bir oturum yalnızca o anki projenin kovasını ve seninkini görür.
 
-- Yönlendirmenin buraya gönderdiği soru: "Geçen sefer önbellek için neden SQLite seçmiştik?"
+- Buna uygun bir soru: "Geçen sefer önbellek için neden SQLite seçmiştik?"
 - Kaynak: Buracle Stack'in bir parçası (`buracle mcp memory`, MIT), [CortexDB](https://github.com/liliang-cn/cortexdb) (MIT) üzerinde çalışır.
 
 ### context7
 
 context7, projenin kullandığı kütüphane sürümünün güncel belgelerini ve kod örneklerini getirir. Böylece ajan API'leri tahmin etmez. Önce kütüphane adını bir Context7 kimliğine çevirir, ardından o kimliğin belgelerini sorgular. Sürüm önemliyse sorguya sürümü de ekler.
 
-- Yönlendirmenin buraya gönderdiği soru: "Next.js 15'te önbellek kayıtlarını nasıl etiketlerim?"
+- Buna uygun bir soru: "Next.js 15'te önbellek kayıtlarını nasıl etiketlerim?"
 - Kaynak: Upstash'in [Context7](https://github.com/upstash/context7) projesi, MIT. Buracle Stack `@upstash/context7-mcp` npm paketini çalıştırır, belgeler Upstash'in barındırdığı servisten gelir.
 
 ### codegraph
 
 codegraph, o anki depodaki sembolleri, çağıranlarını, çağrılanlarını ve etkilerini yerel bir grafikte tutar. Böylece her değişiklik etki alanıyla gelir. Tek bir `codegraph_explore` çağrısı ilgili sembollerin kaynak kodunu ve aralarındaki çağrı yollarını döndürür. Sunucu çalışırken bir dosya izleyici indeksi güncel tutar.
 
-- Yönlendirmenin buraya gönderdiği soru: "sumItems'ı kim çağırıyor, değiştirirsem ne bozulur?"
+- Buna uygun bir soru: "sumItems'ı kim çağırıyor, değiştirirsem ne bozulur?"
 - Kaynak: colbymchenry'nin [CodeGraph](https://github.com/colbymchenry/codegraph) projesi, MIT. Buracle Stack `@colbymchenry/codegraph` npm paketini telemetrisi ve güncelleme denetimi kapalı olarak çalıştırır.
 
 ### semble
 
 semble kodu ne yaptığına göre bulur. API anahtarı istemeden CPU üzerinde çalışır, yerel klasörlerde ya da git URL'lerinde arar ve bilinen bir konuma benzeyen kodu bulur (`find_related`).
 
-- Yönlendirmenin buraya gönderdiği soru: "Kullanıcı girdisindeki tarihleri nerede ayrıştırıyoruz?"
+- Buna uygun bir soru: "Kullanıcı girdisindeki tarihleri nerede ayrıştırıyoruz?"
 - Kaynak: MinishLab'in [Semble](https://github.com/MinishLab/semble) projesi, MIT. Buracle Stack `semble[mcp]` paketini PyPI'dan uv ile Python 3.12 üzerine kurar, Hugging Face telemetrisini kapatır.
 
 ### web-search
 
 web-search, API anahtarı ya da oturum açma istemeden web'de arar. Varsayılan motor DuckDuckGo'dur. Sonuçlar başlık, URL ve açıklamayla gelir.
 
-- Yönlendirmenin buraya gönderdiği soru: "Son Bun sürümünde neler değişti?"
+- Buna uygun bir soru: "Son Bun sürümünde neler değişti?"
 - Kaynak: Aas-ee'nin [Open-WebSearch](https://github.com/Aas-ee/open-webSearch) projesi, Apache-2.0. Buracle Stack `open-websearch` npm paketini çalıştırır.
 
 ### web-fetch
 
 web-fetch sayfayı Playwright üzerinden başsız bir Chromium'da açıp ana içeriğini Markdown, HTML ya da düz metin olarak döndürür. JavaScript gerektiren sayfalar da böylece okunur. `fetch_urls` birden çok sayfayı aynı anda okur.
 
-- Yönlendirmenin buraya gönderdiği soru: "Bu adresteki geçiş notlarını oku."
+- Buna uygun bir soru: "Bu adresteki geçiş notlarını oku."
 - Kaynak: jae-jae'nin [Fetcher MCP](https://github.com/jae-jae/fetcher-mcp) projesi, MIT (npm manifesti ISC diyor). Buracle Stack `fetcher-mcp` npm paketini çalıştırır ve her çağrıya en çok 180 saniye tanır.
 
 ### grep
 
 grep, açık GitHub kodunda gerçek kullanım örneklerini bulur. Düz metinle ya da düzenli ifadeyle arar, sonuçları dile, depoya ya da yola göre süzer.
 
-- Yönlendirmenin buraya gönderdiği soru: "Başka projeler Vitest çalışma alanlarını nasıl yapılandırıyor?"
+- Buna uygun bir soru: "Başka projeler Vitest çalışma alanlarını nasıl yapılandırıyor?"
 - Kaynak: Vercel'in barındırdığı [grep.app](https://grep.app) servisi. Buracle Stack uzak MCP adresine (`https://mcp.grep.app`) bağlanır, bir şey kurmaz.
 
 ### chrome-devtools
 
 chrome-devtools gerçek bir Chrome'u yönetir: sayfada gezinme, tıklama ve yazma, ekran görüntüsü ve sayfa anlık görüntüsü, konsol mesajları, ağ istekleri, performans izleri ve Lighthouse denetimleri.
 
-- Yönlendirmenin buraya gönderdiği soru: "Ödeme sayfası Pay'e tıklayınca konsola neden hata yazıyor?"
+- Buna uygun bir soru: "Ödeme sayfası Pay'e tıklayınca konsola neden hata yazıyor?"
 - Kaynak: Google'ın Chrome DevTools ekibinin [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) projesi, Apache-2.0. Buracle Stack onu yalıtılmış bir profille, kullanım istatistikleri ve CrUX sorguları kapalı olarak çalıştırır.
 
 ### lsp
 
 lsp, altı [dil sunucusunun](#araç-zinciri) tanı, hover, tanım, başvuru ve sembol bilgisini Codex ve OpenCode'a getirir. Claude Code ve Oh My Pi aynı sunuculara yerleşik LSP desteğiyle ulaşır.
 
-- Yönlendirmenin buraya gönderdiği soru: "Bu dosyada düzenlemeden sonra hâlâ tip hatası var mı?"
+- Buna uygun bir soru: "Bu dosyada düzenlemeden sonra hâlâ tip hatası var mı?"
 - Kaynak: Buracle Stack'in bir parçası olan köprü (`buracle lsp mcp`, MIT). Dil sunucuları [Araç zinciri](#araç-zinciri) bölümünde.
 
-## Yönlendirme
+## Ajan hangi aracı kullanır
 
-`routing.strictness` değeri `enforce` iken (varsayılan), eşleşen MCP sunucusu sağlıklı olduğu sürece harness'ın yerleşik web araması ve sayfa getirme araçları reddedilir. Ret mesajı hangi aracın kullanılacağını söyler. `nudge` çağrıya bir notla izin verir, `off` ise yönlendirmeyi kapatır. Başlayamayan bir sunucu 10 dakika boyunca çalışmıyor olarak işaretlenir ve yönlendirme bu süre içinde yerleşik araca izin verir.
+Buna ajan karar verir. Kısa bir kural hangi ihtiyaçta neyin iyi çalıştığını listeler, bir iş akışı da nedeniyle birlikte bir araç önerebilir. Soruyu yanıtlayan başka bir araç da olur. Buracle Stack, harness'ın yerleşik web aramasını ve sayfa getirme aracını hiçbir zaman reddetmez. Kapalı olan ya da başlayamayan bir sunucu da sorun sayılmaz.
 
-İstem ya da ajanın düzenlediği dosyalar bir [alan skill'i](workflows.md#alan-skillleri) gerektirdiğinde aynı yönlendirme notu o skill'i de adlandırır, her skill için oturumda bir kez. `skills.autoload` bu kısmı kapatır.
+Tek bir denetim kalır: semble ve codegraph ev klasörünü ya da dosya sisteminin kökünü indeksleyemez.
 
 ## Paylaşılan sunucular
 
@@ -99,7 +99,7 @@ Her oturum her sunucu için ince bir yönlendirici çalıştırır. `context7`, 
 | `buracle mcp enable <id>` | Sunucuyu aynı biçimde yeniden açar |
 | `buracle mcp stop [<id>]` | Paylaşılan backend'leri hemen durdurur. Sonraki çağrı onları yeniden başlatır |
 
-`disable` sonrasında harness'ın bir sonraki oturumu o sunucunun araçlarını listelemez ve yönlendirme, sunucunun yerini tuttuğu yerleşik araca izin verir.
+`disable` sonrasında harness'ın bir sonraki oturumu o sunucunun araçlarını listelemez, ajan da elindeki araçlarla çalışır.
 
 ## context7 anahtarı
 
@@ -125,7 +125,7 @@ Ev klasörün, `~/.buracle` ve `index.exclude` içindeki klasörler hiçbir zama
 
 ## Araç zinciri
 
-Araç zinciri ayrıca `rg`, `ast-grep`, `jq`, `gh`, `tmux`, `ruff`, `shellcheck`, `golangci-lint` ve altı dil sunucusunu getirir:
+Araç zinciri ayrıca `rg`, `ast-grep`, `jq`, `gh`, `tmux`, `ruff`, `shellcheck`, `golangci-lint`, `playwright-cli` ve altı dil sunucusunu getirir:
 
 | Dil sunucusu | Dil | Gerektirdiği |
 |---|---|---|
@@ -137,6 +137,8 @@ Araç zinciri ayrıca `rg`, `ast-grep`, `jq`, `gh`, `tmux`, `ruff`, `shellcheck`
 | jdtls | Java | Java 21 ya da daha yenisi |
 
 Claude Code ve Oh My Pi bu sunucuları yerleşik LSP desteğiyle çalıştırırken Codex ve OpenCode onlara `lsp` MCP sunucusu üzerinden ulaşır. Qwen Code, Pi ve AGY CLI'da dil sunucusu yok. `buracle lsp check` her sunucuyu başlatıp el sıkışmasını çalıştırır.
+
+[Playwright CLI](https://github.com/microsoft/playwright-cli) ajanlara tarayıcı için terminalden ikinci bir yol verir: uzun kullanıcı akışları, aynı anda birkaç oturum, Firefox ve WebKit. Bilgisayarındaki Chrome'u kullanır. Chrome yoksa `playwright-cli install-browser` bir tarayıcı indirir. Ajanlar onun açtığı tarayıcıyı kullanır, kendi tarayıcına ancak sen istersen bağlanır.
 
 ## Her düzenlemeden sonraki kontroller
 

@@ -3,7 +3,6 @@ import * as core from '../../../core/index'
 import type { Harness, StopInput, ToolCall } from '../../../core/events'
 import { catalogMcp } from '../../../core/catalog'
 import { harnessProfile } from '../../../core/harness/index'
-import { mcpUnavailable } from '../../../core/policy/routing'
 import { indexSettings } from '../../../core/workspace'
 import { log } from '../../../engine/log'
 import { isValidSessionId } from '../../../engine/paths'
@@ -13,11 +12,10 @@ import { refreshWorkspaceInfo } from '../../../workflow/workspace'
 import type { AdapterContext } from '../../registry'
 import { parsePayload, type HookOutcome } from '../claude-dialect'
 import {
-  mcpHealth, postTool, preTool, prompt as promptEvent, readWorkspace, sessionStart, spool, stop as stopEvent,
+  mcpHealth, postTool, preTool, prompt as promptEvent, sessionStart, spool, stop as stopEvent,
   type MemoryFns, type PipelineDeps, type WorkspaceReaders,
 } from '../pipeline/index'
-import { projectDeps } from '../project-deps'
-import { availableServers, capabilityCardText, promptRouting } from '../routing'
+import { capabilityCardText, promptRouting } from '../routing'
 import { uiSessionHooks } from '../ui-session'
 import { claudeChanges, guardedContents, type FileChange } from '../write-content'
 
@@ -127,12 +125,7 @@ export async function promptContext(
   const { harness: h, ctx } = d
   const r = await promptEvent({ harness: h, sessionId: a.sid, cwd: a.cwd, text: a.text, userText: a.userText, now: a.now }, {
     ...d,
-    routePrompt: async () => {
-      const health = mcpHealth(ctx, h, a.now, { sid: a.sid })
-      const root = readWorkspace(ctx, h, a.sid)?.root
-      const found = root !== undefined ? projectDeps(root) : []
-      return promptRouting(ctx, h, a.text, { ledger: loadLedger(h, a.sid), available: availableServers(ctx, h, health), ...(found.length > 0 ? { deps: found } : {}), skillsDir: a.skillsDir })
-    },
+    routePrompt: async () => promptRouting(ctx, h, a.text, { ledger: loadLedger(h, a.sid), skillsDir: a.skillsDir }),
     readOnly: () => a.readOnly,
     contextWarning: () => undefined,
   })
@@ -145,12 +138,10 @@ export async function guardTool(
 ): Promise<{ action: 'deny', reason: string } | { action: 'allow', context: string[] }> {
   const { call } = a
   const write = call.kind === 'edit' || call.kind === 'write'
-  const known = knownServers(d.ctx, d.harness)
   const r = await preTool({ call, now: a.now, subagent: a.subagent, guardsOnly: a.guardsOnly, usage: true, ...(write ? { edits: call.paths } : {}) }, {
     ...d,
     writeTargets: c => (write ? { paths: c.paths, contents: guard => guardedContents(a.changes(c), c.paths, guard.home, guard.realpath !== undefined ? { realpath: guard.realpath } : {}) } : undefined),
-    nativeOff: () => [],
-    usage: (c, health) => ({ call: c, ledgerId: call.sessionId, available: known.filter(id => !mcpUnavailable(health[id])) }),
+    usage: c => ({ call: c, ledgerId: call.sessionId }),
   })
   return r.action === 'deny' ? { action: 'deny', reason: r.reason } : { action: 'allow', context: r.context }
 }
@@ -176,12 +167,13 @@ export async function afterTool(
 
 /** The shared Stop step: record the turn, run the stop guard; the block reason, when there is one. */
 export async function stopReason(
-  d: PipelineDeps, a: { sid: string, cwd: string, now: number, hookActive: boolean, lastMessage?: string, backgroundWait: boolean, readOnly: boolean, spoolTurn: boolean },
+  d: PipelineDeps, a: { sid: string, cwd: string, now: number, hookActive: boolean, lastMessage?: string, backgroundWait: boolean, liveWork?: boolean | undefined, readOnly: boolean, spoolTurn: boolean },
 ): Promise<string | undefined> {
   if (a.spoolTurn) await spool(d, a.sid, [{ ts: a.now, ev: 'turn', ...(a.lastMessage !== undefined ? { excerpt: a.lastMessage } : {}) }])
   const input: StopInput = { harness: d.harness, sessionId: a.sid, cwd: a.cwd, now: a.now, hookActive: a.hookActive, subagent: false }
   if (a.lastMessage !== undefined) input.lastMessage = a.lastMessage
   if (a.backgroundWait) input.backgroundWait = true
+  if (a.liveWork !== undefined) input.liveWork = a.liveWork
   const r = await stopEvent(input, { ...d, readOnly: () => a.readOnly })
   return r.decision.action === 'block' ? r.decision.reason : undefined
 }

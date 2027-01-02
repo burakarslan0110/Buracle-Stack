@@ -15,7 +15,7 @@ The examples use `/` to start a skill. In Codex, type `$plan-build`, and in Pi, 
 | A small, clear change | Ask for it, no command | The change, under the same guards and memory |
 | The problem or the scope is still unclear | `/requirements <idea>` | An approved PRD in `docs/requirements/` and the command for the next step |
 | A change across several modules that you want to approve first | `/plan-build <task>` | A reviewed plan in `docs/plan-build/`, test-first tasks, a run of the real program, your sign-off and `VERIFIED` |
-| You can state the end state as pass/fail criteria | `/goal-build <goal>` | A locked contract in `docs/goal-build/`, two to four judged build rounds (by the run size) and a verified hand-back |
+| You can state the end state as pass/fail criteria | `/goal-build <goal>` | A locked contract in `docs/goal-build/`, build rounds judged on running evidence and a verified hand-back |
 | One behavior is broken and you want proof of the fix | `/bugfix <symptom>` | The root cause as `file:line`, a test that fails for that reason, the fix and a run of the real program |
 | You need to understand code before you change it | `/inspect <question>` | An answer with `file:line` evidence. Nothing changes |
 | You need outside facts, versions or a comparison | `/research <question>` | A research note that cites a source for each finding |
@@ -25,7 +25,7 @@ The examples use `/` to start a skill. In Codex, type `$plan-build`, and in Pi, 
 | A recurring task has no skill yet | `/find-skill <need>` or `/new-skill` | An audited skill installed for every harness, or a new one |
 | You added a skill to one harness by hand | `/share-skill` | The skill shared with the harnesses you say yes to, after an audit |
 | You want to read a plan or a diff and leave notes | `/brain review` | The review page of the [Console](console.md#review-page) |
-| A plan's lanes should run in other terminals or an orchestrator's panes | `buracle lanes brief <plan>` | One brief per independent lane, for workers started with `BURACLE_ORCHESTRATED=worker` (see [orchestrators](workflows.md#orchestrators-and-several-terminals)) |
+| A plan's lanes should run in other terminals or an orchestrator's panes | `buracle lanes brief <plan>` | One brief per independent lane, to hand over whole to a worker each (see [orchestrators](workflows.md#orchestrators-and-several-terminals)) |
 
 ## Six cases
 
@@ -103,7 +103,7 @@ agent:  Round 1: builds every open task, then judges each criterion on the runni
 agent:  Round 2: the failing criterion becomes new tasks. Judged again, all four pass.
 agent:  Verify: changes-review, the full checks and your notes from the review page.
 agent:  Squash-merges into main.
-        Search p95: done · rounds 2/3 · VERIFIED
+        Search p95: done · 2 rounds · VERIFIED
 ```
 
 All the questions come before the lock. After it, the agent talks to you only to hand back or when a blocker needs you.
@@ -165,7 +165,7 @@ agent:  Runs buracle mem ui --open. The Console shows the memory in region 4, Yo
 - Run `buracle project sync` and `/project-rules` once in each repository. Every harness then follows the same `AGENTS.md`.
 - Start fuzzy work with `/requirements`, and hand the PRD to `/plan-build` or `/goal-build`.
 - Use `/bugfix` for one broken behavior and `/plan-build` for a change across modules. Use `/goal-build` when you can write pass/fail criteria.
-- Keep runs small. One module is a `small` run. A change bigger than `large` works better as several plans in a row. `buracle plan budget` shows what a run has used, and `buracle flow budget` does so for a bugfix.
+- A plan may be as long as the work needs. Several plans in a row still pay off when you want to use or review a part before the rest is built.
 - Let plan-build and goal-build work in a worktree. It is the recommended answer while branch isolation is on, and your checkout stays as it was until the merge.
 - Read the diff on the review page before you approve the result, and pin your notes to the lines there. The agent reads every open note before it asks for an approval.
 - Answer an approval question with a clear "approve". A bare "continue" never approves a plan or a result.

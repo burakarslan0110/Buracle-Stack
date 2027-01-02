@@ -125,6 +125,11 @@ export interface HarnessProfile {
     /** Leaving plan mode is an approval the hooks can see. */
     approval: boolean
   }
+  /**
+   * Work that finishes in the background (a command, a subagent) starts a new turn in an idle session. Without it nothing
+   * wakes the session, so a turn must not end in a wait for such work.
+   */
+  wakesOnWork: boolean
   mcp: McpDialect
   /** Client names an MCP `initialize` carries: substrings, and names that must match whole. */
   mcpClient: { includes: readonly string[], exact?: readonly string[] }

@@ -10,16 +10,15 @@ export interface BuracleConfig {
   version: 1
   repo?: string
   harnesses: Record<Harness, { enabled: boolean }>
-  routing: { strictness: 'enforce' | 'nudge' | 'off', reminders: boolean }
   guards: { bash: { extraDeny: string[] }, write: { protect: string[] }, redact: boolean }
   plan: {
     stopGuard: boolean, planApproval: boolean, resultApproval: boolean, branchIsolation: boolean
-    questions: boolean, reviews: { plan: boolean, changes: boolean, goal: boolean, companion: CompanionSetting }, goalVerification: boolean, modelSwitch: 'off' | 'manual', nativePlanMode: 'off' | 'on', size: 'small' | 'standard' | 'large'
+    questions: boolean, reviews: { plan: boolean, changes: boolean, goal: boolean, companion: CompanionSetting }, goalVerification: boolean, modelSwitch: 'off' | 'manual', nativePlanMode: 'off' | 'on'
   }
   checkers: { enabled: boolean, languages: string[] }
   memory: { ui: { autostart: boolean }, exclude: string[], runners?: { withTools: boolean } }
   statusline: { style: 'buracle' | 'full' | 'compact', emoji: boolean }
-  skills: { sources: Array<{ name: string, path?: string, git?: string, ref?: string }>, autoload: boolean, share: 'ask' | 'off' }
+  skills: { sources: Array<{ name: string, path?: string, git?: string, ref?: string }>, share: 'ask' | 'off' }
   update: { minReleaseAgeDays: number }
   permissions: { bypass: boolean, enforce: boolean }
   agents: { teams: boolean }
@@ -33,7 +32,6 @@ export function defaultConfig(): BuracleConfig {
   return {
     version: 1,
     harnesses: harnessTable(() => ({ enabled: true })),
-    routing: { strictness: 'enforce', reminders: true },
     guards: { bash: { extraDeny: [] }, write: { protect: [] }, redact: true },
     plan: {
       stopGuard: true,
@@ -45,7 +43,6 @@ export function defaultConfig(): BuracleConfig {
       goalVerification: true,
       modelSwitch: 'off',
       nativePlanMode: 'off',
-      size: 'standard',
     },
     checkers: { enabled: true, languages: ['python', 'typescript', 'javascript', 'go', 'shell', 'dotnet'] },
     memory: {
@@ -54,8 +51,8 @@ export function defaultConfig(): BuracleConfig {
       runners: { withTools: false },
     },
     statusline: { style: 'buracle', emoji: true },
-    skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], autoload: true, share: 'off' },
-    update: { minReleaseAgeDays: 0 },
+    skills: { sources: [{ name: 'buracle', path: 'canonical/skills' }], share: 'off' },
+    update: { minReleaseAgeDays: 3 },
     permissions: { bypass: true, enforce: true },
     agents: { teams: true },
     workflow: { band: true, codexNotices: true },
@@ -92,13 +89,6 @@ const CONFIG_SCHEMA: Schema = {
     version: { t: 'lit', value: 1 },
     repo: nonEmpty,
     harnesses: { t: 'obj', fields: harnessFields },
-    routing: {
-      t: 'obj',
-      fields: {
-        strictness: { t: 'enum', values: ['enforce', 'nudge', 'off'] },
-        reminders: bool,
-      },
-    },
     guards: {
       t: 'obj',
       fields: {
@@ -119,7 +109,6 @@ const CONFIG_SCHEMA: Schema = {
         goalVerification: bool,
         modelSwitch: { t: 'enum', values: ['off', 'manual'] },
         nativePlanMode: { t: 'enum', values: ['off', 'on'] },
-        size: { t: 'enum', values: ['small', 'standard', 'large'] },
       },
     },
     checkers: { t: 'obj', fields: { enabled: bool, languages: strList } },
@@ -146,7 +135,6 @@ const CONFIG_SCHEMA: Schema = {
           t: 'arr',
           of: { t: 'obj', optional: ['path', 'git', 'ref'], fields: { name: nonEmpty, path: nonEmpty, git: nonEmpty, ref: nonEmpty } },
         },
-        autoload: bool,
         share: { t: 'enum', values: ['ask', 'off'] },
       },
     },
@@ -313,11 +301,24 @@ function deepMerge(base: unknown, override: unknown): unknown {
   return clone(override)
 }
 
+/**
+ * Settings an older Buracle Stack had and this one does not. They still stand in people's `config.yaml`, where they mean
+ * nothing now: a load skips them without a word, and an install or update takes them out of the file.
+ */
+export const RETIRED_CONFIG_KEYS: readonly (readonly string[])[] = [['routing'], ['plan', 'size']]
+
+function withoutRetired(x: unknown): unknown {
+  if (!isPlainObject(x) || !RETIRED_CONFIG_KEYS.some(k => getAt(x, k).found)) return x
+  const out = clone(x)
+  for (const k of RETIRED_CONFIG_KEYS) if (getAt(out, k).found) setAt(out, k, undefined, true)
+  return out
+}
+
 export function mergeConfig(base: BuracleConfig, override: unknown): BuracleConfig {
   if (override !== undefined && override !== null && !isPlainObject(override)) {
     throw new Error(`invalid config: expected a mapping at the top level, got ${describe(override)}`)
   }
-  const merged = deepMerge(base, override)
+  const merged = deepMerge(base, withoutRetired(override))
   const v = validateConfig(merged)
   if (!v.ok) throw new Error(`invalid config:\n- ${v.errors.join('\n- ')}`)
   return v.config
@@ -372,7 +373,7 @@ export function mergeConfigLenient(base: BuracleConfig, override: unknown): { co
     return { config: clone(base), errors: [`(root): expected a mapping, got ${describe(override)}`], warnings: [] }
   }
   const warnings: string[] = []
-  const merged = deepMerge(base, override) as Record<string, unknown>
+  const merged = deepMerge(base, withoutRetired(override)) as Record<string, unknown>
   const errors: string[] = []
   const note = (msg: string) => { if (!errors.includes(msg)) errors.push(msg) }
   for (let round = 0; round < 256; round++) {

@@ -1,20 +1,19 @@
 import type { PromptDecision, PromptInput } from '../../../core/events'
 import { spoolPromptExcerpt } from '../../../core/memory/spool'
-import { isWorkWake, type PromptSignals } from '../../../core/policy/intents'
-import { deliveredDomain, PROMPT_CONTEXT_MAX_CHARS, type PromptRoute } from '../../../core/policy/skill-router'
-import { markDomainNamed } from '../../../core/policy/usage'
+import { isWorkWake, wokenGuidance, type PromptSignals } from '../../../core/policy/intents'
+import { PROMPT_CONTEXT_MAX_CHARS, type PromptRoute } from '../../../core/policy/skill-router'
 import { updateLedger } from '../../../workflow/ledger'
-import { notePauseChange } from '../../../workflow/plan-budget'
-import { noteActivity } from '../../../workflow/run-clock'
+import { userDuringWait, waitsForWork, wakeFromWait } from '../../../core/plan/state'
 import { loadState, updateState } from '../../../workflow/session-store'
 import { recordPromptGrants } from '../consent-store'
+import { noteLane } from '../lane-session'
 import { readOnlyStart, startedWorkflow } from '../plan-mode'
 import { reviewNotesNotice } from '../review-notes'
 import { captureOff, fitParts, readWorkspace, saveWorkspace, spool, type PipelineDeps } from './types'
 
 export interface PromptPorts {
   /**
-   * The skills and MCP categories the prompt asks for, with the routing note. `deferred` says the harness hands the
+   * The skills the prompt names, with the note on them. `deferred` says the harness hands the
    * prompt to the model later (a queue) and records the route in the ledger itself when it does.
    */
   routePrompt(signals: PromptSignals): Promise<{ route: PromptRoute, text?: string, deferred?: boolean } | undefined>
@@ -44,14 +43,23 @@ function interaction(input: PromptInput, control: PromptSignals['control'], d: P
   const before = loadState(H, sid)
   if (before.plan === undefined) return d.core.promptInteraction(before, control, prompt, opts).guidance
   let guidance: string | undefined
-  let prev: typeof before | undefined
-  const after = updateState(H, sid, s => {
-    prev = s
+  updateState(H, sid, s => {
     const r = d.core.promptInteraction(s, control, prompt, opts)
     guidance = r.guidance
     return r.next
   })
-  notePauseChange(prev, after, input.now)
+  return guidance
+}
+
+/** Work that ended, or a message from a worker, woke a session whose plan waits for it: the plan runs again. */
+export function wakePlan(H: PipelineDeps['harness'], sid: string, now: number): string | undefined {
+  if (!waitsForWork(loadState(H, sid).interaction)) return undefined
+  let guidance: string | undefined
+  updateState(H, sid, s => {
+    if (!waitsForWork(s.interaction) || s.interaction === undefined) return s
+    guidance = wokenGuidance(s.interaction)
+    return wakeFromWait(s, now)
+  })
   return guidance
 }
 
@@ -64,7 +72,7 @@ function workspaceNotice(sid: string, now: number, d: PipelineDeps): string | un
 }
 
 /**
- * prompt: the run's clock (H25), the user's intents and the plan interaction (H10), review notes, consent grants (H20), skill and MCP
+ * prompt: the user's intents and the plan interaction (H10), review notes, consent grants (H20), skill and MCP
  * routing (H22, H24), the read-only start note, the workspace notice (H21), the context warning (H05), then the
  * spool, the session record and the memory UI (H14).
  */
@@ -73,12 +81,11 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
   const opt = <T>(name: string, fn: () => T | Promise<T>) => d.step(name, undefined as T | undefined, fn)
   const continuation = await d.step('H10 isGuardContinuation', false, () => d.core.isGuardContinuation(text))
   const user = !continuation && input.userText !== false
-  // The wait ends before the intents run, so a pause this prompt records starts now.
-  const waker = user ? 'user' as const : !continuation && isWorkWake(text) ? 'work' as const : undefined
-  if (waker !== undefined) await d.step('H25 run clock', undefined, () => { noteActivity(H, sid, waker, now) })
   const parts: Array<string | undefined | void> = []
-  let named: { route: PromptRoute, text?: string } | undefined
+  let starts = false
+  if (!user && !continuation && isWorkWake(text)) parts.push(await opt('H10 wake', () => wakePlan(H, sid, now)))
   if (user) {
+    await d.step('H10 user during a wait', undefined, () => { if (loadState(H, sid).interaction?.asleep === true) updateState(H, sid, userDuringWait) })
     const signals = await d.step('H10 detectSignals', NO_SIGNALS, () => d.core.detectSignals(text))
     parts.push(await opt('H10 intents', () => interaction(input, signals.control, d)))
     parts.push(await opt('H10 review notes', () => {
@@ -94,13 +101,14 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
       candidates.push(...routed.route.invoked, ...routed.route.load)
       if (routed.deferred !== true) {
         await d.step('H24 ledger prompt', undefined, () => { updateLedger(H, sid, l => d.core.ledgerPrompt(l, routed.route, now)) })
-        named = routed
       }
       await d.promptRouted?.(routed.route)
       return routed.text
     })
+    starts = startedWorkflow(candidates) !== undefined
     parts.push(await opt('H10 read-only start', async () => (startedWorkflow(candidates) !== undefined && await d.readOnly() ? readOnlyStart(H, true, candidates) : undefined)), route)
   }
+  if (!continuation) await d.step('H01 lane worker', undefined, () => { noteLane(H, sid, d.hostEnv ?? d.env, text, starts) })
   parts.push(await opt('H21 workspace notice', () => workspaceNotice(sid, now, d)), await opt('H05 context warning', () => d.contextWarning()))
   if (!continuation) {
     const excerpt = user ? spoolPromptExcerpt(text) : undefined
@@ -109,8 +117,5 @@ export async function prompt(input: PromptInput, d: PipelineDeps & PromptPorts):
   }
   await d.step('H14 memory UI', undefined, () => d.ui.seen(H, sid, now))
   const context = fitParts(parts.filter((s): s is string => typeof s === 'string'), PROMPT_CONTEXT_MAX_CHARS)
-  // A domain skill counts as named only when its line survived the context budget.
-  const delivered = deliveredDomain(named?.route, named?.text, context)
-  if (delivered.length > 0) await d.step('H24 domain skills named', undefined, () => { updateLedger(H, sid, l => markDomainNamed(l, delivered)) })
   return { continuation, user, context }
 }

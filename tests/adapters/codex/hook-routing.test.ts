@@ -130,76 +130,41 @@ describe('routing (H21-H26)', () => {
     expect(readMcpHealth(ctx(), NOW + 60_000)).toEqual({ 'web-search': 'unknown', context7: 'ok' })
   }))
 
-  test('H24: MCP results in PostToolUse feed the session failure rule; H03, the router and the card route by the session\'s health', () => withSandbox(async ({ root }) => {
+  const webSearch = async (c: ReturnType<typeof defaultConfig>, d: ReturnType<typeof deps>) => (await handleCodexHook('PreToolUse', payload('PreToolUse', { tool_name: 'webrun', tool_input: { search_query: [{ q: 'bun 1.4 release notes' }] } }), ctx(c), d)).stdout
+  const cardOf = async (c: ReturnType<typeof defaultConfig>, d: ReturnType<typeof deps>, root: string) => contextOf(await handleCodexHook('SessionStart', payload('SessionStart', { cwd: root, source: 'resume' }), ctx(c), d))
+
+  test('H24: MCP results in PostToolUse feed the session failure rule, which the card follows; the built-in web search passes all along', () => withSandbox(async ({ root }) => {
     const d = deps({})
+    const c = defaultConfig()
     const result = (tool: string, isError: boolean, extra: Record<string, unknown> = {}) => handleCodexHook('PostToolUse', payload('PostToolUse', {
       tool_name: tool, tool_input: { query: 'bun 1.4 release notes' }, tool_response: { content: [{ type: 'text', text: isError ? 'search failed (captcha)' : 'results' }], isError }, ...extra,
     }), ctx(), d)
-    const search = async (): Promise<Record<string, unknown>> => {
-      const out = (await handleCodexHook('PreToolUse', payload('PreToolUse', { tool_name: 'webrun', tool_input: { search_query: [{ q: 'bun 1.4 release notes' }] } }), ctx(), d)).stdout
-      return out === '' ? {} : JSON.parse(out).hookSpecificOutput as Record<string, unknown>
-    }
-    const route = async () => contextOf(await handleCodexHook('UserPromptSubmit', prompt('search the web for the bun 1.4 release notes'), ctx(), d))
-    const card = async () => contextOf(await handleCodexHook('SessionStart', payload('SessionStart', { cwd: root, source: 'resume' }), ctx(), d))
-    expect(await route()).toContain('web-search')
-    expect(await card()).toContain('\n- web-search')
+    expect(await cardOf(c, d, root)).toContain('\n- web-search')
+    expect(await webSearch(c, d)).toBe('')
     await result('mcp__web_search__search', true)
-    expect(String((await search()).permissionDecisionReason)).toContain('mcp__web_search__search')
     await result('mcp__web_search__search', true, { agent_id: CHILD, agent_type: 'worker' })
     expect(loadLedger('codex', SID).mcpErrors).toEqual({ 'web-search': 2 })
-    expect(String((await search()).permissionDecisionReason)).toContain('mcp__web_fetch__fetch_url')
-    expect(await route()).not.toContain('web-search')
     for (let i = 0; i < 2; i++) await result('mcp__web_fetch__fetch_url', true)
-    const allowed = await search()
-    expect(allowed.permissionDecision).toBeUndefined()
-    expect(String(allowed.additionalContext)).toContain('MCP server is down, so the built-in web search is allowed as a fallback')
-    const resumed = await card()
+    expect(await webSearch(c, d)).toBe('')
+    const resumed = await cardOf(c, d, root)
     expect(resumed).toContain('Buracle Stack capabilities (Codex)')
     expect(resumed).not.toContain('\n- web-search')
     await result('mcp__web_search__search', false)
     expect(loadLedger('codex', SID).mcpErrors).toEqual({ 'web-fetch': 2 })
-    expect(String((await search()).permissionDecisionReason)).toContain('mcp__web_search__search')
   }))
 
-  test('H03: a server in mcp.off.codex is unavailable for good: its built-in fallback is allowed with an "off" note, and the card and the router leave it out; off in another harness only changes nothing here', () => withSandbox(async ({ root }) => {
+  test('a server that is off in Codex (mcp.off.codex, or Codex\'s own `enabled = false`) leaves the card; the built-in web search passes without a note either way', () => withSandbox(async ({ root }) => {
     const d = deps({})
-    const search = async (c: ReturnType<typeof defaultConfig>): Promise<Record<string, unknown>> => {
-      const out = (await handleCodexHook('PreToolUse', payload('PreToolUse', { tool_name: 'webrun', tool_input: { search_query: [{ q: 'bun 1.4 release notes' }] } }), ctx(c), d)).stdout
-      return out === '' ? {} : JSON.parse(out).hookSpecificOutput as Record<string, unknown>
-    }
-    const card = async (c: ReturnType<typeof defaultConfig>) => contextOf(await handleCodexHook('SessionStart', payload('SessionStart', { cwd: root, source: 'resume' }), ctx(c), d))
-    const route = async (c: ReturnType<typeof defaultConfig>) => contextOf(await handleCodexHook('UserPromptSubmit', prompt('search the web for the bun 1.4 release notes'), ctx(c), d))
     const elsewhere = defaultConfig()
     elsewhere.mcp.off.claude = ['web-search', 'web-fetch']
-    expect(String((await search(elsewhere)).permissionDecisionReason)).toContain('mcp__web_search__search')
-    const searchOff = defaultConfig()
-    searchOff.mcp.off.codex = ['web-search']
-    expect(String((await search(searchOff)).permissionDecisionReason)).toContain('mcp__web_fetch__fetch_url')
-    expect(await card(searchOff)).not.toContain('\n- web-search')
-    expect(await route(searchOff)).not.toContain('mcp__web_search__search')
-    const bothOff = defaultConfig()
-    bothOff.mcp.off.codex = ['web-search', 'web-fetch']
-    const allowed = await search(bothOff)
-    expect(allowed.permissionDecision).toBeUndefined()
-    expect(String(allowed.additionalContext)).toContain('MCP server is off, so the built-in web search is allowed as a fallback')
-    expect(await card(bothOff)).not.toContain('\n- web-fetch')
-  }))
-
-  test('H03: Codex\'s own `enabled = false` counts too, for web calls and the capability card', () => withSandbox(async ({ root }) => {
-    const d = deps({})
-    const search = async (): Promise<Record<string, unknown>> => {
-      const out = (await handleCodexHook('PreToolUse', payload('PreToolUse', { tool_name: 'webrun', tool_input: { search_query: [{ q: 'bun 1.4 release notes' }] } }), ctx(), d)).stdout
-      return out === '' ? {} : JSON.parse(out).hookSpecificOutput as Record<string, unknown>
-    }
+    expect(await cardOf(elsewhere, d, root)).toContain('\n- web-search')
+    const off = defaultConfig()
+    off.mcp.off.codex = ['web-search']
+    expect(await cardOf(off, d, root)).not.toContain('\n- web-search')
     mkdirSync(paths.codexHome(), { recursive: true })
-    writeFileSync(join(paths.codexHome(), 'config.toml'), '[mcp_servers.web-search]\ncommand = "x"\nenabled = false\n\n[mcp_servers.web-fetch]\ncommand = "y"\nenabled = false\n')
-    const allowed = await search()
-    expect(allowed.permissionDecision).toBeUndefined()
-    expect(String(allowed.additionalContext)).toContain('MCP server is off')
-    const card = contextOf(await handleCodexHook('SessionStart', payload('SessionStart', { cwd: root, source: 'resume' }), ctx(), d))
-    expect(card).not.toContain('\n- web-search')
-    writeFileSync(join(paths.codexHome(), 'config.toml'), '[mcp_servers.web-search]\ncommand = "x"\nenabled = true\n')
-    expect(String((await search()).permissionDecisionReason)).toContain('mcp__web_search__search')
+    writeFileSync(join(paths.codexHome(), 'config.toml'), '[mcp_servers.web-search]\ncommand = "x"\nenabled = false\n')
+    expect(await cardOf(defaultConfig(), d, root)).not.toContain('\n- web-search')
+    for (const c of [elsewhere, off, defaultConfig()]) expect(await webSearch(c, d)).toBe('')
   }))
 
   test('H24/H03: the root check is the one every harness uses: a folder of projects, a parent of home and index.exclude names are denied', () => withSandbox(async ({ root }) => {
@@ -240,7 +205,7 @@ describe('routing (H21-H26)', () => {
     expect(await reason(call('mcp__codegraph__codegraph_explore', { query: 'auth', projectPath: home }))).toStartWith('Buracle Stack H03: codegraph `projectPath`')
     expect(await reason(call('mcp__semble__search', { query: 'where is auth', repo: proj }))).toBeUndefined()
     const l = loadLedger('codex', SID)
-    expect([l.mcp, l.usedOnce, l.turnTools.calls]).toEqual([{}, [], 0])
+    expect([l.mcp, l.usedOnce]).toEqual([{}, []])
   }))
 
   test('H24/H23: a Bash read of a SKILL.md loads the skill; an explicitly requested skill that was not loaded holds the stop once', () => withSandbox(async () => {
@@ -258,15 +223,13 @@ describe('routing (H21-H26)', () => {
     expect((await handleCodexHook('Stop', payload('Stop'), ctx(), d)).stdout).toBe('')
   }))
 
-  test('H23: routing.strictness off never holds a stop', () => withSandbox(async () => {
-    const off = defaultConfig()
-    off.routing.strictness = 'off'
+  test('H23: a question about earlier work never holds a stop', () => withSandbox(async () => {
     const d = deps(quiet)
-    await handleCodexHook('UserPromptSubmit', prompt('what did we decide last time about the upload limits?'), ctx(off), d)
-    expect((await handleCodexHook('Stop', payload('Stop'), ctx(off), d)).stdout).toBe('')
+    await handleCodexHook('UserPromptSubmit', prompt('what did we decide last time about the upload limits?'), ctx(), d)
+    expect((await handleCodexHook('Stop', payload('Stop'), ctx(), d)).stdout).toBe('')
     saveState('codex', SID, planState({ plan: { path: 'docs/plans/p.md', slug: 'p', status: 'VERIFIED', type: 'Feature', phase: 'done', registeredAt: 1 } }))
-    await handleCodexHook('UserPromptSubmit', prompt('what did we decide last time about the cache?'), ctx(off), d)
-    expect((await handleCodexHook('Stop', payload('Stop'), ctx(off), d)).stdout).toBe('')
+    await handleCodexHook('UserPromptSubmit', prompt('what did we decide last time about the cache?'), ctx(), d)
+    expect((await handleCodexHook('Stop', payload('Stop'), ctx(), d)).stdout).toBe('')
   }))
 
   test('H23 runs only where the plan does not hold the session (core routeAuditAllowed): never after the user paused it, while it waits for the user, or after a runaway release', () => withSandbox(async ({ root }) => {

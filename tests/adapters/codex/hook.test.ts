@@ -11,7 +11,7 @@ import { compactFile, saveCompact } from '../../../src/adapters/shared/pipeline/
 import { capabilityCardText, CONTEXT_BUDGET_BYTES, handleCodexHook, MAX_SUBAGENT_ALIASES, recordSubagentAlias, reviewReportErrors, subagentAliasesFile, type CoreFns } from '../../../src/adapters/codex/hook'
 import { fakeExe } from '../../helpers/fake-exe'
 import { withEnv, withSandbox } from '../../helpers/sandbox'
-import { allow, canonical, ctx, DAY, deps, keys, NOW, payload, plan, planState, quiet, REPO, SID, statePath, withPlan } from './hook-helpers'
+import { canonical, ctx, DAY, deps, keys, NOW, payload, plan, planState, quiet, REPO, SID, statePath, withPlan } from './hook-helpers'
 
 describe('input handling', () => {
   test('invalid JSON, missing or unsafe session ids and unknown events answer nothing', () => withSandbox(async () => {
@@ -29,7 +29,7 @@ describe('PreToolUse', () => {
   const patch = (body: string, cwd: string) => payload('PreToolUse', { cwd, tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n${body}\n*** End Patch\n` } })
 
   test('H20: a push waits for the user\'s say-so; their own words in the next prompt let it through', () => withSandbox(async () => {
-    const consentCore: Partial<CoreFns> = { checkBash: () => ({}), checkWrite: () => ({}), checkQuestion: () => ({}), routeTool: allow, detectIntent: () => null }
+    const consentCore: Partial<CoreFns> = { checkBash: () => ({}), checkWrite: () => ({}), checkQuestion: () => ({}), detectIntent: () => null }
     const denied = JSON.parse((await handleCodexHook('PreToolUse', bash('git push origin main'), ctx(), deps(consentCore))).stdout)
     expect(denied.hookSpecificOutput.permissionDecision).toBe('deny')
     expect(denied.hookSpecificOutput.permissionDecisionReason).toContain('Buracle Stack H20')
@@ -81,7 +81,7 @@ describe('PreToolUse', () => {
 
   test('the other PreToolUse hooks fail open', () => withSandbox(async () => {
     const boom = () => { throw new Error('not implemented: x') }
-    expect(await handleCodexHook('PreToolUse', bash('ls'), ctx(), deps({ ...quiet, routeTool: boom, checkQuestion: boom }))).toEqual({ stdout: '', exitCode: 0 })
+    expect(await handleCodexHook('PreToolUse', bash('ls'), ctx(), deps({ ...quiet, checkCall: boom, checkQuestion: boom }))).toEqual({ stdout: '', exitCode: 0 })
     expect(await handleCodexHook('PreToolUse', payload('PreToolUse', { tool_name: 'request_user_input', tool_input: { questions: [] } }), ctx(), deps({ ...quiet, checkQuestion: boom }))).toEqual({ stdout: '', exitCode: 0 })
   }))
 
@@ -149,14 +149,14 @@ describe('PreToolUse', () => {
     expect(out.additionalContext).toContain('pause first')
   }))
 
-  test('H03: a routing denial names its hook; routing context reaches the model', () => withSandbox(async () => {
-    const deny = await handleCodexHook('PreToolUse', bash('grep -r foo .'), ctx(), deps({ ...quiet, routeTool: () => ({ action: 'deny', reason: 'use rg', hook: 'H03' }) }))
-    expect(JSON.parse(deny.stdout).hookSpecificOutput.permissionDecisionReason).toBe('Buracle Stack H03: use rg')
-    const nudge = await handleCodexHook('PreToolUse', bash('grep -r foo .'), ctx(), deps({ ...quiet, routeTool: () => ({ action: 'allow', context: ['Prefer rg.'] }) }))
-    expect(JSON.parse(nudge.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'Prefer rg.' } })
+  test('the usage step: a denial names H03; its note reaches the model', () => withSandbox(async () => {
+    const deny = await handleCodexHook('PreToolUse', bash('grep -r foo .'), ctx(), deps({ ...quiet, checkCall: l => ({ next: l, deny: { reason: 'no project here', key: 'k' } }) }))
+    expect(JSON.parse(deny.stdout).hookSpecificOutput.permissionDecisionReason).toBe('Buracle Stack H03: no project here')
+    const note = await handleCodexHook('PreToolUse', bash('grep -r foo .'), ctx(), deps({ ...quiet, checkCall: l => ({ next: l, context: 'A note.' }) }))
+    expect(JSON.parse(note.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'A note.' } })
   }))
 
-  test('path rules (R5): the first apply_patch of a matching file is denied once with the installed rule text; a shell read of the rule file counts', () => withSandbox(async ({ root }) => {
+  test('path rules (R5): the first apply_patch of a matching file goes through with the installed rule text beside it, once; a shell read of the rule file counts', () => withSandbox(async ({ root }) => {
     const rules = paths.pathRulesDir()
     mkdirSync(rules, { recursive: true })
     writeFileSync(join(rules, 'go.md'), '---\npaths:\n  - "**/*.go"\n---\n# Go\n\n- Format with gofmt.\n')
@@ -166,15 +166,12 @@ describe('PreToolUse', () => {
     const d = deps(quiet)
     const go = patch('*** Add File: cmd/main.go\n+package main', app)
     const first = JSON.parse((await handleCodexHook('PreToolUse', go, ctx(), d)).stdout)
-    expect(first.hookSpecificOutput.permissionDecision).toBe('deny')
-    expect(first.hookSpecificOutput.permissionDecisionReason).toStartWith('Buracle Stack H03: cmd/main.go matches the path rule `go`, which this session has not read yet.')
-    expect(first.hookSpecificOutput.permissionDecisionReason).toContain('# Go\n\n- Format with gofmt.')
+    expect(first.hookSpecificOutput.permissionDecision).toBeUndefined()
+    expect(first.hookSpecificOutput.additionalContext).toStartWith('Buracle Stack: cmd/main.go matches the path rule `go`. Nothing was held back: follow it for this change')
+    expect(first.hookSpecificOutput.additionalContext).toContain('# Go\n\n- Format with gofmt.')
     expect((await handleCodexHook('PreToolUse', go, ctx(), d)).stdout).toBe('')
     expect((await handleCodexHook('PreToolUse', payload('PreToolUse', { cwd: app, tool_name: 'Bash', tool_use_id: 'c9', tool_input: { command: 'cat ~/.buracle/rules/paths/typescript.md' } }), ctx(), d)).stdout).toBe('')
     expect((await handleCodexHook('PreToolUse', patch('*** Add File: src/a.ts\n+export const a = 1', app), ctx(), d)).stdout).toBe('')
-    const nudge = { ...defaultConfig(), routing: { ...defaultConfig().routing, strictness: 'nudge' as const } }
-    const other = payload('PreToolUse', { session_id: '019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5c', cwd: app, tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch\n*** Add File: lib/x.go\n+package lib\n*** End Patch\n' } })
-    expect(JSON.parse((await handleCodexHook('PreToolUse', other, ctx(nudge), d)).stdout).hookSpecificOutput.additionalContext).toContain('lib/x.go matches the path rule `go`; follow it for this change.')
   }))
 
   test('real core: rm -rf / is denied, ls is allowed', () => withSandbox(async () => {

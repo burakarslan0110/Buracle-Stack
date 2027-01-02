@@ -1,7 +1,6 @@
 import { readOnlyStartNotice } from '../../../core/plan/plan-mode'
-import type { RoutingPolicy } from '../../../core/policy/routing'
-import type { CompiledTriggers, PromptRoute } from '../../../core/policy/skill-router'
-import { mergeDomain, ROUTE_CAPS, routeText } from '../../../core/policy/skill-router'
+import type { PromptRoute, SkillIndex } from '../../../core/policy/skill-router'
+import { ROUTE_CAPS, routeText } from '../../../core/policy/skill-router'
 
 export interface PendingPrompt {
   id: string
@@ -54,33 +53,27 @@ export function inboxUpdate(queue: PendingPrompt[], type: string, id: string, de
   else if (type === 'session.inbox.delivery.changed' && (delivery === 'steer' || delivery === 'queue')) p.delivery = delivery
 }
 
-export function mergeRoutes(routes: readonly PromptRoute[], compiled: CompiledTriggers): PromptRoute | undefined {
+export function mergeRoutes(routes: readonly PromptRoute[], index: SkillIndex): PromptRoute | undefined {
   const [first] = routes
   if (first === undefined || routes.length === 1) return first
-  const explicit = (id: string): boolean => compiled.skills.some(s => s.id === id && s.explicit)
+  const explicit = (id: string): boolean => index.skills.some(s => s.id === id && s.explicit)
   const union = (ids: readonly string[]): string[] => [...new Set(ids)]
   const invoked = union(routes.flatMap(r => r.invoked))
   const asks = union(routes.flatMap(r => r.load)).filter(id => !invoked.includes(id))
   const load = asks.slice(0, ROUTE_CAPS.load)
   const candidates = [...invoked, ...load].some(explicit) ? [] : union([...asks.slice(ROUTE_CAPS.load), ...routes.flatMap(r => r.candidates)])
     .filter(id => !explicit(id) && !invoked.includes(id) && !load.includes(id)).slice(0, ROUTE_CAPS.candidates)
-  const categories = union(routes.flatMap(r => r.categories)).slice(0, ROUTE_CAPS.categories)
-  const merged: PromptRoute = { invoked, load, candidates, categories }
-  const libs = union(routes.flatMap(r => r.libs ?? []))
-  if (libs.length > 0 && categories.some(id => compiled.categories.some(c => c.id === id && c.deps !== undefined))) merged.libs = libs.slice(0, 3)
-  const domain = mergeDomain(routes)
-  if (domain !== undefined) merged.domain = domain
-  return merged
+  return { invoked, load, candidates }
 }
 
-export function deliveredPrompts(taken: readonly PendingPrompt[], compiled: CompiledTriggers, policy: RoutingPolicy, readOnly = false): { route?: PromptRoute, parts: string[], text?: string } {
+export function deliveredPrompts(taken: readonly PendingPrompt[], index: SkillIndex, readOnly = false): { route?: PromptRoute, parts: string[], text?: string } {
   const [only] = taken
   const routes = taken.flatMap(p => (p.route !== undefined ? [p.route] : []))
-  const route = mergeRoutes(routes, compiled)
+  const route = mergeRoutes(routes, index)
   let text = only?.text
   if (taken.length > 1) {
     const attach = [...new Set(taken.flatMap(p => p.attach))]
-    text = route !== undefined ? routeText({ ...route, load: [...attach, ...route.load] }, 'opencode', policy, { triggers: compiled, attached: attach }) : undefined
+    text = route !== undefined ? routeText({ ...route, load: [...attach, ...route.load] }, 'opencode', { index, attached: attach }) : undefined
   }
   const parts: string[] = []
   const planMode = readOnly ? taken.flatMap(p => p.workflows ?? []).map(w => readOnlyStartNotice(w, 'opencode')).find(n => n !== undefined) : undefined

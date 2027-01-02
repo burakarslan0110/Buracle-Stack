@@ -25,7 +25,7 @@ buracle update
 
 Güncelleme Buracle Stack'i ya da bir skill kaynağını değiştirdiyse yeniden derleyip kurar ve sürümü değişen her MCP sunucusu için el sıkışmasını yeniden çalıştırır. Bu kurulum başarısız olursa hook'lar eski çalışma kopyasıyla devam eder, checkout da önceki commit'ine döner. Kontrolü başarısız olan parça "kontrol edilemedi" olarak raporlanır ve güncel sayılmaz.
 
-`update.minReleaseAgeDays`, o kadar günden genç npm ve PyPI sürümlerini bekletir. Varsayılan değer 0'dır, yani yeni sürümler hemen kullanılır.
+`update.minReleaseAgeDays`, o kadar günden genç npm ve PyPI sürümlerini bekletir. Varsayılan değer 3'tür, çünkü ele geçirilmiş bir sürüm genellikle birkaç gün içinde fark edilip kaldırılır. 0, yeni sürümleri hemen kullanır.
 
 ## Sağlık kontrolleri
 

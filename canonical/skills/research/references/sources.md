@@ -53,17 +53,17 @@
 
 A claim backed only by levels 4-5 gets low confidence and says so.
 
-## 3. Fallbacks (say which one you used in the note's header)
+## 3. Alternatives
 
-| Down or unhelpful | Fallback |
+| Missing or unhelpful | Works too |
 |---|---|
 | buracle-memory | `buracle mem search "<query>"`, then `buracle mem get <id>` |
 | context7 | web-fetch the official docs site; then web-search for "<library> <version> docs <topic>" |
-| web-search | web-fetch `fetch_url` on a search results page (`https://html.duckduckgo.com/html/?q=<query>`); the harness's built-in web search only while web-search and web-fetch are both down (Codex has none under `enforce`) |
-| web-fetch | web-search's `fetchWebContent`; the harness's built-in fetch only while web-fetch is down |
+| web-search | the harness's built-in web search, or web-fetch `fetch_url` on a search results page (`https://html.duckduckgo.com/html/?q=<query>`) |
+| web-fetch | the harness's built-in fetch, or web-search's `fetchWebContent` |
 | grep | web-search for the code pattern plus "site:github.com", then fetch the raw files |
 
-Never loop on a failing tool: one retry with a simpler call, then fall back.
+Never loop on a failing tool: try a simpler call, then another tool.
 
 ## 4. Freshness checks
 

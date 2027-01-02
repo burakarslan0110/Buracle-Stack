@@ -17,9 +17,9 @@ import type { MemoryBridge } from './memory-bridge'
 const HARNESS = 'opencode' as const
 
 /** The adapter context of the bundled plugin: the canonical data baked into it and the runtime snapshot's config. */
-export function adapterContext(baked: Pick<BakedData, 'routing' | 'notices'>, snap: RuntimeSnapshot): AdapterContext {
+export function adapterContext(baked: Pick<BakedData, 'notices'>, snap: RuntimeSnapshot): AdapterContext {
   const repoRoot = snap.resolved?.repoRoot
-  const canonical = { routing: baked.routing, notices: baked.notices ?? [] } as unknown as CanonicalBundle
+  const canonical = { notices: baked.notices ?? [] } as unknown as CanonicalBundle
   return { repoRoot: typeof repoRoot === 'string' ? repoRoot : '', config: snap.config, canonical, paths, buracleBin: paths.shimPath() }
 }
 

@@ -36,7 +36,7 @@ function ompEnv(sb: Sandbox): Record<string, string> {
     XDG_STATE_HOME: join(sb.home, '.local', 'state'), XDG_CACHE_HOME: join(sb.home, '.cache'),
     BURACLE_HOME: sb.buracleHome,
     TERM: 'dumb', NO_COLOR: '1', OMP_SKIP_SETUP: '1', PI_NO_TITLE: '1',
-    OMP_MCP_STARTUP_TIMEOUT_MS: '0', BURACLE_NO_NOTICES: '1',
+    OMP_MCP_STARTUP_TIMEOUT_MS: '0', BURACLE_NO_NOTICES: '1', BURACLE_NO_AUTOSTART: '1',
   }
 }
 
@@ -233,7 +233,7 @@ smoke('omp smoke (real binary, sandboxed)', () => {
       for (const id of ['c2', 'c5', 'c6', 'c7']) expect(frames.find(f => f.type === 'prompt_result' && f.id === id)).toMatchObject({ agentInvoked: false, status: 'completed' })
       const state = frames.find(f => f.id === 'c3' && f.type === 'response')?.data
       const system = JSON.stringify(state?.systemPrompt ?? '')
-      for (const heading of ['# Core working rules', '# Tool routing (strict)', '# Memory']) expect(system).toContain(heading)
+      for (const heading of ['# Core working rules', '# Tools', '# Memory']) expect(system).toContain(heading)
       expect(JSON.stringify(state ?? {})).toContain('mcp__buracle_memory_memory_search')
       const sid = state?.sessionId
       expect(sid).toMatch(/^[0-9a-f-]{36}$/)

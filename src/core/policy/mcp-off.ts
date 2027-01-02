@@ -131,7 +131,7 @@ export function offEverywhere(catalog: { servers: Readonly<Record<string, { harn
   })
 }
 
-/** The health with every server in `off` marked `off`: routing then treats it as unavailable, for good. */
+/** The health with every server in `off` marked `off`: the capability card then leaves it out. */
 export function withOffServers(health: McpHealth, off: readonly string[]): McpHealth {
   if (off.length === 0) return health
   const out: McpHealth = { ...health }

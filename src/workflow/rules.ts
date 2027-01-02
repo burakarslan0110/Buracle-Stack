@@ -49,22 +49,14 @@ function readYaml(path: string): unknown {
 
 export function loadRoutingData(rulesRoot: string): RoutingData | undefined {
   const sibling = resolve(rulesRoot, '..')
-  const dir = existsSync(join(sibling, 'mcp.yaml')) && existsSync(join(sibling, 'routing.yaml')) ? sibling : canonicalDir()
-  const mcp = readYaml(join(dir, 'mcp.yaml')) as { servers?: Record<string, unknown> } | undefined
+  const dir = existsSync(join(sibling, 'mcp.yaml')) ? sibling : canonicalDir()
+  const mcp = readYaml(join(dir, 'mcp.yaml')) as { servers?: Record<string, { routing?: unknown } | null> } | undefined
   const tools = readYaml(join(dir, 'tools.yaml')) as { tools?: Array<{ name?: unknown }> } | undefined
-  const routing = readYaml(join(dir, 'routing.yaml')) as { categories?: Array<{ prefer?: unknown[], fallback?: unknown[] }> } | undefined
-  if (mcp?.servers === undefined || routing?.categories === undefined) return undefined
-  const routed = new Set<string>()
-  for (const c of routing.categories) {
-    for (const e of [...(c.prefer ?? []), ...(c.fallback ?? [])]) {
-      const m = typeof e === 'string' ? /^mcp:([^/\s]+)/.exec(e) : null
-      if (m?.[1] !== undefined) routed.add(m[1])
-    }
-  }
+  if (mcp?.servers === undefined) return undefined
   return {
     servers: new Set(Object.keys(mcp.servers)),
     tools: new Set((tools?.tools ?? []).map(t => t.name).filter((n): n is string => typeof n === 'string')),
-    routed,
+    routed: new Set(Object.entries(mcp.servers).filter(([, s]) => Array.isArray(s?.routing) && s.routing.length > 0).map(([id]) => id)),
   }
 }
 
@@ -80,7 +72,7 @@ export function checkRoutingTable(file: string, text: string, data: RoutingData)
   const named = new Set<string>()
   for (let i = 0; i < lines.length; i++) {
     const head = tableCells(lines[i] ?? '').map(c => c.toLowerCase())
-    if (!(head[0] === 'need' && head[1] === 'use first')) continue
+    if (!(head[0] === 'need' && head[1] === 'works well')) continue
     found = true
     for (let j = i + 2; j < lines.length && (lines[j] ?? '').trim().startsWith('|'); j++) {
       for (const cell of tableCells(lines[j] ?? '').slice(1)) {
@@ -90,7 +82,7 @@ export function checkRoutingTable(file: string, text: string, data: RoutingData)
           if (named.has(tok)) continue
           named.add(tok)
           if (!data.servers.has(tok) && !data.tools.has(tok)) {
-            out.push({ level: 'error', code: 'routing-unknown', file, line: j + 1, message: `\`${tok}\` in the routing table is neither an MCP server of canonical/mcp.yaml nor a tool of canonical/tools.yaml` })
+            out.push({ level: 'error', code: 'routing-unknown', file, line: j + 1, message: `\`${tok}\` in the tool table is neither an MCP server of canonical/mcp.yaml nor a tool of canonical/tools.yaml` })
           }
         }
       }
@@ -98,7 +90,7 @@ export function checkRoutingTable(file: string, text: string, data: RoutingData)
   }
   if (!found) return []
   for (const id of [...data.routed].sort()) {
-    if (!named.has(id)) out.push({ level: 'error', code: 'routing-missing', file, message: `canonical/routing.yaml routes to the MCP server \`${id}\`, but the routing table never names it` })
+    if (!named.has(id)) out.push({ level: 'error', code: 'routing-missing', file, message: `canonical/mcp.yaml ships the MCP server \`${id}\` for a need, but the tool table never names it` })
   }
   return out
 }
@@ -174,7 +166,7 @@ export function lintRulesDir(root: string, displayRoot: string): { findings: Lin
       out.push(...checkHarnessBlocks(file, scan, false, where))
       out.push(...checkBuracleMentions(file, scan))
       out.push(...checkLinks(file, abs, scan, { noRelative }))
-      if (scope === 'always' && /^\|\s*Need\s*\|\s*Use first\s*\|/im.test(text)) {
+      if (scope === 'always' && /^\|\s*Need\s*\|\s*Works well\s*\|/im.test(text)) {
         routingData ??= loadRoutingData(root) ?? null
         if (routingData !== null) out.push(...checkRoutingTable(file, text, routingData))
       }

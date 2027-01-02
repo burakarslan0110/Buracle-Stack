@@ -46,11 +46,11 @@ describe('buracle config', () => {
       expect(await configRun(['get', 'plan.stopGuard'], io)).toBe(0)
       expect(io.out()).toBe('true\n')
       const s = memoryIO()
-      expect(await configRun(['get', 'routing.strictness'], s)).toBe(0)
-      expect(s.out()).toBe('enforce\n')
+      expect(await configRun(['get', 'statusline.style'], s)).toBe(0)
+      expect(s.out()).toBe('buracle\n')
       const j = memoryIO()
-      expect(await configRun(['get', 'routing.strictness', '--json'], j)).toBe(0)
-      expect(j.out()).toBe('"enforce"\n')
+      expect(await configRun(['get', 'statusline.style', '--json'], j)).toBe(0)
+      expect(j.out()).toBe('"buracle"\n')
       const l = memoryIO()
       expect(await configRun(['get', 'checkers.languages'], l)).toBe(0)
       expect(JSON.parse(l.out())).toEqual(['python', 'typescript', 'javascript', 'go', 'shell', 'dotnet'])
@@ -63,7 +63,7 @@ describe('buracle config', () => {
       expect(u.out()).toBe('')
       const all = memoryIO()
       expect(await configRun(['get', '--json'], all)).toBe(0)
-      expect(JSON.parse(all.out())).toMatchObject({ version: 1, routing: { strictness: 'enforce' } })
+      expect(JSON.parse(all.out())).toMatchObject({ version: 1, statusline: { style: 'buracle' } })
     })
   }))
 
@@ -71,13 +71,13 @@ describe('buracle config', () => {
     const repo = makeRepo(root)
     mkdirSync(buracleHome, { recursive: true })
     const file = join(buracleHome, 'config.yaml')
-    writeFileSync(file, '# my settings\nrouting:\n  strictness: enforce   # strict by default\n')
+    writeFileSync(file, '# my settings\nstatusline:\n  style: buracle   # the wide one\n')
     await withDeps({ repoRoot: () => repo }, async () => {
       const io = memoryIO()
-      expect(await configRun(['set', 'routing.strictness', 'nudge'], io)).toBe(0)
-      expect(read(file)).toBe('# my settings\nrouting:\n  strictness: nudge   # strict by default\n')
-      const snap = JSON.parse(read(join(buracleHome, 'state/runtime-config.json'))) as { config: { routing: { strictness: string } } }
-      expect(snap.config.routing.strictness).toBe('nudge')
+      expect(await configRun(['set', 'statusline.style', 'compact'], io)).toBe(0)
+      expect(read(file)).toBe('# my settings\nstatusline:\n  style: compact   # the wide one\n')
+      const snap = JSON.parse(read(join(buracleHome, 'state/runtime-config.json'))) as { config: { statusline: { style: string } } }
+      expect(snap.config.statusline.style).toBe('compact')
 
       expect(await configRun(['set', 'harnesses.codex.enabled', 'false'], memoryIO())).toBe(0)
       const g = memoryIO()
@@ -85,24 +85,29 @@ describe('buracle config', () => {
       expect(g.out()).toBe('false\n')
 
       const bad = memoryIO()
-      expect(await configRun(['set', 'routing.strictness', 'loose'], bad)).toBe(1)
-      expect(bad.err()).toContain('routing.strictness: expected one of enforce | nudge | off')
+      expect(await configRun(['set', 'statusline.style', 'loose'], bad)).toBe(1)
+      expect(bad.err()).toContain('statusline.style: expected one of buracle | full | compact')
+      for (const key of ['routing.strictness', 'plan.size']) {
+        const gone = memoryIO()
+        expect(await configRun(['set', key, 'off'], gone)).toBe(1)
+        expect(gone.err()).toContain(`unknown key: ${key}`)
+      }
       const cross = memoryIO()
       expect(await configRun(['set', 'context.warnPct', '99'], cross)).toBe(1)
       expect(cross.err()).toContain('unknown key: context.warnPct')
       const unknown = memoryIO()
       expect(await configRun(['set', 'nope.missing', '1'], unknown)).toBe(1)
-      expect(read(file)).toContain('strictness: nudge')
+      expect(read(file)).toContain('style: compact')
 
       expect(await configRun(['set', 'repo', '2026'], memoryIO())).toBe(0)
       const w = memoryIO()
       await configRun(['get', 'repo', '--json'], w)
       expect(w.out()).toBe('"2026"\n')
 
-      expect(await configRun(['unset', 'routing.strictness'], memoryIO())).toBe(0)
+      expect(await configRun(['unset', 'statusline.style'], memoryIO())).toBe(0)
       const d = memoryIO()
-      await configRun(['get', 'routing.strictness'], d)
-      expect(d.out()).toBe('enforce\n')
+      await configRun(['get', 'statusline.style'], d)
+      expect(d.out()).toBe('buracle\n')
 
       const p = memoryIO()
       expect(await configRun(['path'], p)).toBe(0)
@@ -121,7 +126,7 @@ describe('buracle config', () => {
       const j = memoryIO()
       expect(await configRun(['set', 'permissions.enforce', 'false', '--json'], j)).toBe(0)
       expect(JSON.parse(j.out())).toMatchObject({ ok: true, key: 'permissions.enforce', value: false, changed: true, sync: true, hint })
-      for (const [key, value] of [['harnesses.omp.enabled', 'false'], ['routing.strictness', 'nudge'], ['agents.teams', 'false'], ['mcp.off.codex', '[web-fetch]']] as const) {
+      for (const [key, value] of [['harnesses.omp.enabled', 'false'], ['agents.teams', 'false'], ['mcp.off.codex', '[web-fetch]']] as const) {
         const io = memoryIO()
         expect(await configRun(['set', key, value], io)).toBe(0)
         expect(io.out()).toContain(hint)
@@ -129,7 +134,7 @@ describe('buracle config', () => {
       const same = memoryIO()
       expect(await configRun(['set', 'permissions.bypass', 'false'], same)).toBe(0)
       expect(same.out()).toBe('permissions.bypass is already false\n')
-      for (const [key, value] of [['statusline.emoji', 'false'], ['routing.reminders', 'false'], ['mcp.shared', 'false']] as const) {
+      for (const [key, value] of [['statusline.emoji', 'false'], ['mcp.shared', 'false']] as const) {
         const io = memoryIO()
         expect(await configRun(['set', key, value], io)).toBe(0)
         expect(io.out()).not.toContain('buracle install')

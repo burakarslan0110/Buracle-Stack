@@ -33,7 +33,7 @@ export interface ModStatusInfo {
   version: string
   claude?: string // the installed Claude Code version, when the version cache knows it
   sid: string; interactive: boolean
-  bypass: boolean; strictness: string; redact: boolean; band: boolean
+  bypass: boolean; redact: boolean; band: boolean
   commands: readonly string[]
   uiUrl?: string
 }
@@ -59,7 +59,7 @@ export function modStatusLines(i: ModStatusInfo): string[] {
     `Buracle Stack ${i.version} · Claude Code${i.claude !== undefined && i.claude !== '' ? ` ${i.claude}` : ''}`,
     `session: ${i.sid !== '' ? i.sid : '-'} · ${i.interactive ? 'interactive' : 'non-interactive'}`,
     `permissions: ${i.bypass ? "bypass (no approval prompts; Buracle Stack's guards and consent gate protect)" : 'the harness setting'}`,
-    `routing: ${i.strictness} · secret masking: ${i.redact ? 'on' : 'off'} · workflow band: ${i.band ? 'on' : 'off'}`,
+    `secret masking: ${i.redact ? 'on' : 'off'} · workflow band: ${i.band ? 'on' : 'off'}`,
     `commands: ${i.commands.map(c => `/${c}`).join(' ')}`,
   ]
   if (i.uiUrl !== undefined) lines.push(`memory UI: ${i.uiUrl}`)

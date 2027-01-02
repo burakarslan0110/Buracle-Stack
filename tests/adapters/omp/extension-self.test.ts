@@ -14,7 +14,7 @@ type Verdict = { block?: boolean, reason?: string } | undefined
 
 function setup(_sb: Sandbox, cwd: string): (toolName: string, input: Record<string, unknown>) => Promise<Verdict> {
   mkdirSync(cwd, { recursive: true })
-  const policy = { ...testDeps().deps.policy!, checkBash, checkWrite, routeTool: () => ({ action: 'allow' as const }) }
+  const policy = { ...testDeps().deps.policy!, checkBash, checkWrite }
   const t = testDeps({ policy, evalGuard: defaultDeps().evalGuard })
   const fp = fakePi({ thinking: 'high' })
   createBuracleExtension(testGenerated(), t.deps)(fp.pi)

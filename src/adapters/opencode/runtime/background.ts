@@ -45,7 +45,10 @@ export function backgroundEnd(metadata: unknown): string | undefined {
 }
 
 export function waitsInBackground(jobs: ReadonlyMap<string, BackgroundJob> | undefined, lastMessage: string | undefined, now: number): boolean {
-  if (jobs === undefined || jobs.size === 0) return false
-  const live = [...jobs.values()].filter(j => now - j.at >= 0 && now - j.at < BACKGROUND_MAX_AGE_MS)
-  return backgroundWait(lastMessage, live)
+  return backgroundWait(lastMessage, runningJobs(jobs, now))
+}
+
+/** The jobs the plugin saw start and not end. */
+export function runningJobs(jobs: ReadonlyMap<string, BackgroundJob> | undefined, now: number): BackgroundJob[] {
+  return [...(jobs?.values() ?? [])].filter(j => now - j.at >= 0 && now - j.at < BACKGROUND_MAX_AGE_MS)
 }

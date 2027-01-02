@@ -1,11 +1,13 @@
 import { HARNESS_LABEL } from '../../core/harness/index'
 import { existsSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
+import { parse as yamlParse } from 'yaml'
 import type { CommandIO } from '../router'
 import type { Harness } from '../../core/events'
 import { HARNESSES, isHarness } from '../../core/events'
 import { loadConfigSync, writeRuntimeConfig } from '../../engine/config'
-import { ensureDirSync } from '../../engine/fsx'
+import { removeRetiredConfig, setConfigValue } from '../../engine/config-edit'
+import { ensureDirSync, readTextSync } from '../../engine/fsx'
 import { clearRuntimeDriftCache } from '../../engine/hook-health'
 import * as paths from '../../engine/paths'
 import {
@@ -17,7 +19,7 @@ import { liveContext, loadBundle } from '../../engine/update/context'
 import { opsDeps } from '../../engine/update/deps'
 import { shimReferenceChecks } from '../../engine/update/doctor'
 import {
-  AGENTS_SKILLS_OWNER, applyWithRetry, bunPath, buracleHomeProblem, checkHome, CORE_OWNER, INSTALL_PHASES, keyPath, markBuracleHome, partitionEscapes, readInstallRecord,
+  installRecordFile, AGENTS_SKILLS_OWNER, applyWithRetry, bunPath, buracleHomeProblem, checkHome, CORE_OWNER, INSTALL_PHASES, keyPath, markBuracleHome, partitionEscapes, readInstallRecord, removeEmptySkillFolders,
   retargetShim, UNSETTLED_TXN, writeInstallRecord,
 } from '../../engine/update/install-core'
 import { discardRuntime, planRuntime, pruneRuntimes, readShim, runtimeDirOf, runtimeModeFromEnv, stageRuntime, type RuntimeMode, type RuntimePlan } from '../../engine/update/runtime'
@@ -72,7 +74,7 @@ directly (tests, debugging).
 
 Then it installs the toolchain (toolchain.autoInstall; false skips it): missing system tools through
 Homebrew (macOS, or Linux with Homebrew), and every MCP server package and language server
-at its newest release (update.minReleaseAgeDays, 0 by default, can wait days) into ~/.buracle/toolchain, staged
+at its newest release (update.minReleaseAgeDays, 3 by default, waits that many days) into ~/.buracle/toolchain, staged
 and swapped in. A system tool that is already installed keeps its version: the tools check of
 \`buracle update\` names the ones with a newer release in the result and in the updates cache the
 menu counts (\`buracle update tools\` upgrades them). Then composes:
@@ -91,7 +93,9 @@ reported as conflicts; items you deleted stay deleted (reported). A Codex older
 than the oldest version Buracle Stack supports is left as it is, also under BURACLE_FORCE=1
 (it could not load the config Buracle Stack writes); the next steps name its update (exit 2).
 
-In a terminal it applies at once, without a confirmation question, and shows each step while it
+The first install asks in a terminal whether the agents may work without approval prompts
+(permissions.bypass) and saves the answer in config.yaml; with --yes the default (on) applies and
+the next steps name the setting. Otherwise it applies at once in a terminal, without a confirmation question, and shows each step while it
 runs: the generated files, the toolchain, the plan, the runtime check, each transaction and the
 memory. Without a terminal it writes nothing unless --yes is given.
 
@@ -301,6 +305,19 @@ function transactionGroups(composed: ComposeResult, plans: readonly Plan[]): Arr
   return [{ key: 'core', plans: core }, ...groups]
 }
 
+export const BYPASS_QUESTION = 'Let every agent work without approval prompts (permissions.bypass)? Buracle Stack\'s guards check each tool call either way; no keeps each agent\'s own prompts.'
+export const BYPASS_STEP = 'Every agent now works without approval prompts. To keep their own prompts: `buracle config set permissions.bypass false`, then `buracle install`.'
+
+/** The first install on this machine, with the no-approval mode on only because it is the default. */
+function bypassUndecided(live: ReturnType<typeof liveContext>): boolean {
+  if (!live.config.permissions.bypass) return false
+  // Any one of these is an earlier install, so a lost ledger does not make this the first one.
+  if ([paths.ownedLedgerFile(), installRecordFile(), paths.shimPath()].some(f => existsSync(f))) return false
+  const own = readTextSync(paths.userConfigFile())
+  if (!own.ok) return true
+  try { return (yamlParse(own.value) as { permissions?: { bypass?: unknown } } | null)?.permissions?.bypass === undefined } catch { return false }
+}
+
 export async function runInstallFlow(opts: InstallFlowOptions, io: CommandIO): Promise<InstallFlowResult> {
   const result = emptyResult(opts.dryRun)
   const steps = opts.silent === true || opts.json ? NO_STEPS : opts.progress ?? NO_STEPS
@@ -327,6 +344,13 @@ export async function runInstallFlow(opts: InstallFlowOptions, io: CommandIO): P
   let live = liveContext(repoRoot, { force: opts.force === true })
   for (const e of live.loaded.errors) result.warnings.push(`config: ${e}`)
   for (const w of live.loaded.warnings) result.warnings.push(`config: ${w}`)
+  if (!opts.dryRun && !opts.coreOnly && bypassUndecided(live)) {
+    if (opts.ask !== undefined) {
+      const r = await setConfigValue('permissions.bypass', await opts.ask(BYPASS_QUESTION))
+      if (!r.ok) return fail(`permissions.bypass was not saved: ${r.error}`)
+      live = liveContext(repoRoot, { force: opts.force === true })
+    } else if (opts.yes) result.steps.push(BYPASS_STEP)
+  }
   const runtimeMode = runtimeModeFromEnv()
   let runtimePlan: RuntimePlan | undefined
   if (runtimeMode === 'frozen') {
@@ -562,6 +586,14 @@ export async function runInstallFlow(opts: InstallFlowOptions, io: CommandIO): P
   }
 
   verbose(io, opts, 'record')
+  if (!failed.has('core')) {
+    try {
+      const gone = removeRetiredConfig()
+      if (gone.length > 0) log('info', `config.yaml: removed the settings this version no longer has (${gone.join(', ')})`)
+    } catch (e) {
+      result.warnings.push(`config.yaml: ${errText(e)}`)
+    }
+  }
   const after = loadConfigSync({ repoRoot })
   try {
     await writeRuntimeConfig(after)
@@ -573,6 +605,8 @@ export async function runInstallFlow(opts: InstallFlowOptions, io: CommandIO): P
   const notRecorded = new Set([...composed.errors.map(e => e.source), ...failed])
   if (failed.has('core')) { notRecorded.add('core'); notRecorded.add(AGENTS_SKILLS_OWNER) }
   for (const p of composed.plans) if (!notRecorded.has(p.key)) record.plans[p.key] = { keys: p.keys }
+  const skillsPlan = composed.plans.find(p => p.key === AGENTS_SKILLS_OWNER)
+  if (skillsPlan !== undefined && !notRecorded.has(AGENTS_SKILLS_OWNER)) removeEmptySkillFolders(skillsPlan.plan)
   try { writeInstallRecord(record) } catch (e) { result.warnings.push(`install record: ${errText(e)}`) }
   let ledger: Awaited<ReturnType<typeof readLedger>> = {}
   try {

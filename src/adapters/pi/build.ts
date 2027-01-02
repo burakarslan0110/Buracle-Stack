@@ -53,7 +53,7 @@ function readme(canonical: CanonicalBundle): string {
     '',
     "Buracle Stack's files for Pi. `buracle build` **generates** this directory from `canonical/` and `src/adapters/pi/`; do not edit it by hand.",
     '',
-    `- \`${EXTENSION_PATH}\`: the extension, one file (src/core plus the Pi runtime). \`buracle install pi\` copies it to \`<agent dir>/${EXTENSION_PATH}\`. It runs the tool guards, consent, routing, the stop guard, prompt routing, the session context and the memory capture through the shared hook pipeline.`,
+    `- \`${EXTENSION_PATH}\`: the extension, one file (src/core plus the Pi runtime). \`buracle install pi\` copies it to \`<agent dir>/${EXTENSION_PATH}\`. It runs the tool guards, consent, the stop guard, the skill a prompt asks for, the session context and the memory capture through the shared hook pipeline.`,
     `- \`mcp.json\`: the MCP servers \`buracle install pi\` merges into Pi's own \`mcp.json\`: ${servers}.`,
     '',
     `Needs Pi ${PI_MIN_VERSION} or newer. Skills are not in this folder: Pi reads \`~/.agents/skills\` itself. \`buracle doctor pi\` checks the version, the extension and the MCP entries.`,

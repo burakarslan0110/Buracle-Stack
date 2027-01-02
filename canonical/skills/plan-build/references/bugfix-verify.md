@@ -28,7 +28,7 @@ Record each item as a row in `## Evidence`.
 
 ## BV3. Quality checks
 
-The full checks of Task 3 stand while `buracle plan budget` prints `Tree: unchanged since the full-check run` (Task 3 records its run with `buracle plan budget --full-check`). Otherwise run them once, recorded in `## Evidence` and counted with `buracle plan budget --full-check`. Add the diff hygiene checks of [verify.md](verify.md) V2.
+The full checks of Task 3 stand while `buracle plan status` prints `Tree: unchanged since the full-check run` (Task 3 records its run with `buracle plan full-check`). Otherwise run them once, recorded in `## Evidence` and with `buracle plan full-check`. Add the diff hygiene checks of [verify.md](verify.md) V2.
 
 ## BV4. Review triage
 
@@ -48,11 +48,11 @@ This step is mandatory. A passing unit test alone does not verify a bugfix.
 
 ## BV6. Final run
 
-As [verify.md](verify.md) V6: when `buracle plan budget` says the tree changed after the last full-check run (a review fix, a requested change), run the full checks once on the final tree and re-run BV5; otherwise the BV3 rows stand.
+As [verify.md](verify.md) V6: when `buracle plan status` says the tree changed after the last full-check run (a review fix, a requested change), run the full checks once on the final tree and re-run BV5; otherwise the BV3 rows stand.
 
 ## BV7. Decide
 
-All green: the user's code notes and the result review of [verify.md](verify.md) V7 (the plan, the RED proof, the fix and the symptom re-run), then BV8; a fix a note asks for re-runs BV5. Otherwise as in [verify.md](verify.md) V7: a fix round while the budget has one left, else hand back with the gaps.
+All green: the user's code notes and the result review of [verify.md](verify.md) V7 (the plan, the RED proof, the fix and the symptom re-run), then BV8; a fix a note asks for re-runs BV5. Otherwise as in [verify.md](verify.md) V7: fix tasks for what you can close, and a question for what only the user can decide.
 
 ## BV8. Worktree merge
 
@@ -62,7 +62,7 @@ Worktree runs only: [verify.md](verify.md) V8, with its post-merge check (on a m
 
 1. Write `## Unverified` (or "none").
 2. `buracle plan verify`
-3. Memory: when the root cause was non-obvious, write one `gotcha` memory with `memory_write`: the symptom, the root cause at `file:line`, the fix, and the test that guards it. Run `memory_search` first and update instead of duplicating.
+3. Memory: the session is captured on its own. Write one `gotcha` by hand (after a `memory_search`) only when a non-obvious root cause would be lost otherwise: the symptom, the root cause at `file:line`, the fix, and the test that guards it.
 4. Notification and final report as in SKILL.md, *Done means*, with three extra lines:
 
 ```text

@@ -4,7 +4,7 @@ description: Buracle Stack hook'larının neleri reddettiği, neleri önce sana 
 order: 6
 ---
 
-Buracle Stack her harness'ı onay penceresi açmadan çalışacak şekilde ayarlar (`permissions.bypass`) ve korumayı her araç çağrısından önce çalışan hook'lara bırakır. Bir ret mesajı `Buracle Stack H<nn>:` ile başlar, buradaki numara çağrıyı reddeden hook'u gösterir.
+Buracle Stack her harness'ı onay penceresi açmadan çalışacak şekilde ayarlayabilir (`permissions.bypass`), korumayı da her araç çağrısından önce çalışan hook'lar yapar. İlk kurulum bunu terminalde sana sorar. `--yes` ile ya da terminal olmadan ayar açık gelir. Bir ret mesajı `Buracle Stack H<nn>:` ile başlar, buradaki numara çağrıyı reddeden hook'u gösterir.
 
 ## Reddedilen komutlar
 
@@ -32,14 +32,14 @@ Yazma koruması (H02) şu yerlere yazmayı reddeder:
 Ajan Buracle Stack'i kapatamaz. Shell koruması, ajan çalıştırdığında şu komutları reddeder:
 
 - `buracle uninstall`
-- korumalar, izinler, harness'lar, yönlendirme, durdurma koruması ve onay, inceleme, doğrulama anahtarları için `buracle config set` ya da `unset`
+- korumalar, izinler, harness'lar, durdurma koruması ve onay, inceleme, doğrulama anahtarları için `buracle config set` ya da `unset`
 - Buracle Stack'in harness eklentisini kaldıran ya da devre dışı bırakan bir komut
 
 Bunları kendin çalıştır: bir terminalde ya da harness içinde `! <command>` olarak.
 
 ## Önce sorulanlar
 
-Geri alması zor komutlar ve en büyük çalışma bütçesinin seçimi senin yanıtını bekler (H20):
+Geri alması zor komutlar senin yanıtını bekler (H20):
 
 | Tür | Örnekler |
 |---|---|
@@ -52,13 +52,12 @@ Geri alması zor komutlar ve en büyük çalışma bütçesinin seçimi senin ya
 | Bu bilgisayarın dışına yayımlamak | `npm publish`, `cargo publish`, `gh release create`, `gh pr merge`, `docker push` |
 | Veri tabanı verisini silmek | `dropdb`, `prisma migrate reset`, `rails db:drop`, bir SQL istemcisinde `DROP TABLE` |
 | Bir klasör ağacını silmek | `node_modules` ya da `dist` gibi bir derleme veya önbellek klasörü olmayan bir klasör üzerinde `rm -r` |
-| En büyük çalışma boyutunu seçmek | `buracle plan set size large`, `buracle config set plan.size large` |
 
 Harness'ın bir penceresi varsa komut orada bekler. Claude Code'da Allow once, Allow for this session ya da Refuse seçeneklerinden birini seçersin. Codex yerleşik onay istemini gösterir. OpenCode TUI içinde bir pencere açar, Oh My Pi ve Pi ise bir seçim penceresi gösterir.
 
 Qwen Code ve AGY CLI'da, ayrıca `codex exec` gibi penceresi olmayan oturumlarda ret mesajı ajana sana sormasını söyler. Komuta izin vermek için "evet", "tamam", "yes", "ok" ya da "go ahead" diye yanıt ver. Her durum [harness sınırlarında](harnesses.md#harness-sınırları) listelenir.
 
-`BURACLE_ORCHESTRATED=worker` ile işaretlenmiş bir oturum hiçbir zaman pencere açmaz. Komut reddedilir ve ret mesajı işçiye isteği koordinatörüne göndermesini söyler. Ayrıntı için [orkestratörler ve birden çok terminal](workflows.md#orkestratörler-ve-birden-çok-terminal) bölümüne bak.
+Bir kulvar işçisi (kulvar özeti almış ya da `BURACLE_ORCHESTRATED=worker` ile işaretlenmiş bir oturum) hiçbir zaman pencere açmaz. Komut reddedilir ve ret mesajı işçiye isteği koordinatörüne göndermesini söyler. Ayrıntı için [orkestratörler ve birden çok terminal](workflows.md#orkestratörler-ve-birden-çok-terminal) bölümüne bak.
 
 ## Maskeleme
 

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { defaultConfig } from '../../src/core/config'
 import { loadConfig, loadConfigSync, refreshRuntimeConfigIfStale, runtimeConfigSnapshot, writeRuntimeConfig } from '../../src/engine/config'
 import * as paths from '../../src/engine/paths'
+import { removeRetiredConfig } from '../../src/engine/config-edit'
 import { withEnv, withSandbox } from '../helpers/sandbox'
 
 function writeUserConfig(buracleHome: string, text: string): void {
@@ -20,11 +21,11 @@ describe('loadConfig', () => {
   }))
 
   test('user overrides are deep-merged; lists are replaced', () => withSandbox(({ buracleHome }) => {
-    writeUserConfig(buracleHome, '# mine\nrouting:\n  strictness: nudge\ncheckers:\n  languages: [go]\nharnesses:\n  omp: { enabled: false }\nrepo: /src/buracle\n')
+    writeUserConfig(buracleHome, '# mine\nstatusline:\n  style: full\ncheckers:\n  languages: [go]\nharnesses:\n  omp: { enabled: false }\nrepo: /src/buracle\n')
     const r = loadConfigSync()
     expect(r.errors).toEqual([])
     expect(r.files.userExists).toBe(true)
-    expect(r.config.routing.strictness).toBe('nudge')
+    expect(r.config.statusline.style).toBe('full')
     expect(r.config.checkers.languages).toEqual(['go'])
     expect(r.config.checkers.enabled).toBe(true)
     expect(r.config.harnesses.omp.enabled).toBe(false)
@@ -33,28 +34,28 @@ describe('loadConfig', () => {
   }))
 
   test('invalid values are dropped one by one and reported', () => withSandbox(({ buracleHome }) => {
-    writeUserConfig(buracleHome, 'routing:\n  strictness: maximum\nstatusline:\n  style: compact\nunknownThing: 1\n')
+    writeUserConfig(buracleHome, 'plan:\n  modelSwitch: maximum\nstatusline:\n  style: compact\nunknownThing: 1\n')
     const r = loadConfigSync()
-    expect(r.config.routing.strictness).toBe('enforce')
+    expect(r.config.plan.modelSwitch).toBe('off')
     expect(r.config.statusline.style).toBe('compact')
     expect(r.errors.length).toBe(2)
     expect(r.errors.every(e => e.startsWith(join(buracleHome, 'config.yaml')))).toBe(true)
-    expect(r.errors.some(e => e.includes('routing.strictness'))).toBe(true)
+    expect(r.errors.some(e => e.includes('plan.modelSwitch'))).toBe(true)
     expect(r.errors.some(e => e.includes('unknownThing: unknown key'))).toBe(true)
   }))
 
   test('an unknown key says it is ignored and may have been renamed or removed', () => withSandbox(({ buracleHome }) => {
-    writeUserConfig(buracleHome, 'routng:\n  strictness: off\n')
+    writeUserConfig(buracleHome, 'statuslin:\n  style: compact\n')
     const r = loadConfigSync()
     expect(r.warnings).toEqual([])
-    expect(r.errors).toEqual([`${join(buracleHome, 'config.yaml')}: routng: unknown key (ignored; misspelled, renamed or removed? \`buracle config get\` prints the valid keys)`])
-    expect(r.config.routing.strictness).toBe('enforce')
+    expect(r.errors).toEqual([`${join(buracleHome, 'config.yaml')}: statuslin: unknown key (ignored; misspelled, renamed or removed? \`buracle config get\` prints the valid keys)`])
+    expect(r.config.statusline.style).toBe('buracle')
     expect(loadConfigSync().warnings).toEqual([])
   }))
 
   test('keys that became code constants still load from an old config.yaml: each is reported and ignored, the rest applies', () => withSandbox(({ buracleHome }) => {
     writeUserConfig(buracleHome, [
-      'routing:\n  strictness: nudge',
+      'statusline:\n  style: full',
       'context:\n  warnPct: 70\n  criticalPct: 90',
       'plan:\n  runaway:\n    perPlan: 3\n  worktreeDir: ~/trees',
       'checkers:\n  timeoutMs: 5000\n  languages: [go]',
@@ -66,19 +67,31 @@ describe('loadConfig', () => {
     const file = join(buracleHome, 'config.yaml')
     const ignored = (key: string) => `${file}: ${key}: unknown key (ignored; misspelled, renamed or removed? \`buracle config get\` prints the valid keys)`
     expect([...r.errors].sort()).toEqual(['context', 'plan.runaway', 'plan.worktreeDir', 'checkers.timeoutMs', 'memory.ui.port', 'workflow.foldAfterSec', 'index.minIntervalMin', 'index.maxChildren'].map(ignored).sort())
-    expect(r.config).toEqual({ ...defaultConfig(), routing: { ...defaultConfig().routing, strictness: 'nudge' }, checkers: { enabled: true, languages: ['go'] }, index: { exclude: ['vendor'] } })
+    expect(r.config).toEqual({ ...defaultConfig(), statusline: { ...defaultConfig().statusline, style: 'full' }, checkers: { enabled: true, languages: ['go'] }, index: { exclude: ['vendor'] } })
   }))
 
-  test('routing.skills, a removed key, still loads from an old config.yaml: reported and ignored, the rest of routing applies', () => withSandbox(({ buracleHome }) => {
-    writeUserConfig(buracleHome, 'routing:\n  strictness: nudge\n  skills: off\n')
-    const r = loadConfigSync()
-    expect(r.errors).toEqual([`${join(buracleHome, 'config.yaml')}: routing.skills: unknown key (ignored; misspelled, renamed or removed? \`buracle config get\` prints the valid keys)`])
-    expect(r.config).toEqual({ ...defaultConfig(), routing: { ...defaultConfig().routing, strictness: 'nudge' } })
-    expect('skills' in r.config.routing).toBe(false)
+  test('retired keys (`routing`, `plan.size`) load from an old config.yaml without an error or a warning, whatever they hold', () => withSandbox(({ buracleHome }) => {
+    for (const old of ['routing:\n  strictness: nudge\n  reminders: false\nplan:\n  size: large\n', 'routing:\n  strictness: nonsense\n  skills: off\nplan:\n  size: 7\n', 'routing: off\n']) {
+      writeUserConfig(buracleHome, `${old}checkers:\n  languages: [go]\n`)
+      const r = loadConfigSync()
+      expect({ old, errors: r.errors, warnings: r.warnings }).toEqual({ old, errors: [], warnings: [] })
+      expect(r.config).toEqual({ ...defaultConfig(), checkers: { enabled: true, languages: ['go'] } })
+    }
+  }))
+
+  test('removeRetiredConfig takes the retired keys out of config.yaml and keeps the rest with its comments', () => withSandbox(async ({ buracleHome }) => {
+    writeUserConfig(buracleHome, '# mine\nrouting:\n  strictness: nudge\nplan:\n  size: large # big\n  planApproval: false\n# checks\ncheckers:\n  languages: [go]\n')
+    expect(await removeRetiredConfig()).toEqual(['routing', 'plan.size'])
+    const text = readFileSync(join(buracleHome, 'config.yaml'), 'utf8')
+    expect(text).not.toMatch(/routing|size|strictness/)
+    expect(text).toContain('# checks')
+    expect(loadConfigSync().config.plan.planApproval).toBe(false)
+    expect(await removeRetiredConfig()).toEqual([])
+    expect(readFileSync(join(buracleHome, 'config.yaml'), 'utf8')).toBe(text)
   }))
 
   test('unparsable YAML is reported, never treated as empty overrides',() => withSandbox(({ buracleHome }) => {
-    writeUserConfig(buracleHome, 'routing: [unclosed\n')
+    writeUserConfig(buracleHome, 'statusline: [unclosed\n')
     const r = loadConfigSync()
     expect(r.config).toEqual(defaultConfig())
     expect(r.errors.length).toBe(1)
@@ -116,11 +129,11 @@ describe('runtime config snapshot', () => {
     mkdirSync(join(file, '..'), { recursive: true })
     const old = runtimeConfigSnapshot(defaultConfig())
     writeFileSync(file, JSON.stringify({ ...old, resolved: { ...old.resolved, claudeDir: join(root, 'cc'), vault: join(root, 'vault'), brain: '/stale/brain' } }))
-    writeFileSync(join(buracleHome, 'config.yaml'), 'routing:\n  strictness: nudge\n')
+    writeFileSync(join(buracleHome, 'config.yaml'), 'statusline:\n  style: full\n')
     utimesSync(file, new Date(), new Date(Date.now() - 10_000))
     expect(refreshRuntimeConfigIfStale()).toBe(true)
-    const snap = JSON.parse(readFileSync(file, 'utf8')) as { config: { routing: { strictness: string } }, resolved: Record<string, string> }
-    expect(snap.config.routing.strictness).toBe('nudge')
+    const snap = JSON.parse(readFileSync(file, 'utf8')) as { config: { statusline: { style: string } }, resolved: Record<string, string> }
+    expect(snap.config.statusline.style).toBe('full')
     expect(snap.resolved['claudeDir']).toBe(join(root, 'cc'))
     expect(snap.resolved['brain']).toBe(join(buracleHome, 'brain'))
     expect('vault' in snap.resolved).toBe(false)
@@ -136,13 +149,13 @@ describe('runtime config snapshot', () => {
 })
 
 describe('loadConfigSync reuses the runtime snapshot of its inputs', () => {
-  const USER = 'routing:\n  strictness: nudge\ncheckers:\n  languages: [go]\n'
+  const USER = 'statusline:\n  style: full\ncheckers:\n  languages: [go]\n'
   const snapshotFile = () => paths.runtimeConfigFile()
-  const readSnapshot = () => JSON.parse(readFileSync(snapshotFile(), 'utf8')) as { stamp?: string, config: { routing: { strictness: string } } }
-  // A snapshot says "off" while the files say otherwise only if the loader read the snapshot, not the files.
-  function plant(strictness: string): void {
+  const readSnapshot = () => JSON.parse(readFileSync(snapshotFile(), 'utf8')) as { stamp?: string, config: { statusline: { style: string } } }
+  // A snapshot says "compact" while the files say otherwise only if the loader read the snapshot, not the files.
+  function plant(style: string): void {
     const snap = readSnapshot()
-    snap.config.routing.strictness = strictness
+    snap.config.statusline.style = style
     writeFileSync(snapshotFile(), JSON.stringify(snap))
   }
 
@@ -153,30 +166,30 @@ describe('loadConfigSync reuses the runtime snapshot of its inputs', () => {
     await writeRuntimeConfig(parsed)
     expect(readSnapshot().stamp).toBe(parsed.stamp)
     expect(loadConfigSync()).toEqual(parsed)
-    plant('off')
-    expect(loadConfigSync().config.routing.strictness).toBe('off')
+    plant('compact')
+    expect(loadConfigSync().config.statusline.style).toBe('compact')
   }))
 
   test('an edited config.yaml, a removed one or another canonical file parse again instead of using the snapshot', () => withSandbox(async ({ buracleHome, root }) => {
     writeUserConfig(buracleHome, USER)
     await writeRuntimeConfig(loadConfigSync())
-    plant('off')
+    plant('compact')
     writeUserConfig(buracleHome, USER + 'harnesses:\n  omp: { enabled: false }\n')
     const edited = loadConfigSync()
-    expect(edited.config.routing.strictness).toBe('nudge')
+    expect(edited.config.statusline.style).toBe('full')
     expect(edited.config.harnesses.omp.enabled).toBe(false)
     rmSync(join(buracleHome, 'config.yaml'))
-    expect(loadConfigSync().config.routing.strictness).toBe('enforce')
+    expect(loadConfigSync().config.statusline.style).toBe('buracle')
     writeUserConfig(buracleHome, USER)
-    expect(loadConfigSync().config.routing.strictness).toBe('off')
+    expect(loadConfigSync().config.statusline.style).toBe('compact')
     const other = join(root, 'other-checkout')
     mkdirSync(join(other, 'canonical'), { recursive: true })
-    writeFileSync(join(other, 'canonical', 'buracle.yaml'), 'routing:\n  reminders: false\n')
-    expect(loadConfigSync({ repoRoot: other }).config.routing.reminders).toBe(false)
+    writeFileSync(join(other, 'canonical', 'buracle.yaml'), 'statusline:\n  emoji: false\n')
+    expect(loadConfigSync({ repoRoot: other }).config.statusline.emoji).toBe(false)
   }))
 
   test('problems are never hidden by a snapshot: a load with errors has no stamp and reports them every time', () => withSandbox(async ({ buracleHome }) => {
-    writeUserConfig(buracleHome, 'routing:\n  strictness: maximum\n')
+    writeUserConfig(buracleHome, 'statusline:\n  style: maximum\n')
     const first = loadConfigSync()
     expect(first.errors.length).toBe(1)
     expect(first.stamp).toBeUndefined()
@@ -188,14 +201,14 @@ describe('loadConfigSync reuses the runtime snapshot of its inputs', () => {
   test('explicit options, an unreadable snapshot and one of another version or with a stale stamp are ignored', () => withSandbox(async ({ buracleHome, root }) => {
     writeUserConfig(buracleHome, USER)
     await writeRuntimeConfig(loadConfigSync())
-    plant('off')
+    plant('compact')
     const elsewhere = join(root, 'elsewhere.yaml')
-    writeFileSync(elsewhere, 'routing:\n  strictness: enforce\n')
-    expect(loadConfigSync({ userConfigPath: elsewhere }).config.routing.strictness).toBe('enforce')
+    writeFileSync(elsewhere, 'statusline:\n  style: buracle\n')
+    expect(loadConfigSync({ userConfigPath: elsewhere }).config.statusline.style).toBe('buracle')
     const snap = JSON.parse(readFileSync(snapshotFile(), 'utf8')) as Record<string, unknown>
-    for (const bad of [{ ...snap, v: 2 }, { ...snap, stamp: 'f'.repeat(64) }, { ...snap, config: { routing: { strictness: 'maximum' } } }, 'not json', null]) {
+    for (const bad of [{ ...snap, v: 2 }, { ...snap, stamp: 'f'.repeat(64) }, { ...snap, config: { statusline: { style: 'maximum' } } }, 'not json', null]) {
       writeFileSync(snapshotFile(), typeof bad === 'string' ? bad : JSON.stringify(bad))
-      expect(loadConfigSync().config.routing.strictness).toBe('nudge')
+      expect(loadConfigSync().config.statusline.style).toBe('full')
     }
   }))
 
@@ -203,11 +216,11 @@ describe('loadConfigSync reuses the runtime snapshot of its inputs', () => {
     writeUserConfig(buracleHome, USER)
     await writeRuntimeConfig(loadConfigSync())
     const before = readSnapshot().stamp
-    writeUserConfig(buracleHome, 'routing:\n  strictness: enforce\n')
+    writeUserConfig(buracleHome, 'statusline:\n  style: buracle\n')
     utimesSync(snapshotFile(), new Date(), new Date(Date.now() - 10_000))
     expect(refreshRuntimeConfigIfStale()).toBe(true)
     const after = readSnapshot()
-    expect(after.config.routing.strictness).toBe('enforce')
+    expect(after.config.statusline.style).toBe('buracle')
     expect(after.stamp).not.toBe(before)
     expect(after.stamp).toBe(loadConfigSync().stamp)
   }))

@@ -4,11 +4,11 @@ import { configSchemaLeaves, defaultConfig, mergeConfig, mergeConfigLenient, run
 describe('the runtime snapshot', () => {
   test('a runtime snapshot of another version gives the defaults and says so; version 1 is merged', () => {
     const defaults = defaultConfig()
-    const other = runtimeSnapshotConfig({ v: 2, config: { routing: { strictness: 'off' } } }, defaults)
+    const other = runtimeSnapshotConfig({ v: 2, config: { statusline: { style: 'compact' } } }, defaults)
     expect(other.config).toEqual(defaults)
     expect(other.warnings).toEqual(['runtime-config.json has version 2, this Buracle Stack reads version 1: the defaults apply until `buracle install` writes it again'])
-    const ok = runtimeSnapshotConfig({ v: 1, config: { routing: { strictness: 'off' } } }, defaults)
-    expect(ok.config.routing.strictness).toBe('off')
+    const ok = runtimeSnapshotConfig({ v: 1, config: { statusline: { style: 'compact' } } }, defaults)
+    expect(ok.config.statusline.style).toBe('compact')
     expect(ok.warnings).toEqual([])
   })
 })
@@ -29,7 +29,8 @@ describe('defaultConfig', () => {
     expect('vault' in c).toBe(false)
     expect('context' in c).toBe(false)
     expect('runaway' in c.plan).toBe(false)
-    expect(c.routing.strictness).toBe('enforce')
+    expect('routing' in c).toBe(false)
+    expect('size' in c.plan).toBe(false)
     expect(c.skills.sources).toEqual([{ name: 'buracle', path: 'canonical/skills' }])
   })
 
@@ -89,7 +90,7 @@ describe('the mcp section', () => {
 describe('validateConfig', () => {
   test('reports dotted paths for every problem', () => {
     const bad = defaultConfig() as unknown as Record<string, any>
-    bad.routing.strictness = 'strict'
+    bad.statusline.style = 'strict'
     bad.update.minReleaseAgeDays = -1
     bad.memory.exclude = 1.5
     bad.harnesses.cursor = { enabled: true }
@@ -98,7 +99,7 @@ describe('validateConfig', () => {
     const r = validateConfig(bad)
     expect(r.ok).toBe(false)
     if (r.ok) return
-    expect(r.errors).toContain('routing.strictness: expected one of enforce | nudge | off, got string "strict"')
+    expect(r.errors).toContain('statusline.style: expected one of buracle | full | compact, got string "strict"')
     expect(r.errors).toContain('update.minReleaseAgeDays: must be >= 0, got -1')
     expect(r.errors).toContain('memory.exclude: expected array, got number 1.5')
     expect(validateConfig({ ...defaultConfig(), update: { minReleaseAgeDays: 1.5 } })).toEqual({ ok: false, errors: ['update.minReleaseAgeDays: expected integer, got number 1.5'] })
@@ -153,16 +154,16 @@ describe('validateConfig', () => {
 describe('mergeConfig', () => {
   test('deep merges mappings, replaces arrays and ignores null', () => {
     const merged = mergeConfig(defaultConfig(), {
-      routing: { strictness: 'nudge' },
+      statusline: { style: 'full' },
       checkers: { languages: ['go'] },
       memory: { ui: { autostart: false } },
       update: null,
       repo: '/src/buracle',
     })
-    expect(merged.routing.strictness).toBe('nudge')
+    expect(merged.statusline.style).toBe('full')
     expect(merged.checkers).toEqual({ enabled: true, languages: ['go'] })
     expect(merged.memory).toEqual({ ui: { autostart: false }, exclude: [], runners: { withTools: false } })
-    expect(merged.update).toEqual({ minReleaseAgeDays: 0 })
+    expect(merged.update).toEqual({ minReleaseAgeDays: 3 })
     expect(merged.repo).toBe('/src/buracle')
   })
 
@@ -175,21 +176,29 @@ describe('mergeConfig', () => {
     expect(override.checkers.languages).toEqual(['go'])
   })
 
+  test('keys an earlier version had are dropped without an error', () => {
+    const old = { routing: { strictness: 'nudge', reminders: false }, plan: { size: 'large', questions: false } }
+    const want = { ...defaultConfig(), plan: { ...defaultConfig().plan, questions: false } }
+    expect(mergeConfig(defaultConfig(), old)).toEqual(want)
+    expect(mergeConfigLenient(defaultConfig(), old)).toMatchObject({ config: want, errors: [] })
+    expect(old.plan.size).toBe('large')
+  })
+
   test('undefined and null overrides return the base', () => {
     expect(mergeConfig(defaultConfig(), undefined)).toEqual(defaultConfig())
     expect(mergeConfig(defaultConfig(), null)).toEqual(defaultConfig())
   })
 
   test('throws on invalid results and non-mappings', () => {
-    expect(() => mergeConfig(defaultConfig(), { routing: { strictness: 'loose' } })).toThrow(/routing\.strictness/)
-    expect(() => mergeConfig(defaultConfig(), { routng: {} })).toThrow(/routng: unknown key/)
+    expect(() => mergeConfig(defaultConfig(), { statusline: { style: 'loose' } })).toThrow(/statusline\.style/)
+    expect(() => mergeConfig(defaultConfig(), { statuslin: {} })).toThrow(/statuslin: unknown key/)
     expect(() => mergeConfig(defaultConfig(), 'oops')).toThrow(/expected a mapping/)
     expect(() => mergeConfig(defaultConfig(), [1])).toThrow(/expected a mapping/)
   })
 
   test('ignores prototype-polluting keys', () => {
-    const merged = mergeConfig(defaultConfig(), JSON.parse('{"__proto__": {"polluted": true}, "routing": {"strictness": "off"}}'))
-    expect(merged.routing.strictness).toBe('off')
+    const merged = mergeConfig(defaultConfig(), JSON.parse('{"__proto__": {"polluted": true}, "statusline": {"style": "compact"}}'))
+    expect(merged.statusline.style).toBe('compact')
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined()
   })
 })
@@ -197,18 +206,18 @@ describe('mergeConfig', () => {
 describe('mergeConfigLenient', () => {
   test('keeps valid values and drops invalid ones with errors', () => {
     const r = mergeConfigLenient(defaultConfig(), {
-      routing: { strictness: 'nope' },
+      plan: { modelSwitch: 'nope' },
       statusline: { style: 'compact', emoji: 'yes' },
       typo: 1,
       checkers: { languages: ['go', 7] },
     })
-    expect(r.config.routing.strictness).toBe('enforce')
+    expect(r.config.plan.modelSwitch).toBe('off')
     expect(r.config.statusline).toEqual({ style: 'compact', emoji: true })
     expect(r.config.checkers.languages).toEqual(defaultConfig().checkers.languages)
     expect((r.config as unknown as Record<string, unknown>)['typo']).toBeUndefined()
     expect(validateConfig(r.config).ok).toBe(true)
     expect(r.errors).toEqual(expect.arrayContaining([
-      expect.stringContaining('routing.strictness'),
+      expect.stringContaining('plan.modelSwitch'),
       expect.stringContaining('statusline.emoji'),
       'typo: unknown key',
       expect.stringContaining('checkers.languages[1]'),

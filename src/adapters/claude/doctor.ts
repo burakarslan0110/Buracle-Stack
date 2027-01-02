@@ -3,7 +3,6 @@ import { join, normalize } from 'node:path'
 import { catalogSkills } from '../../core/catalog'
 import type { BuracleConfig } from '../../core/config'
 import { isBuracleStatusCommand } from '../../core/status/agents'
-import { compileTriggers } from '../../core/policy/skill-router'
 import { describeIndexState, indexHealth, indexSettings, type IndexSettings } from '../../core/workspace'
 import { readJsonSafeSync } from '../../engine/fsx'
 import * as paths from '../../engine/paths'
@@ -359,13 +358,7 @@ export function routerFinding(ctx: AdapterContext): Finding {
   const check = 'router'
   let canonical: AdapterContext['canonical']
   try { canonical = ctx.canonical } catch (e) { return { level: 'warn', check, detail: `canonical/ could not be loaded: ${e instanceof Error ? e.message : String(e)}` } }
-  if (canonical.triggers === undefined) return { level: 'warn', check, detail: 'canonical/skill-triggers.yaml was not loaded: the router names no MCP server for a prompt' }
-  const skills = catalogSkills(canonical.skills)
-  const compiled = compileTriggers(skills, { ...canonical.routing, strictness: ctx.config.routing.strictness })
-  const problems = canonical.warnings.filter(w => w.startsWith('skill-triggers.yaml'))
-  const counts = `${compiled.categories.length} MCP categories with triggers; skills load from an exact invocation only`
-  if (problems.length > 0) return { level: 'warn', check, detail: `${counts}; ${problems.slice(0, 3).join('; ')}${problems.length > 3 ? ` (+${problems.length - 3} more)` : ''}` }
-  return { level: 'ok', check, detail: counts }
+  return { level: 'ok', check, detail: `${catalogSkills(canonical.skills).length} skills; each loads from an exact invocation only` }
 }
 
 export async function claudeDoctor(ctx: AdapterContext, deps: Partial<DoctorDeps> = {}): Promise<Finding[]> {

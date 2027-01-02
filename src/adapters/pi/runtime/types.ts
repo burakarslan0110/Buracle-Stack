@@ -2,7 +2,6 @@ import type { BuracleConfig } from '../../../core/config'
 import type { CatalogMcp, CatalogSkill } from '../../../core/catalog'
 import type { Notice } from '../../../core/notices'
 import type { StatusLayout } from '../../../core/status/model'
-import type { RoutingPolicy } from '../../../core/policy/routing'
 import type { PathRuleIndex } from '../../../core/policy/path-rules'
 
 // The part of Pi's extension API this extension uses (docs/extensions.md of the pi-coding-agent package).
@@ -64,7 +63,6 @@ export interface PiGenerated {
   v: 1
   buracleVersion: string
   config: BuracleConfig
-  routing: RoutingPolicy
   mcp: CatalogMcp[]
   mcpIds: string[]
   skills: CatalogSkill[]

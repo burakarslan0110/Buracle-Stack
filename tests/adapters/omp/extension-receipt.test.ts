@@ -22,7 +22,7 @@ function setup(sb: Sandbox, overrides: Partial<ExtensionDeps> = {}, mode: 'tui' 
   const cwd = join(sb.root, 'work')
   mkdirSync(cwd, { recursive: true })
   const clock = { now: 1_791_400_000_000 }
-  const policy = { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' as const }), capabilityCard: () => '', checkQuestion: () => ({}), detectIntent, isGuardContinuation }
+  const policy = { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), capabilityCard: () => '', checkQuestion: () => ({}), detectIntent, isGuardContinuation }
   const t = testDeps({ policy, now: () => clock.now, ...overrides })
   const fp = fakePi({ thinking: 'high' })
   createBuracleExtension(generated(), t.deps)(fp.pi)

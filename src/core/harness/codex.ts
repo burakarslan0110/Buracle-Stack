@@ -31,6 +31,7 @@ export const codexProfile: HarnessProfile = {
     readOnly: { name: "Codex's Plan mode", leave: 'leave Plan mode' },
     approval: true,
   },
+  wakesOnWork: false,
   mcp: {
     prefix: 'mcp__',
     separator: '__',

@@ -49,6 +49,7 @@ export const agyProfile: HarnessProfile = {
   // An MCP tool reaches the model through `call_mcp_tool` (ServerName, ToolName, Arguments), or under this name when its
   // server is loaded eagerly. The adapter treats any `mcp…` name it cannot place as an MCP call, so the MCP write guard
   // still reads its arguments.
+  wakesOnWork: true,
   mcp: {
     prefix: 'mcp_',
     separator: '_',

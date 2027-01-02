@@ -1,5 +1,5 @@
 /**
- * Reads each harness's own "server off" settings for the routing (R17): the files only; the rules are the
+ * Reads each harness's own "server off" settings for the capability card (R17): the files only; the rules are the
  * pure functions of src/core/policy/mcp-off.ts. A missing, unreadable, malformed or oversized file counts
  * as no off server, and nothing here reports to the agent.
  */

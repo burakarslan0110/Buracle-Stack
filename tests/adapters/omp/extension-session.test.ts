@@ -16,7 +16,7 @@ const SID = '01a118a8-8d01-740c-9360-f4f796699f4c'
 function setup(sb: Sandbox, overrides: Partial<ExtensionDeps> = {}, data: OmpGenerated = testGenerated()) {
   const cwd = join(sb.root, 'work')
   mkdirSync(cwd, { recursive: true })
-  const policy = { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' as const }), capabilityCard: () => '', checkQuestion: () => ({}), detectIntent, isGuardContinuation }
+  const policy = { ...testDeps().deps.policy!, checkBash: () => ({}), checkWrite: () => ({}), capabilityCard: () => '', checkQuestion: () => ({}), detectIntent, isGuardContinuation }
   const t = testDeps({ policy, ...overrides })
   const fp = fakePi({ thinking: 'high' })
   createBuracleExtension(data, t.deps)(fp.pi)

@@ -42,7 +42,7 @@ function installedVersion(prefix: string): string | undefined {
 }
 
 // These scenarios run with a 3-day release wait (update.minReleaseAgeDays), so the 1-day-old 1.2.0 is too new;
-// by default there is no wait. A test that writes its own config.yaml keeps it.
+// that is the default too. A test that writes its own config.yaml keeps it.
 async function withFakes<T>(root: string, fake: FakeNpm, fn: () => Promise<T>, opts: { wait?: boolean } = {}): Promise<T> {
   const config = join(process.env['BURACLE_HOME'] as string, 'config.yaml')
   if (opts.wait !== false && !existsSync(config)) {
@@ -104,12 +104,12 @@ describe('release cooldown (update.minReleaseAgeDays)', () => {
     expect(readToolchainState().packages[`npm:${PKG}`]?.version).toBe('1.1.0')
   }))
 
-  test('by default there is no wait: a fresh install takes the newest release, even one a day old', () => withSandbox(async ({ root }) => {
+  test('by default a release waits 3 days: a fresh install does not take the one a day old', () => withSandbox(async ({ root }) => {
     const fake: FakeNpm = { installs: [], liveDuring: [] }
     await withFakes(root, fake, async () => {
-      expect((await toolchain()).current).toBe('1.2.0')
+      expect((await toolchain()).current).toBe('1.1.0')
     }, { wait: false })
-    expect(fake.installs).toEqual(['1.2.0'])
+    expect(fake.installs).toEqual(['1.1.0'])
   }))
 
   test('the configured minimum age applies (0 days takes the newest release)', () => withSandbox(async ({ root, buracleHome }) => {

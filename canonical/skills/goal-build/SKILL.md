@@ -4,7 +4,7 @@ description: >-
   Goal-and-loop workflow for a clear end state whose path is found while building: agree on a
   goal, tasks sized as the largest slices you can finish and verify, and at least 3 pass/fail
   acceptance criteria (one of them the oracle), have them reviewed, lock the contract, then
-  build in rounds judged on running evidence (two to four, by the run size), verify and hand back. Tracked in
+  build in rounds judged on running evidence, verify and hand back. Tracked in
   docs/goal-build/. Run only when the user explicitly asks for goal-build.
 when_to_use: >-
   The user invokes goal-build by name, or names an end state and asks you to find the way there,
@@ -26,10 +26,10 @@ Pick another workflow when the idea is still vague (the `requirements` skill), w
 1. **Criteria are the contract.** Tasks serve criteria. After the lock, tasks may be added, split or dropped; criteria change only when the user rewrites one, or when one turns out impossible to judge in its current wording (then make the smallest rewording that rules the same bar and log it), never because one fails. You never reword the oracle; a user who rewrites it starts a new run.
 2. **Ask everything up front.** All questions happen in phase 1. After the lock, the only reasons to talk to the user are a hand-back or a blocker that only they can clear.
 3. **Judge on evidence from the running thing.** Missing or ambiguous evidence is a fail. The oracle is judged last, from its own signal and never from a proxy, and it is never relaxed.
-4. **The run size caps the rounds** (small 2, standard 3, large 4; `buracle plan budget`). Active time leaves out the time you wait for the user, never the time you wait for workers or long commands. At a cap, or when a note says that the budget is used, hand back with the open criteria. Only the user chooses the size `large`. A round re-proves only what changed since the last one.
+4. **No round limit, evidence decides.** The run takes the rounds the criteria need. Hand back with the open criteria when the same criterion fails again with nothing new learned, when only the user can lift the blocker, or when no closable criterion is left. A round re-proves only what changed since the last one.
 5. **Evidence or it didn't happen.** Record commands and results; checks you could not run go under `## Unverified`, never into `## Evidence`. `buracle plan verify` refuses while a criterion is not `pass` or `## Unverified` is missing ("None." counts).
 6. **State moves only through `buracle plan …`.** Never hand-edit `status`, `approved` or `phase`; raise `rounds` with `buracle plan set rounds <n>`. Edit the body freely.
-7. **Use the routed tool** (table below). When Buracle Stack denies a call, switch to the tool the denial names.
+7. **Your tools are your choice.** *Tools* below says which one is fast for what; using another one is no mistake.
 
 ## Stopping early: the single escape
 
@@ -39,6 +39,7 @@ The stop guard, the escape hatch and the pause before a question are in the `bur
 
 - The user asks you to stop, wait or pause (in any language): Buracle Stack records the pause. Run `buracle plan pause --kind discussion --reason "user asked to stop"` as well (harmless if already paused), give a status of at most five lines (round, criteria passing, work in progress), and end the turn.
 - You must stop (a hand-back or a blocker): `buracle plan pause --kind decision --reason "build hand-back: <why>"`, report, end the turn. The prefix lets the user's "continue" end this pause.
+- You wait for work outside the turn (CI, a deploy, a long build or download, a job elsewhere): `buracle plan pause --for background --reason "<what you wait for>"`, then end the turn. It is no question and no hand-back: ask nothing and send no empty turns. When you wake, check the result first and go on. Where nothing wakes the session, the command refuses: wait in the foreground. For lanes or other agents use `--for workers`.
 - Resume: the user says "continue", or invokes the `goal-build` skill again. Run `buracle plan resume`, re-read the run file, and continue the current round.
 
 Nothing else is an escape: no timers, no repeated stop attempts, no "should I continue?" questions.
@@ -55,7 +56,7 @@ Nothing else is an escape: no timers, no repeated stop attempts, no "should I co
 | 6 | Verify | [verify-and-handback.md](references/verify-and-handback.md) | `## Evidence` and `## Unverified` complete |
 | 7 | Hand back | [verify-and-handback.md](references/verify-and-handback.md) | `buracle plan verify` (done), or a pause and a report (any other outcome) |
 
-The loop is 4, 5, then back to 4 with the failing criteria turned into tasks, until every criterion passes (go to 6), the size's round cap is reached or no closable criterion is left (go to 6, then 7 without `buracle plan verify`), or a blocker ends it (go to 7). Read each reference in full when you enter its phase.
+The loop is 4, 5, then back to 4 with the failing criteria turned into tasks, until every criterion passes (go to 6), no closable criterion is left or the run is stuck (go to 6, then 7 without `buracle plan verify`), or a blocker ends it (go to 7). Read each reference in full when you enter its phase.
 
 ## Progress
 
@@ -91,7 +92,7 @@ Re-read the run file and the reference of the phase you land in. Do the same aft
 - `buracle plan init --type build --title "<goal title>" --json` prints `{path, slug}` for a file under `docs/goal-build/`.
 - `buracle plan register <absolute path> --phase plan` while drafting; without `--phase` for a locked run (it keeps the recorded phase).
 - `buracle plan validate <path> --strict --json`
-- `buracle plan set approved true`, `buracle plan set status APPROVED|IN_PROGRESS`, `buracle plan set phase implement|verify`, `buracle plan set rounds <n>`, `buracle plan set size small|standard|large`; `buracle plan budget [--full-check]` shows the budget or counts one full-check run
+- `buracle plan set approved true`, `buracle plan set status APPROVED|IN_PROGRESS`, `buracle plan set phase implement|verify`, `buracle plan set rounds <n>`; `buracle plan full-check` records the tree a full-check run proved, and `buracle plan status` says whether it changed since
 - `buracle plan complete` when a round's tasks are done; `buracle plan verify` only for the done outcome.
 - `buracle plan pause --kind discussion|decision --reason "<r>"`, `buracle plan resume`
 - `buracle plan notes [<path>] [--kind plan|code] [--slug <slug>] --json` lists the user's open notes from the review page; `--done <id>[,<id>]` marks the ones you applied.
@@ -115,9 +116,14 @@ Go by the meaning of the reply, in whatever language it comes:
 
 Any other message during a run is steering: answer briefly, apply it to tasks (not criteria, unless it rewrites one) and keep working. The user can also steer without a message: by editing the run file, or by pinning notes on the review page (`/brain review`); you read both at the start of every round. If Buracle Stack reports the run as paused, answer and wait for the user to say "continue".
 
-## Tool routing
+## Tools
 
-Follow *Tool routing (strict)* in your rules: semble for code by intent, codegraph for callers and blast radius, `rg` for exact strings, context7 for library APIs at the installed version, web-search then web-fetch for outside facts and references, grep for public code, buracle-memory for earlier decisions, chrome-devtools (or the harness's built-in browser tool) for a web UI, and the shell with the output narrowed for long output, keeping the counts and every failure. An empty search result is not proof of absence. If a server is down, use the fallback and say so in the hand-back.
+- While you write the contract, semble finds what already exists by intent, and buracle-memory earlier decisions, so the criteria fit the code.
+- Before you change a shared symbol, codegraph shows its callers quickly.
+- When you are not sure of a library API, context7 has the docs of the installed version; a web search settles outside facts.
+- To judge a web UI, chrome-devtools, the harness's own browser tool or `playwright-cli` shows the running page.
+
+Narrow long output, keeping the counts and every failure. An empty search result is not proof of absence.
 
 ## Lanes and documents
 
@@ -136,14 +142,14 @@ The contract and the run file follow the *Plain language* rule, in the user's la
 
 ## Review agents
 
-Launch the `goal-build-review` agent (phase 3) and the `changes-review` agent (phase 6) with your subagent tool, inputs as labeled lines, ending with "Return only your JSON report." In the input blocks of this skill, the first line names the agent to launch (where the harness lists Buracle Stack's agents under a prefix, as in `buracle:changes-review`, use the listed name) and the remaining lines are its prompt. Run the changes review in the background when the harness supports it. The final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with the path of the file it reviewed), `findings` (each with `severity` `must_fix`, `should_fix` or `suggestion`, plus `category`, `title`, `evidence`, `suggested_fix` and optional `file` and `line`), optional `goal_score` (0–100), and, from the changes review, `truths` (each `verified`, `failed` or `unverified`, with `evidence`). Missing, malformed, or about another file: relaunch once, then review against the same concerns yourself and say so. Check every finding against the run file or the code before acting. Record every reviewer launch right away, in the background or not and wherever it runs (a subagent, a worker, another terminal or another model): `buracle plan review start --role goal|changes --handle <id>`, with `--also` for one that runs beside another of the same role. The record counts the launch against the budget, and after a compaction you collect the reviewer instead of launching it again. Record the result with `buracle plan review done --role <role> --verdict <verdict>` after the triage. `plan.reviews.goal`, `plan.reviews.changes` and `plan.goalVerification` (read in phase 1, fixed at the lock) can switch a reviewer or the verification phase off; the references say what replaces each. **Second opinion** (`reviews.companion`, `off` by default): right after a reviewer starts, run `buracle plan review companion start --role goal|changes --input -` with the reviewer's input lines (all but the first) on stdin, as a heredoc. It runs the same review read-only on another installed harness, once per run and role; collect it before the triage with `buracle plan review companion collect --role <role> --wait 90 --json` (again while it says `running`), triage its findings like the reviewer's and weigh both equally. It records itself. When it says `unavailable` or `failed`, go on without it and write one line under `## Review Notes`.
+Launch the `goal-build-review` agent (phase 3) and the `changes-review` agent (phase 6) with your subagent tool, inputs as labeled lines, ending with "Return only your JSON report." In the input blocks of this skill, the first line names the agent to launch (where the harness lists Buracle Stack's agents under a prefix, as in `buracle:changes-review`, use the listed name) and the remaining lines are its prompt. Run the changes review in the background when the harness supports it. The final message must be one JSON object: `verdict` (`pass` or `needs_changes`), `summary` (starting with the path of the file it reviewed), `findings` (each with `severity` `must_fix`, `should_fix` or `suggestion`, plus `category`, `title`, `evidence`, `suggested_fix` and optional `file` and `line`), optional `goal_score` (0–100), and, from the changes review, `truths` (each `verified`, `failed` or `unverified`, with `evidence`). Missing, malformed, or about another file: relaunch once, then review against the same concerns yourself and say so. Check every finding against the run file or the code before acting. Record every reviewer launch right away, in the background or not and wherever it runs (a subagent, a worker, another terminal or another model): `buracle plan review start --role goal|changes --handle <id>`, with `--also` for one that runs beside another of the same role. After a compaction you collect the reviewer instead of launching it again. Record the result with `buracle plan review done --role <role> --verdict <verdict>` after the triage. `plan.reviews.goal`, `plan.reviews.changes` and `plan.goalVerification` (read in phase 1, fixed at the lock) can switch a reviewer or the verification phase off; the references say what replaces each. **Second opinion** (`reviews.companion`, `off` by default): right after a reviewer starts, run `buracle plan review companion start --role goal|changes --input -` with the reviewer's input lines (all but the first) on stdin, as a heredoc. It runs the same review read-only on another installed harness, once per run and role; collect it before the triage with `buracle plan review companion collect --role <role> --wait 90 --json` (again while it says `running`), triage its findings like the reviewer's and weigh both equally. It records itself. When it says `unavailable` or `failed`, go on without it and write one line under `## Review Notes`.
 
 ## When things go wrong
 
 - `buracle: command not found`: stop and tell the user Buracle Stack is not installed or not on PATH. Never edit session state by hand.
 - A `buracle plan …` command exits 2 with "no session": continue from the run file, tell the user once that the stop guard is off for this run, suggest `buracle doctor`.
 - `buracle plan validate` exits 1 or 2: fix and re-run until exit 0. Never merge or drop a real criterion to fix a count warning.
-- `buracle plan verify` refuses a `fail` or `open` criterion: the run is not done. Judge again, or at the round limit (or with no closable criterion left) pause and hand back; never edit a verdict to get past it. A row it cannot read: rewrite it as `| C<n> | … | <verdict> |`, keeping its verdict.
+- `buracle plan verify` refuses a `fail` or `open` criterion: the run is not done. Judge again, or when the run is stuck pause and hand back; never edit a verdict to get past it. A row it cannot read: rewrite it as `| C<n> | … | <verdict> |`, keeping its verdict.
 - The same criterion fails twice with the same approach: change the approach, not the criterion.
 - Context filling up: make sure checkboxes, the criteria table, `## Rounds` and `## Files Touched` are current. The run file is your memory across a compaction; context pressure never justifies a tick, a pass or a hand-back.
 

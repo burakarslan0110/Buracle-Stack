@@ -59,6 +59,11 @@ function clip(s: string, max: number): string {
 
 type Plan = NonNullable<SessionState['plan']>
 
+/** A wait for work is no pause for the user, so a question outranks it. */
+function pausedForUser(state: SessionState): boolean {
+  return state.interaction?.state === 'paused' && state.interaction.on === undefined
+}
+
 function guarded(plan: Plan | undefined): plan is Plan {
   if (plan === undefined) return false
   if (plan.status !== 'APPROVED' && plan.status !== 'IN_PROGRESS' && plan.status !== 'COMPLETE') return false
@@ -74,12 +79,12 @@ export function checkQuestion(state: SessionState, call: ToolCall, now: number):
   if (!guarded(state?.plan)) return {}
   const input = call.input !== null && typeof call.input === 'object' ? call.input : {}
   if (questionsOf(input).length === 0) return {}
-  if (state.interaction?.state === 'paused') return {}
+  if (pausedForUser(state)) return {}
   return { context: QUESTION_PAUSE_NOTE }
 }
 
 export function questionPause(state: SessionState, call: ToolCall, now: number): SessionState {
-  if (!call || call.kind !== 'ask_user' || !guarded(state?.plan) || state.interaction?.state === 'paused') return state
+  if (!call || call.kind !== 'ask_user' || !guarded(state?.plan) || pausedForUser(state)) return state
   const input = call.input !== null && typeof call.input === 'object' ? call.input : {}
   const first = questionsOf(input).find(q => q.text.trim() !== '')
   return { ...state, interaction: { state: 'paused', kind: 'decision', since: now, reason: first !== undefined ? clip(first.text, 200) : 'a question to the user' } }

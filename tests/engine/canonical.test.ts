@@ -71,7 +71,7 @@ describe('the real canonical/ tree', () => {
   })
 
   test('tools.yaml', () => {
-    expect(bundle.tools.tools.map(t => t.name)).toEqual(['bun', 'git', 'node', 'uv', 'rg', 'ast-grep', 'jq', 'gh', 'tmux', 'ruff', 'shellcheck', 'golangci-lint', 'codegraph', 'semble', 'pyright', 'typescript-language-server', 'gopls', 'rust-analyzer', 'csharp-ls', 'jdtls'])
+    expect(bundle.tools.tools.map(t => t.name)).toEqual(['bun', 'git', 'node', 'uv', 'rg', 'ast-grep', 'jq', 'gh', 'tmux', 'ruff', 'shellcheck', 'golangci-lint', 'playwright-cli', 'codegraph', 'semble', 'pyright', 'typescript-language-server', 'gopls', 'rust-analyzer', 'csharp-ls', 'jdtls'])
     expect(bundle.tools.tools.find(t => t.name === 'tmux')?.required).toBe(false)
     expect(bundle.tools.tools.filter(t => t.requires !== undefined).map(t => [t.name, t.requires])).toEqual([['golangci-lint', ['go']]])
     expect(bundle.tools.tools.flatMap(t => (t.lsp !== undefined ? [t.lsp.id] : []))).toEqual(['pyright', 'typescript', 'gopls', 'rust-analyzer', 'csharp-ls', 'jdtls'])
@@ -100,6 +100,7 @@ describe('the real canonical/ tree', () => {
       ruff: ['ruff 0.14.3', '0.14.3'],
       shellcheck: ['ShellCheck - shell script analysis tool\nversion: 0.10.0\nlicense: GNU General Public License, version 3', '0.10.0'],
       'golangci-lint': ['golangci-lint has version 2.5.0 built with go1.25.1 from ff63786 on 2025-09-21T12:00:00Z', '2.5.0'],
+      'playwright-cli': ['0.1.27', '0.1.27'],
       semble: ['semble 0.6.2', '0.6.2'],
       codegraph: ['1.6.2', '1.6.2'],
       pyright: ['pyright 1.1.414', '1.1.414'],
@@ -134,17 +135,11 @@ describe('the real canonical/ tree', () => {
     expect(skills.map(s => s.id)).toEqual(bundle.skills.map(s => s.id).sort())
   })
 
-  test('skills carry their short description and invocation; only the implicit domain skills carry triggers, and never ask phrases (PRD follow-up 2026-11-06)', () => {
+  test('skills carry their short description and invocation', () => {
     const skills = catalogSkills(bundle.skills)
-    const domains = Object.keys(bundle.triggers?.domains ?? {}).sort()
-    expect(domains).toEqual(['backend-engineering', 'cloud-infrastructure', 'data-engineering', 'devops-delivery', 'frontend-engineering', 'llmops', 'mlops', 'observability-reliability', 'performance-engineering', 'security-engineering', 'system-architecture', 'testing-quality'])
     for (const s of skills) {
-      const domain = domains.includes(s.id)
-      expect({ id: s.id, short: typeof s.short === 'string', invocation: s.invocation === 'explicit' || s.invocation === 'implicit', triggers: s.triggers !== undefined, ask: s.triggers?.ask }).toEqual({ id: s.id, short: true, invocation: true, triggers: domain, ask: undefined })
-      if (domain) expect(s.invocation).toBe('implicit')
+      expect({ id: s.id, short: typeof s.short === 'string', invocation: s.invocation === 'explicit' || s.invocation === 'implicit' }).toEqual({ id: s.id, short: true, invocation: true })
     }
-    expect(bundle.triggers).toBeDefined()
-    expect(bundle.routing.categories.filter(c => c.triggers !== undefined).map(c => c.id).sort()).toEqual(['browser', 'code-examples', 'code-search', 'code-structure', 'language-server', 'library-docs', 'memory', 'web-search'])
   })
 })
 
@@ -164,45 +159,10 @@ describe('loader on fixture trees', () => {
   test('minimal tree: optional data files are listed as missing', () => withSandbox(({ root }) => {
     const dir = fixture(root)
     const b = loadCanonicalSync(dir)
-    expect(b.missing).toEqual(['hooks.yaml', 'routing.yaml', 'skill-triggers.yaml', 'statusline.yaml', 'notices.yaml', 'tips.yaml'])
+    expect(b.missing).toEqual(['hooks.yaml', 'statusline.yaml', 'notices.yaml', 'tips.yaml'])
     expect(b.notices).toEqual([])
-    expect(b.routing).toEqual({ strictness: 'enforce', categories: [] })
     expect(b.hooks).toEqual({ hooks: [] })
     expect(b.skills).toEqual([])
-    expect(b.triggers).toBeUndefined()
-  }))
-
-  test('skill-triggers.yaml: domains attach to skills, categories to routing categories, skill phrases attach nowhere, findings are warnings', () => withSandbox(({ root }) => {
-    const dir = fixture(root)
-    mkdirSync(join(dir, 'skills', 'alpha'), { recursive: true })
-    writeFileSync(join(dir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: Alpha workflow\ninvocation: explicit\n---\n# Alpha\n')
-    mkdirSync(join(dir, 'skills', 'beta'), { recursive: true })
-    writeFileSync(join(dir, 'skills', 'beta', 'SKILL.md'), '---\nname: beta\ndescription: Beta judgment\ninvocation: implicit\n---\n# Beta\n')
-    writeFileSync(join(dir, 'routing.yaml'), 'strictness: enforce\ncategories:\n  - { id: library-docs, intent: docs, prefer: [mcp:context7/query-docs], fallback: [], deny_builtin: [], reminder: use context7 }\n')
-    writeFileSync(join(dir, 'skill-triggers.yaml'), [
-      'version: 1',
-      'skills:',
-      '  alpha: { ask: { en: [run alpha now], tr: [alpha ile yap] } }',
-      '  ghost: { ask: [boo] }',
-      'categories:',
-      '  library-docs: { topic: [official docs], deps: [api] }',
-      'domains:',
-      '  beta: { topic: { en: [beta work] }, paths: ["**/*.beta"], skip_paths: ["**/fixtures/**"], imports: [beta-sdk] }',
-      '  alpha: { topic: [alpha work] }',
-      '',
-    ].join('\n'))
-    const b = loadCanonicalSync(dir)
-    expect(b.skills.find(s => s.id === 'alpha')?.triggers).toEqual({ topic: ['alpha work'] })
-    expect(b.skills.find(s => s.id === 'beta')?.triggers).toEqual({ topic: ['beta work'], paths: ['**/*.beta'], skipPaths: ['**/fixtures/**'], imports: ['beta-sdk'] })
-    expect(b.triggers?.skills['ghost']).toEqual({ ask: ['boo'] })
-    expect(b.routing.categories[0]?.triggers).toEqual({ topic: ['official docs'], deps: ['api'] })
-    expect(b.routing.categories[0]?.reminder).toBe('use context7')
-    expect(catalogSkills(b.skills)[0]).toEqual({ id: 'alpha', description: 'Alpha workflow', userInvocable: true, invocation: 'explicit', triggers: { topic: ['alpha work'] } })
-    const removed = (id: string) => `skill-triggers.yaml: skills.${id}: skill phrase triggers were removed; a skill loads from an exact invocation only`
-    expect(b.warnings.filter(w => w.startsWith('skill-triggers.yaml'))).toEqual([removed('alpha'), removed('ghost'), 'skill-triggers.yaml: skills.ghost: no canonical skill has this id', 'skill-triggers.yaml: domains.alpha: alpha is explicit-only, so it is never named as a domain skill'])
-
-    writeFileSync(join(dir, 'skill-triggers.yaml'), '- not a mapping\n')
-    expect(problemsOf(() => loadCanonicalSync(dir))).toContain('skill-triggers.yaml: expected a mapping with version, categories and domains')
   }))
 
   test('required files and YAML syntax', () => withSandbox(({ root }) => {
@@ -216,8 +176,8 @@ describe('loader on fixture trees', () => {
 
   test('buracle.yaml must be a valid config', () => withSandbox(({ root }) => {
     const dir = fixture(root)
-    writeFileSync(join(dir, 'buracle.yaml'), 'version: 1\nrouting:\n  strictness: sometimes\n')
-    expect(problemsOf(() => loadCanonicalSync(dir)).join('\n')).toContain('routing.strictness')
+    writeFileSync(join(dir, 'buracle.yaml'), 'version: 1\nstatusline:\n  style: sometimes\n')
+    expect(problemsOf(() => loadCanonicalSync(dir)).join('\n')).toContain('statusline.style')
   }))
 
   test('skills, rules and agents', () => withSandbox(({ root }) => {
@@ -249,25 +209,12 @@ describe('loader on fixture trees', () => {
     expect(problems.some(p => p.startsWith('agents/bad.md:'))).toBe(true)
   }))
 
-  test('routing categories are cross-checked as warnings', () => withSandbox(({ root }) => {
+  test('hooks.yaml goes through its full validator; findings are warnings', () => withSandbox(({ root }) => {
     const dir = fixture(root)
-    writeFileSync(join(dir, 'routing.yaml'), 'strictness: enforce\ncategories:\n  - { id: library-docs, intent: docs, prefer: [context7], fallback: [], deny_builtin: [] }\n')
-    const b = loadCanonicalSync(dir)
-    expect(b.routing.categories.map(c => c.id)).toEqual(['library-docs'])
-    expect(b.warnings.some(w => w.includes('"web-search"'))).toBe(true)
-    expect(b.warnings.some(w => w.includes('"library-docs"'))).toBe(false)
-  }))
-
-  test('hooks.yaml and routing.yaml go through their full validators; findings are warnings', () => withSandbox(({ root }) => {
-    const dir = fixture(root)
-    writeFileSync(join(dir, 'routing.yaml'), 'strictness: enforce\ncategories:\n  - { id: library-docs, intent: docs, prefer: [mcp:nope], fallback: [context7], deny_builtin: [WebSearch] }\n')
     writeFileSync(join(dir, 'hooks.yaml'), 'hooks:\n  - { id: H01, name: guard.bash, blocking: none, failure: open, contract_test: tests/x.test.ts, bindings: {} }\n')
     const b = loadCanonicalSync(dir)
     expect(b.hooks.hooks.map(h => h.id)).toEqual(['H01'])
     const w = b.warnings.join('\n')
-    expect(w).toContain('routing.yaml: categories[0].prefer[0]: unknown MCP server "nope"')
-    expect(w).toContain('routing.yaml: categories[0].fallback[0]: expected mcp:<server>')
-    expect(w).toContain('routing.yaml: categories[0].deny_builtin[0]: expected a built-in tool kind')
     expect(w).toContain('hooks.yaml: hooks: expected exactly H01')
     expect(w).toContain('hooks.yaml: hooks[0](H01).blocking: expected deny')
     expect(loadCanonicalSync(paths.canonicalDir()).warnings).toEqual([])

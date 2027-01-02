@@ -115,7 +115,7 @@ function readableRules(ids: readonly string[], src: PathRuleSource): Array<{ id:
   return out
 }
 
-export function pathRuleNote(what: 'deny' | 'edit' | 'read', file: string, ids: readonly string[], src: PathRuleSource): PathRuleNote | undefined {
+export function pathRuleNote(what: 'edit' | 'read', file: string, ids: readonly string[], src: PathRuleSource): PathRuleNote | undefined {
   const found = readableRules(ids, src)
   if (found.length === 0) return undefined
   const max = src.maxChars ?? PATH_RULE_TEXT_MAX_CHARS
@@ -123,11 +123,9 @@ export function pathRuleNote(what: 'deny' | 'edit' | 'read', file: string, ids: 
   const one = found.length === 1
   const rule = one ? 'the path rule' : 'the path rules'
   const it = one ? 'it' : 'them'
-  const lead = what === 'deny'
-    ? `Buracle Stack: ${file} matches ${rule} ${names}, which this session has not read yet. Follow ${it}, then retry the edit; the retry is allowed.`
-    : what === 'edit'
-      ? `Buracle Stack: ${file} matches ${rule} ${names}; follow ${it} for this change.`
-      : `Buracle Stack: ${file} matches ${rule} ${names}; follow ${it} when you change files like this one.`
+  const lead = what === 'edit'
+    ? `Buracle Stack: ${file} matches ${rule} ${names}. Nothing was held back: follow ${it} for this change, and correct the edit if it does not.`
+    : `Buracle Stack: ${file} matches ${rule} ${names}; follow ${it} when you change files like this one.`
   const parts: string[] = [lead]
   const inlined: string[] = []
   const pointed: string[] = []
@@ -141,7 +139,7 @@ export function pathRuleNote(what: 'deny' | 'edit' | 'read', file: string, ids: 
   }
   if (pointed.length > 0) {
     const dir = trimDir(src.shownDir ?? src.dir)
-    parts.push(`Read ${pointed.length === 1 ? 'this rule file' : 'these rule files'} before the edit: ${pointed.map(id => `\`${dir}/${id}.md\``).join(', ')}.`)
+    parts.push(`For the rest, read ${pointed.length === 1 ? 'this rule file' : 'these rule files'}: ${pointed.map(id => `\`${dir}/${id}.md\``).join(', ')}.`)
   }
   return { text: parts.join('\n\n'), delivered: found.map(r => r.id), inlined, pointed }
 }

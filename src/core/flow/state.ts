@@ -35,8 +35,6 @@ export interface BandFiles {
   flow: FlowRecord | undefined | 'keep'
   state?: SessionState
   planText?: string
-  /** The judge-round cap of the plan's run size (`judgeRoundCap`); core reads no config. */
-  roundCap?: number
   band: boolean
   foldAfterSec: number
 }
@@ -51,7 +49,7 @@ export function bandRefresh(prev: BandState, x: BandFiles): BandState {
   }
   const flow = x.flow === 'keep' ? (same ? prev.flow : undefined) : x.flow
   if (flow !== undefined) next.flow = flow
-  const plan = bandPlanOf(x.state, x.planText, x.roundCap)
+  const plan = bandPlanOf(x.state, x.planText)
   if (plan !== undefined) next.plan = plan
   const it = x.state?.interaction
   if (it !== undefined && (it.state === 'paused' || it.state === 'running')) {

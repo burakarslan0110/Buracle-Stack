@@ -6,9 +6,8 @@ import type { ToolCall } from '../../core/events'
 import { classifyTool } from '../../core/events'
 import { workflowOfPrompt, workflowOfSkill } from '../../core/flow/catalog'
 import type { SpoolEntry } from '../../core/memory/spool'
-import { mcpUnavailable } from '../../core/policy/routing'
 import { questionAnswered } from '../../core/policy/questions'
-import type { PromptSignals } from '../../core/policy/intents'
+import type { SkillIndex } from '../../core/policy/skill-router'
 import { isUserText } from '../../core/policy/intents'
 import type { ConsentState } from '../../core/policy/consent'
 import { REVIEWER_AGENT_ENV, companionAgent, companionToolDenial } from '../../core/policy/companion-fence'
@@ -39,8 +38,7 @@ import { postCompact, preCompact, REVIEW_AGENT, sessionEnd, stop, subagentStop }
 import { HANDBACK_TOOL, subagentHandback } from './hook-handback'
 import { H, QUIET, contextOut, isObj, isSubagent, out, parsePayload, pipelineDeps, step, str, type HookOutcome } from './hook-io'
 import {
-  availableServers, capabilityCardText, memoryOnlyRouting, permissionNotice, pluginRoot, pluginServers, projectDeps, promptRouting, readWorkspace,
-  routerData, type PromptRouting, type RouterData,
+  capabilityCardText, permissionNotice, pluginRoot, pluginServers, promptRouting, skillIndex, type PromptRouting,
 } from './hook-route'
 import { addedText, failed, noteWork, removedText } from './hook-work'
 import { uiSessionHooks, type UiSessionHooks } from '../shared/ui-session'
@@ -53,7 +51,7 @@ export { FALLBACK_SPOOL_SUFFIX } from './hook-io'
 export { REVIEW_AGENT, reviewNote, runawayNotice } from './hook-end'
 export { capabilityCardText, readHealth } from './hook-route'
 
-export type HookCore = Pick<typeof core, 'checkBash' | 'checkWrite' | 'routeTool' | 'validatePlan' | 'stopGuardVerdict' | 'handoffNote' | 'restoreContext' | 'validateReviewJson' | 'checkQuestion' | 'consentVerdict'>
+export type HookCore = Pick<typeof core, 'checkBash' | 'checkWrite' | 'validatePlan' | 'stopGuardVerdict' | 'handoffNote' | 'restoreContext' | 'validateReviewJson' | 'checkQuestion' | 'checkCall' | 'consentVerdict'>
 
 export type MemoryModule = 'finalize' | 'handoff' | 'spool' | 'context'
 
@@ -223,16 +221,10 @@ function contextWarning(_ctx: AdapterContext, sid: string, now: number): string 
     : `Buracle Stack: the context window is ${Math.round(pct)}% full. Keep the plan file and todo list current so work survives compaction; read narrow line ranges instead of whole files.`
 }
 
-async function promptRoute(prompt: string, signals: PromptSignals, sid: string, ctx: AdapterContext, d: HookDeps, now: number, cwd?: string): Promise<PromptRouting> {
-  const root = pluginRoot(ctx.repoRoot, d.env)
-  const available = availableServers(root, mcpHealth(ctx, H, now, { sid, nativeOff: claudeOffServers(cwd ?? process.cwd(), root) }), ctx)
-  let data: RouterData | undefined
-  try { data = routerData(ctx) } catch (e) { log('warn', 'claude hook: the prompt router has no canonical data; routing memory signals only', { error: e }) }
-  if (data === undefined) return memoryOnlyRouting(signals, available, ctx.config.routing.strictness)
-  const o: Parameters<typeof promptRouting>[2] = { ledger: loadLedger(H, sid), available, pluginRoot: root }
-  const deps = projectDeps(readWorkspace(sid)?.root)
-  if (deps !== undefined) o.deps = deps
-  return promptRouting(prompt, data, o)
+function promptRoute(prompt: string, sid: string, ctx: AdapterContext, d: HookDeps): PromptRouting | undefined {
+  let index: SkillIndex
+  try { index = skillIndex(ctx) } catch (e) { log('warn', 'claude hook: the prompt router has no canonical data', { error: e }); return undefined }
+  return promptRouting(prompt, index, { ledger: loadLedger(H, sid), pluginRoot: pluginRoot(ctx.repoRoot, d.env) })
 }
 
 async function userPromptSubmit(p: Record<string, unknown>, sid: string, ctx: AdapterContext, d: HookDeps, now: number): Promise<HookOutcome> {
@@ -243,7 +235,7 @@ async function userPromptSubmit(p: Record<string, unknown>, sid: string, ctx: Ad
   const r = await promptEvent({ harness: H, sessionId: sid, cwd: str(p['cwd']) ?? process.cwd(), text, userText: isUserText(text), now }, {
     ...pipelineDeps(ctx, d),
     granted: async () => { if (typed !== undefined) await flowStart(sid, typed.workflow, typed.args, 'prompt', now) },
-    routePrompt: signals => promptRoute(text, signals, sid, ctx, d, now, str(p['cwd'])),
+    routePrompt: async () => promptRoute(text, sid, ctx, d),
     ...(typed !== undefined ? { typedWorkflow: typed.workflow } : {}),
     readOnly: () => p['permission_mode'] === 'plan',
     contextWarning: () => contextWarning(ctx, sid, now),
@@ -303,11 +295,10 @@ async function preToolDecision(p: Record<string, unknown>, sid: string, ctx: Ada
     ...pipelineDeps(ctx, d),
     shellDenial: command => step('reviewer shell', undefined as string | undefined, () => reviewerShellDenial(str(p['agent_type']), command)),
     writeTargets: c => (write ? { paths: c.paths, contents: guard => writeContents(c.tool, c.input, c.paths, guard.home, q => d.realpath(q)) } : undefined),
-    nativeOff: () => claudeOffServers(cwd, root),
-    usage(c, health) {
-      // The reminders judge a whole-file write against the text it replaces.
+    usage(c) {
+      // The path rules judge a whole-file write against the text it replaces.
       const replaced = c.kind === 'edit' || c.kind === 'write' ? writeEdits(c) : undefined
-      return { call: c, ledgerId: sid, available: (pluginServers(root) ?? []).filter(id => !mcpUnavailable(health[id])), ...(replaced !== undefined ? { edits: replaced } : {}) }
+      return { call: c, ledgerId: sid, ...(replaced !== undefined ? { edits: replaced } : {}) }
     },
   })
   return r.action === 'deny' ? deny(r.reason) : r.context

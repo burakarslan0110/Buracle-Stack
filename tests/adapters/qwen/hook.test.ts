@@ -32,7 +32,7 @@ describe('PreToolUse: the guards', () => {
       expect(await reason('BashInput', { pid: 1, chars: push, submit: true })).toBe('Buracle Stack H20')
       expect(await reason('Write', { file_path: secret, content: 'x' })).toBe('Buracle Stack H02')
       expect(await reason('Edit', { file_path: secret, old_string: 'a', new_string: 'b' })).toBe('Buracle Stack H02')
-      expect(await reason('WebSearch', { query: 'bun test' })).toBe('Buracle Stack H03')
+      expect(await reason('WebSearch', { query: 'bun test' })).toBe('not denied')
       // The 1.0 line hands over a call of an MCP tool the model has not loaded yet as `mcp_call`.
       expect(await reason('mcp_call', { toolName: 'mcp__files__write_file', arguments: { path: secret, content: 'x' } })).toBe('Buracle Stack H02')
       expect(await reason('mcp_call', { toolName: 'mcp__semble__search', arguments: { query: 'x', repo: '/work/app' } })).toBe('not denied')
@@ -81,12 +81,11 @@ describe('PreToolUse: the guards', () => {
     })
   })
 
-  test('H03 routing: the built-in web search is denied while its MCP server is healthy', async () => {
+  test('the built-in web search and page read pass without a note (criterion 2)', async () => {
     await withSandbox(async () => {
-      const out = await hook('PreToolUse', payload('PreToolUse', { tool_name: 'web_search', tool_input: { query: 'bun test' } }))
-      const o = json(out.stdout)['hookSpecificOutput'] as Record<string, unknown>
-      expect(o['permissionDecision']).toBe('deny')
-      expect(String(o['permissionDecisionReason'])).toStartWith('Buracle Stack H03: ')
+      for (const [tool_name, tool_input] of [['web_search', { query: 'bun test' }], ['web_fetch', { url: 'https://example.com', prompt: 'x' }]] as const) {
+        expect({ tool_name, out: await hook('PreToolUse', payload('PreToolUse', { tool_name, tool_input })) }).toEqual({ tool_name, out: QUIET })
+      }
     })
   })
 

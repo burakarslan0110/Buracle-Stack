@@ -54,6 +54,7 @@ Claude Code ve Oh My Pi bu sunucuları yerleşik LSP desteğiyle çalıştırır
 | [Ruff](https://github.com/astral-sh/ruff) | Python linter'ı ve biçimlendiricisi | Ruff yapılandıran projelerde Python düzenlemesinden sonraki kontrol | MIT |
 | [ShellCheck](https://github.com/koalaman/shellcheck) | Shell betikleri için statik analiz | `.sh` ya da `.bash` dosyası düzenlendikten sonraki kontrol | GPL-3.0 |
 | [golangci-lint](https://github.com/golangci/golangci-lint) | Birçok Go linter'ını çalıştıran araç | `.golangci` yapılandırması olan projelerde Go düzenlemesinden sonraki kontrol | GPL-3.0 |
+| [Playwright CLI](https://github.com/microsoft/playwright-cli) | Microsoft'un terminalden tarayıcı otomasyonu | Kullanıcı akışları, paralel oturumlar, Firefox ve WebKit (`playwright-cli`) | Apache-2.0 |
 
 Düzenleme sonrası kontroller ESLint, go vet, gofmt ve `dotnet format` da çalıştırır. Bunlar projeyle ya da dilin araç zinciriyle gelir, Buracle Stack onları kurmaz.
 

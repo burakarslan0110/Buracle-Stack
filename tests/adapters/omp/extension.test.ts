@@ -13,6 +13,7 @@ import { validatePlan } from '../../../src/core/plan/format'
 import { applyIntent, stopGuardVerdict, type SessionState } from '../../../src/core/plan/state'
 import * as paths from '../../../src/engine/paths'
 import { loadState, readTelemetry, saveState } from '../../../src/workflow/session-store'
+import { loadLedger } from '../../../src/workflow/ledger'
 import { fakeExe } from '../../helpers/fake-exe'
 import { withEnv, withSandbox, type Sandbox } from '../../helpers/sandbox'
 import { testWhenImplemented } from '../../helpers/not-implemented'
@@ -47,7 +48,6 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
     const { fp, ctx } = setup(sb, { policy: {
       checkBash: () => { throw new Error('boom') },
       checkWrite: () => { throw new Error('boom') },
-      routeTool: () => { throw new TypeError('bad') },
       capabilityCard: () => '',
       checkQuestion: () => { throw new Error('boom') },
       detectIntent: () => null,
@@ -66,7 +66,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
     const seen: unknown[] = []
     const { fp, ctx, cwd } = setup(sb, {
       config: () => { throw new Error('config broke') },
-      policy: { ...testDeps().deps.policy!, checkBash: (_cmd, cfg) => { seen.push(cfg); return { deny: 'no' } }, routeTool: () => ({ action: 'allow' }) },
+      policy: { ...testDeps().deps.policy!, checkBash: (_cmd, cfg) => { seen.push(cfg); return { deny: 'no' } } },
     })
     expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'bash', input: null }, ctx)).toBeUndefined()
     expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '2', toolName: 'edit', input: { edits: 'nope' } }, ctx)).toBeUndefined()
@@ -76,7 +76,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
 
   test('H01 blocks a denied shell command with a Buracle Stack reason', () => withSandbox(async sb => {
     const seen: string[] = []
-    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: (cmd: string) => { seen.push(cmd); return cmd.includes('push --force') ? { deny: 'force push to the default branch' } : {} }, routeTool: () => ({ action: 'allow' }) } })
+    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: (cmd: string) => { seen.push(cmd); return cmd.includes('push --force') ? { deny: 'force push to the default branch' } : {} } } })
     expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'bash', input: { command: 'git push --force origin main' } }, ctx))
       .toEqual({ block: true, reason: 'Buracle Stack H01: force push to the default branch' })
     expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '2', toolName: 'bash', input: { command: 'ls -la' } }, ctx)).toBeUndefined()
@@ -84,7 +84,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
   }))
 
   test('H20 holds a push for the user\'s say-so; their own words in the next input let it through', () => withSandbox(async sb => {
-    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: () => ({}), routeTool: () => ({ action: 'allow' }), detectIntent: () => null, isGuardContinuation: () => false } })
+    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: () => ({}), detectIntent: () => null, isGuardContinuation: () => false } })
     const held = await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'bash', input: { command: 'git push origin main' } }, ctx) as { block?: boolean, reason?: string }
     expect(held.block).toBe(true)
     expect(held.reason).toStartWith('Buracle Stack H20: ')
@@ -95,7 +95,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
 
   test('H02 sees absolute paths and the protect context; blocks protected writes', () => withSandbox(async sb => {
     let got: unknown
-    const { fp, ctx, cwd } = setup(sb, { policy: { ...testDeps().deps.policy!, checkWrite: (paths: string[], c: unknown) => { got = { paths, c }; return paths.some(p => /[\\/]\.env$/.test(p)) ? { deny: 'secrets file' } : {} }, routeTool: () => ({ action: 'allow' }) } })
+    const { fp, ctx, cwd } = setup(sb, { policy: { ...testDeps().deps.policy!, checkWrite: (paths: string[], c: unknown) => { got = { paths, c }; return paths.some(p => /[\\/]\.env$/.test(p)) ? { deny: 'secrets file' } : {} } } })
     expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'write', input: { path: '.env', content: 'A=1' } }, ctx))
       .toEqual({ block: true, reason: 'Buracle Stack H02: secrets file' })
     expect(got).toEqual({ paths: [join(cwd, '.env')], c: { cwd, home: sb.home, vault: join(sb.home, 'Documents', 'Buracle'), protect: [], realpath: expect.any(Function), selfPaths: sandboxSelfPaths(sb), parsers: { jsonc: expect.any(Function), toml: expect.any(Function), yaml: expect.any(Function) } } })
@@ -109,7 +109,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
     const { fp, ctx, cwd } = setup(sb, {
       config: live,
       buracleRepo: (dir, configured) => { asked.push({ dir, configured }); return '/repo/buracle' },
-      policy: { ...testDeps().deps.policy!, checkWrite: (_p: string[], c: unknown) => { contexts.push(c); return {} }, routeTool: () => ({ action: 'allow' }) },
+      policy: { ...testDeps().deps.policy!, checkWrite: (_p: string[], c: unknown) => { contexts.push(c); return {} } },
     })
     await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'write', input: { path: 'harness/next/x.md', content: 'x' } }, ctx)
     expect(asked).toEqual([{ dir: cwd, configured: '/configured/buracle' }])
@@ -120,7 +120,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
     const repo = join(sb.root, 'buracle-clone')
     mkdirSync(join(repo, '.git'), { recursive: true })
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'buracle' }))
-    const policy = { ...testDeps().deps.policy!, checkWrite, routeTool: () => ({ action: 'allow' as const }) }
+    const policy = { ...testDeps().deps.policy!, checkWrite }
     const { buracleRepo } = defaultDeps()
     const inRepo = setup(sb, { policy, buracleRepo }, { cwd: repo })
     const r = await inRepo.fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'write', input: { path: 'harness/next/x.md', content: 'x' } }, inRepo.ctx) as { block?: boolean, reason?: string }
@@ -136,7 +136,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
     const seen: Array<{ code: string, language: string, ctx: Record<string, unknown> }> = []
     const { fp, ctx, cwd } = setup(sb, {
       evalGuard: (code, language, c) => { seen.push({ code, language, ctx: c as unknown as Record<string, unknown> }); return /rmtree|writeFileSync\('\.env'/.test(code) ? { deny: 'the cell deletes or overwrites protected files' } : {} },
-      policy: { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' }) },
+      policy: { ...testDeps().deps.policy! },
     })
     const py = await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'eval', input: { language: 'py', code: "import shutil,os; shutil.rmtree(os.path.expanduser('~/Documents'))" } }, ctx)
     expect(py).toEqual({ block: true, reason: 'Buracle Stack H01: the cell deletes or overwrites protected files' })
@@ -149,7 +149,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
 
   test('SEC-04: eval fails closed when the eval guard is missing or throws', () => withSandbox(async sb => {
     for (const evalGuard of [undefined, () => { throw new Error('boom') }]) {
-      const { fp, ctx } = setup(sb, { evalGuard, policy: { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' }) } })
+      const { fp, ctx } = setup(sb, { evalGuard, policy: { ...testDeps().deps.policy! } })
       const r = await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'eval', input: { language: 'py', code: 'print(1)' } }, ctx) as { block?: boolean, reason?: string }
       expect(r.block).toBe(true)
       expect(r.reason).toStartWith('Buracle Stack H01: the bash guard could not check this command')
@@ -157,7 +157,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
   }))
 
   test.skipIf(defaultDeps().evalGuard === undefined)('SEC-04 with the real core checkEval: the reviewed cells are blocked, harmless ones run', () => withSandbox(async sb => {
-    const { fp, ctx } = setup(sb, { evalGuard: defaultDeps().evalGuard, policy: { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' }) } })
+    const { fp, ctx } = setup(sb, { evalGuard: defaultDeps().evalGuard, policy: { ...testDeps().deps.policy! } })
     const call = (input: Record<string, unknown>) => fp.emit('tool_call', { type: 'tool_call', toolCallId: 'x', toolName: 'eval', input }, ctx) as Promise<{ block?: boolean } | undefined>
     const env = await call({ language: 'js', code: "require('fs').writeFileSync('.env', 'X=1')" }) as { block?: boolean, reason?: string } | undefined
     expect(env?.block).toBe(true)
@@ -171,7 +171,7 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
   test('SEC-11: H02 gets the symlink resolver (I4); the production resolver follows a project link into ~/.ssh', () => withSandbox(async sb => {
     let got: Record<string, unknown> | undefined
     const { realpath } = defaultDeps()
-    const { fp, ctx, cwd } = setup(sb, { realpath, policy: { ...testDeps().deps.policy!, checkWrite: (_p: string[], c: unknown) => { got = c as Record<string, unknown>; return {} }, routeTool: () => ({ action: 'allow' }) } })
+    const { fp, ctx, cwd } = setup(sb, { realpath, policy: { ...testDeps().deps.policy!, checkWrite: (_p: string[], c: unknown) => { got = c as Record<string, unknown>; return {} } } })
     mkdirSync(join(sb.home, '.ssh'), { recursive: true })
     writeFileSync(join(sb.home, '.ssh', 'authorized_keys'), 'ssh-ed25519 AAAA user\n')
     symlinkSync(join(sb.home, '.ssh', 'authorized_keys'), join(cwd, 'notes.txt'))
@@ -181,43 +181,22 @@ describe('omp extension: tool_call (H01/H02/H03/H09)', () => {
     expect(resolve?.(join(cwd, 'notes.txt'))).toBe(join(sb.home, '.ssh', 'authorized_keys'))
   }))
 
-  test('H03 denies or adds routing context; the shell nudge comes from routeTool only', () => withSandbox(async sb => {
-    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: () => ({}),
-      routeTool: call => (call.kind === 'web_search' ? { action: 'deny', reason: 'use the web-search MCP', hook: 'H03' }
-        : call.kind === 'read' ? { action: 'allow', context: ['prefer semble for intent search'] }
-          : call.kind === 'bash' && call.command?.startsWith('grep -r') ? { action: 'allow', context: ['use rg or semble instead of grep -r'] }
-            : { action: 'allow' }) } })
-    expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'web_search', input: { query: 'x' } }, ctx)).toEqual({ block: true, reason: 'Buracle Stack H03: use the web-search MCP' })
-    expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '2', toolName: 'read', input: { path: 'a.ts' } }, ctx)).toEqual({ additionalContext: 'prefer semble for intent search' })
-    expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '3', toolName: 'bash', input: { command: 'grep -r foo .' } }, ctx)).toEqual({ additionalContext: 'use rg or semble instead of grep -r' })
-    expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '4', toolName: 'bash', input: { command: 'ls' } }, ctx)).toBeUndefined()
+  test('the built-in web search, a page read and a plain grep pass without a word (criterion 2)', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: () => ({}) } })
+    for (const [toolName, input] of [['web_search', { query: 'x' }], ['read', { path: 'https://example.com' }], ['bash', { command: 'grep -r foo .' }]] as const) {
+      expect({ toolName, out: await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName, input }, ctx) }).toEqual({ toolName, out: undefined })
+    }
   }))
 
-  test('repeated routing hints are delivered once', () => withSandbox(async sb => {
-    const hint = 'use rg instead of grep -r'
-    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, checkBash: () => ({}), routeTool: () => ({ action: 'allow', context: [hint, ' ', hint] }) } })
-    expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'bash', input: { command: 'grep -r x .' } }, ctx)).toEqual({ additionalContext: hint })
-  }))
-
-  test('H03 is skipped entirely when routing strictness is off', () => withSandbox(async sb => {
-    let routed = 0
-    const live = (d: Parameters<ExtensionDeps['config']>[0]) => ({ config: { ...d, routing: { ...d.routing, strictness: 'off' as const } }, vault: '/v', shim: '/s', source: 'defaults' as const })
-    const { fp, ctx } = setup(sb, { config: live, policy: { ...testDeps().deps.policy!, routeTool: () => { routed++; return { action: 'deny', reason: 'x', hook: 'H03' } } } })
-    expect(await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'web_search', input: {} }, ctx)).toBeUndefined()
-    expect(routed).toBe(0)
-  }))
-
-  test('MCP device calls are classified with the canonical server ids', () => withSandbox(async sb => {
-    const calls: unknown[] = []
-    const { fp, ctx } = setup(sb, { policy: { ...testDeps().deps.policy!, routeTool: call => { calls.push(call.mcp); return { action: 'allow' } } } })
-    await fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'write', input: { path: 'xd://mcp__web_search_search', content: '{}' } }, ctx)
+  test('MCP calls are counted under the canonical server ids; the outer device write is not', () => withSandbox(async sb => {
+    const { fp, ctx } = setup(sb)
     await fp.emit('tool_call', { type: 'tool_call', toolCallId: '2', toolName: 'mcp__buracle_memory_memory_search', input: {} }, ctx)
-    expect(calls).toEqual([{ server: 'web-search', tool: 'search' }, { server: 'buracle-memory', tool: 'memory_search' }])
+    expect(Object.keys(loadLedger('omp', SID).mcp)).toEqual(['buracle-memory'])
   }))
 
   test('H09 runs for the main agent only and uses the session state', () => withSandbox(async sb => {
     const states: unknown[] = []
-    const policy = { ...testDeps().deps.policy!, routeTool: () => ({ action: 'allow' as const }), checkQuestion: (s: unknown) => { states.push(s); return { context: 'pause first' } } }
+    const policy = { ...testDeps().deps.policy!, checkQuestion: (s: unknown) => { states.push(s); return { context: 'pause first' } } }
     const main = setup(sb, { policy })
     saveState('omp', SID, planState())
     const r = await main.fp.emit('tool_call', { type: 'tool_call', toolCallId: '1', toolName: 'ask', input: { questions: [{ question: 'Devam edeyim mi?' }] } }, main.ctx) as { block?: boolean } | undefined
@@ -424,7 +403,7 @@ describe('omp extension: session_stop (H08/H11)', () => {
     saveState('omp', SID, planState())
     expect(await fp.emit('session_stop', stopEvent, ctx)).toEqual({ decision: 'block', reason: 'Buracle Stack H08: plan demo is IN_PROGRESS; continue with task 3' })
     expect(loadState('omp', SID).guard).toEqual({ blocksForPlan: 1, blocksInChain: 1 })
-    expect(calls).toEqual([{ input: { harness: 'omp', sessionId: SID, cwd: ctx.cwd, hookActive: false, now: 1_791_400_000_000, lastMessage: 'Done with task 2.' }, check: { exists: false, findings: [] } }])
+    expect(calls).toEqual([{ input: { harness: 'omp', sessionId: SID, cwd: ctx.cwd, hookActive: false, liveWork: false, now: 1_791_400_000_000, lastMessage: 'Done with task 2.' }, check: { exists: false, findings: [] } }])
     await Bun.sleep(0)
     expect(memory.spool).toEqual([{ sid: SID, entries: [{ ts: 1_791_400_000_000, ev: 'stop', excerpt: 'Done with task 2.' }] }])
   }))

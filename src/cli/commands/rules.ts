@@ -4,7 +4,7 @@ import { rulesLint } from '../../workflow/rules'
 import { emit, processCtx, usageError, warnCwdGone, type WorkflowCtx } from '../../workflow/result'
 
 export const name = 'rules'
-export const summary = 'Lint rules (size budget, references, routing list)'
+export const summary = 'Lint rules (size budget, references, tool list)'
 export const usage = `Usage: buracle rules lint [<rules-dir>] [--strict] [--json]
 
 Checks canonical/rules (or <rules-dir>):
@@ -12,9 +12,9 @@ Checks canonical/rules (or <rules-dir>):
   paths/*.md   frontmatter paths: ["<glob>", …] only, with valid globs
   all rules    no Buracle Stack placeholders or harness blocks (rules are not rendered), documented
                'buracle' commands only, no relative links (rules are installed elsewhere)
-  routing list the routing table (| Need | Use first | Fallback |) names only MCP servers of
-               mcp.yaml and tools of tools.yaml, and every server routing.yaml routes to (the
-               data files next to <rules-dir>, else canonical/)
+  tool list    the tool table (| Need | Works well |) names only MCP servers of mcp.yaml and
+               tools of tools.yaml, and every server mcp.yaml ships for a need (the data
+               files next to <rules-dir>, else canonical/)
 Exit 0 clean · 1 errors · 2 warnings with --strict`
 
 export async function runRules(argv: string[], io: CommandIO, ctx: WorkflowCtx): Promise<number> {

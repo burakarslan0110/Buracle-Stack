@@ -47,7 +47,7 @@ describe('the escape sentence', () => {
   })
 
   test('names the stop request in any language and says the hook records only a whole-message English or Turkish word', () => {
-    expect(STOP_GUARD_ESCAPE).toBe('The only way out is a pause: `buracle plan pause` (before a real question or a hand-back), or the user asking you to stop, wait or hold on, in any language. Buracle Stack records it only when the whole message is such a word in English or Turkish, so otherwise run `buracle plan pause --kind discussion` yourself.')
+    expect(STOP_GUARD_ESCAPE).toBe('The only way out is a pause: `buracle plan pause` (before a real question or a hand-back; `--for background --reason "<what>"` while CI, a deploy or a long command runs), or the user asking you to stop, wait or hold on, in any language. Buracle Stack records it only when the whole message is such a word in English or Turkish, so otherwise run `buracle plan pause --kind discussion` yourself.')
   })
 })
 
@@ -324,24 +324,22 @@ describe('stopGuardVerdict (H08 + H11 in one Stop handler)', () => {
 })
 
 describe('routeAuditAllowed (H23 after the stop guard)', () => {
-  const every: StopWhy[] = ['disabled', 'no-plan', 'finished', 'paused', 'awaiting-approval', 'question', 'runaway-plan', 'runaway-chain', 'blocked', 'plan-invalid', 'background-wait', 'read-only-mode', 'runaway-escalate', 'decision-answered']
+  const every: StopWhy[] = ['disabled', 'no-plan', 'finished', 'paused', 'awaiting-approval', 'question', 'runaway-plan', 'runaway-chain', 'blocked', 'plan-invalid', 'background-wait', 'read-only-mode', 'runaway-escalate', 'decision-answered', 'wait-idle', 'wait-foreground']
 
   test('only after no plan, a finished plan or a disabled guard; never after a pause, a wait for the user or a runaway release', () => {
-    expect(every.filter(why => routeAuditAllowed(why, 'enforce'))).toEqual(['disabled', 'no-plan', 'finished'])
+    expect(every.filter(why => routeAuditAllowed(why))).toEqual(['disabled', 'no-plan', 'finished'])
     expect([...ROUTE_AUDIT_AFTER].sort()).toEqual(['disabled', 'finished', 'no-plan'])
-    expect(every.filter(why => routeAuditAllowed(why, 'nudge'))).toEqual(['disabled', 'no-plan', 'finished'])
   })
 
-  test('routing.strictness off never audits; a guard that could not decide (no why) never audits', () => {
-    expect(every.filter(why => routeAuditAllowed(why, 'off'))).toEqual([])
-    expect(routeAuditAllowed(undefined, 'enforce')).toBe(false)
+  test('a guard that could not decide (no why) never audits', () => {
+    expect(routeAuditAllowed(undefined)).toBe(false)
   })
 
   test('agrees with the stop guard: a user pause releases the stop without an audit, a finished plan with one', () => {
     const paused = applyIntent(withPlan(), 'pause', 5)
-    expect(routeAuditAllowed(stopGuardVerdict(paused, input(), CFG).why, 'enforce')).toBe(false)
-    expect(routeAuditAllowed(stopGuardVerdict(withPlan({ status: 'VERIFIED' }), input(), CFG).why, 'enforce')).toBe(true)
-    expect(routeAuditAllowed(stopGuardVerdict(emptyState(), input(), CFG).why, 'enforce')).toBe(true)
+    expect(routeAuditAllowed(stopGuardVerdict(paused, input(), CFG).why)).toBe(false)
+    expect(routeAuditAllowed(stopGuardVerdict(withPlan({ status: 'VERIFIED' }), input(), CFG).why)).toBe(true)
+    expect(routeAuditAllowed(stopGuardVerdict(emptyState(), input(), CFG).why)).toBe(true)
   })
 })
 

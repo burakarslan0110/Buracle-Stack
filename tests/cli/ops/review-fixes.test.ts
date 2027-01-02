@@ -154,17 +154,17 @@ describe('F09: uninstall takes the transaction lock before anything runs', () =>
 })
 
 describe('F11: the user\'s own config.yaml keys stay after uninstall', () => {
-  test('uninstall removes repo: only; a reinstall keeps the user\'s keys', () => withSandbox(async ({ root, buracleHome }) => {
+  test('an install clears the keys an earlier version had, uninstall removes repo: only; a reinstall keeps the user\'s keys', () => withSandbox(async ({ root, buracleHome }) => {
     const repo = makeRepo(root)
-    write(join(buracleHome, 'config.yaml'), 'routing:\n  strictness: nudge\n')
+    write(join(buracleHome, 'config.yaml'), 'routing:\n  strictness: nudge\nplan:\n  size: large\nstatusline:\n  style: compact\n')
     await withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli }, async () => {
       expect(await installRun(['--yes', '--json'], memoryIO())).toBe(0)
-      expect(yamlParse(read(join(buracleHome, 'config.yaml')))).toEqual({ routing: { strictness: 'nudge' }, repo })
+      expect(yamlParse(read(join(buracleHome, 'config.yaml')))).toEqual({ statusline: { style: 'compact' }, repo })
       expect(await uninstallRun(['--yes'], memoryIO())).toBe(0)
-      expect(yamlParse(read(join(buracleHome, 'config.yaml')))).toEqual({ routing: { strictness: 'nudge' } })
+      expect(yamlParse(read(join(buracleHome, 'config.yaml')))).toEqual({ statusline: { style: 'compact' } })
       expect(await readLedger()).toEqual({})
       expect(await installRun(['--yes'], memoryIO())).toBe(0)
-      expect(yamlParse(read(join(buracleHome, 'config.yaml')))).toEqual({ routing: { strictness: 'nudge' }, repo })
+      expect(yamlParse(read(join(buracleHome, 'config.yaml')))).toEqual({ statusline: { style: 'compact' }, repo })
     })
   }))
 })

@@ -20,7 +20,7 @@ short-description: Reproduce, root-cause, RED test, fix at the source, prove it 
 
 Own one defect from report to proven fix without a plan file. Use the `plan-build` skill instead when the user wants a reviewed plan and an approval gate before code, and the `goal-build` skill for new behavior.
 
-No plan is registered, so no stop guard holds this run open: you keep it going yourself until *Done means* is satisfied, the budget is used or a real blocker stops you.
+No plan is registered, so no stop guard holds this run open: you keep it going yourself until *Done means* is satisfied or a real blocker stops you.
 
 ## Ground rules
 
@@ -31,7 +31,7 @@ No plan is registered, so no stop guard holds this run open: you keep it going y
 5. **Proven means run.** Done requires the original symptom re-run on the real program, not only the new test passing.
 6. **The bug stays yours.** Size or difficulty never hands it to another workflow. Stop only for a real blocker, and name the step that clears it. If the investigation shows the "bug" is missing behavior or a quality gap, say so and keep going toward the end state the user asked for when it is safely inferable; ask only when the new reading needs a product decision.
 7. **Competing hypotheses run in parallel.** When the investigation leaves two or more plausible root causes, give each to a read-only lane whose job is to refute it (*Lanes*), and keep the one that survives with `file:line` evidence. The fix itself stays in your session.
-8. **The run has a budget** (*Budget*): two active hours, one review, one fix round and two long runs. At a limit you hand back with the open points instead of starting another round.
+8. **No budget, evidence decides.** The run takes the rounds and the time the bug needs. When the same failure comes back with nothing new learned, or only the user can lift the blocker, hand back with the open points and ask instead of trying again.
 9. **Report per the *Plain language* rule,** in the user's language: the outcome first, then the failure path as a numbered list from the symptom to the root cause when the cause sits more than one call away from the symptom. No diagram in the reply.
 
 ## Lanes
@@ -50,7 +50,7 @@ Lanes follow the *Parallel agents* rule; each is a read-only agent you launch wi
    - **Current branch:** nothing to set up.
    - **New branch:** `buracle worktree branch <slug> --prefix bugfix --json` before editing. It switches to `bugfix/<slug>` (or `-2` and so on when that name is taken) from the current HEAD and records the base, so the review diffs only this fix. Uncommitted changes come along; mention them in the report. Use the branch it prints from here on, in the commit and the report.
    - **Worktree, squash-merged once the fix is proven:** `buracle worktree create <slug> --prefix bugfix --json`, then make every edit and run every command under the `path` it prints. Its warning that no plan was marked, or that the session's plan was left untouched, is expected: bugfix has no plan file. The merge happens in Finish.
-3. Memory pass: `memory_search` for the error text and the module, at most three queries; `memory_get` at most three hits. A matching gotcha is a lead, not a verdict.
+3. Memory pass: `memory_search` for the error text and the module, then `memory_get` the useful hits. A matching gotcha is a lead, not a verdict.
 
 ## Progress
 
@@ -60,21 +60,11 @@ Buracle Stack shows the run live, in the workflow band above the prompt and in t
 - Each phase: `buracle flow phase <id>` as its section begins, with `investigate`, `red`, `fix`, `prove`, `gate`, `finish`.
 - End: `buracle flow end --outcome done` after the report; `--outcome failed` when a blocker stops the run; `--outcome cancelled` when the user drops it.
 
-## Budget
+## Long runs and waits
 
-`buracle flow budget` shows what the run has used. The time you wait for the user is left out. The time you wait for a worker, a reviewer or a long command counts.
-
-Count each of these before you start it:
-
-| Command | Counts | Limit |
-|---|---|---|
-| `buracle flow budget --review` | one reviewer launch, wherever the reviewer runs: a subagent, a worker, another terminal or another model | 1 |
-| `buracle flow budget --fix-round` | one round of fixes after the review or a failed gate, with all its fixes together | 1 |
-| `buracle flow budget --long-run` | one measurement or test run of more than about ten minutes | 2 |
-
-- **At a limit** (the count is refused with exit 1, or a note says that the budget is used): finish the step in progress and start nothing new. Then hand back: what is proven (command → result), every open point, and one question with three options: one more round, accept the open points, stop. When the user wants one more round, record it with `buracle flow budget --grant` and continue.
-- **Long measurements.** Before the first one, write down the result that counts as fixed and tell the user how long the run takes. Run it in full twice: once before the fix as the baseline, once on the final code. Between them, compare attempts on a small sample that takes a few minutes. A result that misses the bar is an open point, not a reason to move the bar.
-- **More reviewers than one** run only when the user asks for them. Record one `--grant` for each extra reviewer, launch them all at once on the same diff, and fix what they find in one fix round.
+- **Long measurements.** Before the first one, write down the result that counts as fixed and tell the user how long the run takes. Between full runs, compare attempts on a small sample that takes a few minutes. A result that misses the bar is an open point, not a reason to move the bar.
+- **Waiting.** When the harness wakes you on finished background work, end the turn and check the result first when you wake. Where nothing does, wait in the foreground. Never ask whether to keep waiting.
+- **More reviewers than one** run only when the user asks for them: launch them all at once on the same diff, and fix what they find together.
 
 ## 1. Investigate
 
@@ -97,9 +87,9 @@ src/billing/total.ts:27 — sumItems loops while i < items.length - 1, so the la
 ## 3. Fix at the source
 
 - `buracle flow phase fix`.
-- Change the code at the root cause, minimally. Touching a shared function: list its callers with codegraph and run their tests too.
+- Change the code at the root cause, minimally. Touching a shared function: find its callers (codegraph shows them fast) and run their tests too.
 - Forbidden: special cases keyed on the reproduction input; catching and swallowing the error; sleeps or retries that hide a race; a null check at the crash site that ignores why the value is null; editing the test to accept the wrong result; unrelated refactors.
-- Same flaw elsewhere? Run semble `find_related` on the faulty code. Fix copies that share the root cause; list other look-alikes as follow-ups.
+- Same flaw elsewhere? semble `find_related` on the faulty code finds look-alikes. Fix copies that share the root cause; list other look-alikes as follow-ups.
 - The RED test passes now, and so do the tests of every module you touched.
 - **RED still fails after the fix:** the root cause is not proven. Revert this edit with the edit tools (never `git checkout --` or `git restore` on a file that may also hold the user's changes), re-run the original reproduction, and go back to Investigate with the new evidence. Never stack a second patch on an unproven one.
 
@@ -117,7 +107,7 @@ src/billing/total.ts:27 — sumItems loops while i < items.length - 1, so the la
 
 ## Talking to the user
 
-Reply in the language the user writes in. Ask only where to work (Setup), for missing reproduction details, an environment blocker, a fix that needs a product decision, a used budget, and the end question in Finish. `plan.questions: false` drops only the where-to-work question; the others stop the run on a real blocker or a decision that is the user's, so they stay. Use your structured-question tool with 2 to 4 concrete options, your recommendation first; if it is unavailable, ask in plain text with numbered options and end the turn.
+Reply in the language the user writes in. Ask only where to work (Setup), for missing reproduction details, an environment blocker, a fix that needs a product decision, a loop that learns nothing new, and the end question in Finish. `plan.questions: false` drops only the where-to-work question; the others stop the run on a real blocker or a decision that is the user's, so they stay. Use your structured-question tool with 2 to 4 concrete options, your recommendation first; if it is unavailable, ask in plain text with numbered options and end the turn.
 
 Go by the meaning of the reply, in whatever language it comes:
 
@@ -130,28 +120,20 @@ Go by the meaning of the reply, in whatever language it comes:
 
 Never ask whether to continue between phases; just continue.
 
-## Tool routing
+## Tools
 
-| Need | Use | Fallback |
-|---|---|---|
-| Where an error is raised, exact strings | `rg` | none |
-| Code by intent, other paths producing the same data | semble `search`; look-alikes: `find_related` | `rg` |
-| Who called this with bad input, what returned it, blast radius | codegraph (`codegraph_explore`) | `rg` on the symbol |
-| Library behavior at the installed version | context7: `resolve-library-id`, then `query-docs` | web-fetch on the official docs |
-| Known issues for an error message, fixed versions | web-search, then web-fetch the issue or changelog | none |
-| Correct usage in public code | grep (public code search) | web-search |
-| Earlier gotchas and decisions | buracle-memory: `memory_search`, then `memory_get` | `buracle mem search "<q>"` |
-| Reproducing or proving a UI bug | chrome-devtools | the repo's Playwright setup |
-| Long test, build or log output | the shell with the output narrowed, keeping every failure and error with its full message | none |
+- `rg` finds where an error text is raised; semble finds other code that produces the same data, by intent.
+- When the path leaves the code you have read, codegraph shows who passed the bad input and what returned the bad value, one layer per call.
+- When a library's behavior is in doubt, context7 has the docs of the installed version, and a web search for the exact error text finds known issues and the versions that fixed them.
+- To reproduce or prove a UI bug, chrome-devtools, the harness's own browser tool, `playwright-cli` or the repo's Playwright setup shows the real page.
 
-Use codegraph whenever the path leaves the code you have already read; skip it while the defect is confined to one function you fully understand. An empty search result is not proof of absence. If a server is down, use the fallback and say so in the report.
-Where the harness has a built-in browser tool and no chrome-devtools server, use that tool wherever this skill says chrome-devtools.
+These are suggestions: another tool that answers the question is fine. Narrow long output but keep every failure and error with its full message. An empty search result is not proof of absence.
 
 ## When things go wrong
 
 - **Cannot reproduce:** [references/investigate.md](references/investigate.md), *Cannot reproduce*. Never ship a fix for a bug you have not seen fail, unless the user explicitly accepts a speculative fix; label it as one in the report.
 - **The environment blocks the reproduction** (an expired login, a private registry, a service only the user has): the *Environment blocker* protocol in [references/investigate.md](references/investigate.md). Never reason around it; only the user may choose to go on without running it.
-- **Root cause in a dependency:** confirm it with context7 and web-search (a known issue, fixed in a newer version?). If a patch-level upgrade within the project's constraints fixes it, propose it and upgrade after the user agrees. Otherwise work around it at your boundary, cover the workaround with a test, and link the upstream issue.
+- **Root cause in a dependency:** confirm it in its docs, changelog or issues (a known issue, fixed in a newer version?). If a patch-level upgrade within the project's constraints fixes it, propose it and upgrade after the user agrees. Otherwise work around it at your boundary, cover the workaround with a test, and link the upstream issue.
 - **The proper fix needs a redesign:** it is still your bug. Explain the root cause, propose the proper fix and a minimal safe alternative with their trade-offs, ask once, then carry out the choice.
 - **Flaky reproduction:** make it deterministic first (fixed seed, fake clock, forced ordering), or raise its rate until it is debuggable ([references/investigate.md](references/investigate.md), *Reproduce first*).
 - **Unrelated failures in the full suite:** check them on the unmodified code in a throwaway worktree. Report pre-existing failures; never fix or hide them silently.

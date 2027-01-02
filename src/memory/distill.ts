@@ -395,12 +395,20 @@ export function statedByUser(stated: string | undefined, prompts: readonly strin
   return prompts.some(p => sameWords(p).includes(quote))
 }
 
+/** From this similarity on, two evidence lines of one session say the same. */
+const SAME_EVIDENCE = 0.8
+
 /** Appends one evidence line to an existing memory, under the brain lock, without touching a protected one. */
-async function appendEvidence(o: { sessionId: string, ref: BrainRef, nowMs: number }, target: MemItem, line: string): Promise<void> {
+async function appendEvidence(o: { sessionId: string, ref: BrainRef, nowMs: number }, target: MemItem, text: string): Promise<void> {
+  const from = `(from ${o.sessionId}): `
+  const line = `- ${new Date(o.nowMs).toISOString().slice(0, 10)} ${from}${text}`
   const tref = target.layer === 'person' ? personRef() : o.ref
   await withBrainLock(tref, async () => {
     const cur = await getStored(tref, target.id)
     if (!cur || memProtected(cur.item)) return
+    // A continued session is distilled again after every quiet stretch, so the same evidence comes back: it is kept once.
+    const said = cur.item.body.split('\n').filter(l => l.startsWith('- ') && l.includes(from)).map(l => l.slice(l.indexOf(from) + from.length))
+    if (said.some(s => s === text || memTitleSimilarity(s, text) >= SAME_EVIDENCE)) return
     const at = new Date(o.nowMs).toISOString()
     const next = cur.item.body.includes('\nEvidence:\n') || cur.item.body.startsWith('Evidence:\n') ? `${cur.item.body}\n${line}` : `${cur.item.body}${cur.item.body === '' ? '' : '\n\n'}Evidence:\n${line}`
     await saveItem(tref, { ...cur.item, body: memClip(next, 20_000), updated: at, version: cur.item.version + 1, history: [...cur.item.history, { at, by: 'buracle', what: `new evidence from ${o.sessionId}` }].slice(-8) }, cur.keep, { nowMs: o.nowMs })
@@ -415,11 +423,11 @@ async function applyCandidate(ctx: MemoryCtx, c: Candidate, o: { sessionId: stri
   const decision: DistillDecision = { op: 'add', title, type: c.type, confidence: c.confidence }
   const choice = distillDecision({ type: c.type, title }, o.existing.map(i => ({ id: i.id, type: i.kind, title: i.title })))
   const target = choice.target !== undefined ? o.existing.find(i => i.id === choice.target) : undefined
-  const evidenceLine = () => `- ${new Date(o.nowMs).toISOString().slice(0, 10)} (from ${o.sessionId}): ${memClip(memOneLine(description !== '' ? description : body), 300)}`
+  const evidence = memClip(memOneLine(description !== '' ? description : body), 300)
   // The model aimed the candidate at an existing memory: only its evidence is new, even under an identical title (PRD R3).
   const aimed = c.update !== undefined ? o.existing.find(i => i.id === c.update) : undefined
   if (aimed !== undefined && !memProtected(aimed)) {
-    await appendEvidence(o, aimed, evidenceLine())
+    await appendEvidence(o, aimed, evidence)
     return { ...decision, op: 'update', target: aimed.id }
   }
   let against: MemoryConflict[] | undefined
@@ -429,7 +437,7 @@ async function applyCandidate(ctx: MemoryCtx, c: Candidate, o: { sessionId: stri
     if (memProtected(target)) {
       against = [{ id: target.id, why: conflictWhy(target) }]
     } else {
-      await appendEvidence(o, target, evidenceLine())
+      await appendEvidence(o, target, evidence)
       return { ...decision, op: 'update', target: target.id }
     }
   }

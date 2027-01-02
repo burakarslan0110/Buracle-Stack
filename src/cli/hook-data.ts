@@ -2,14 +2,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentDoc, CanonicalBundle, McpCatalog, RuleDoc, SkillDoc, ToolsCatalog } from '../core/catalog'
 import type { Notice } from '../core/notices'
-import type { RoutingPolicy } from '../core/policy/routing'
 import { loadCanonicalSync } from '../engine/canonical'
 import { log } from '../engine/log'
 
 export const HOOK_DATA_REL = 'harness/hook-data.json'
 const HOOK_DATA_VERSION = 1
 
-export type HookSkill = Pick<SkillDoc, 'id' | 'dir' | 'frontmatter' | 'triggers'>
+export type HookSkill = Pick<SkillDoc, 'id' | 'dir' | 'frontmatter'>
 export type HookAgent = Pick<AgentDoc, 'id' | 'file' | 'frontmatter'>
 export type HookRule = Pick<RuleDoc, 'id' | 'scope' | 'file' | 'frontmatter'>
 
@@ -18,7 +17,6 @@ export interface HookData {
   generator: string
   mcp: McpCatalog
   tools: ToolsCatalog
-  routing: RoutingPolicy
   skills: HookSkill[]
   agents: HookAgent[]
   rules: HookRule[]
@@ -27,7 +25,7 @@ export interface HookData {
   warnings: string[]
 }
 
-const LAZY_FIELDS = ['config', 'hooks', 'statusline', 'triggers', 'tips'] as const
+const LAZY_FIELDS = ['config', 'hooks', 'statusline', 'tips'] as const
 
 export function hookData(bundle: CanonicalBundle): HookData {
   return {
@@ -35,8 +33,7 @@ export function hookData(bundle: CanonicalBundle): HookData {
     generator: 'buracle build (src/cli/hook-data.ts): what the Claude and Codex command hooks read of canonical/',
     mcp: bundle.mcp,
     tools: bundle.tools,
-    routing: bundle.routing,
-    skills: bundle.skills.map(s => ({ id: s.id, dir: s.dir, frontmatter: s.frontmatter, ...(s.triggers !== undefined ? { triggers: s.triggers } : {}) })),
+    skills: bundle.skills.map(s => ({ id: s.id, dir: s.dir, frontmatter: s.frontmatter })),
     agents: bundle.agents.map(a => ({ id: a.id, file: a.file, frontmatter: a.frontmatter })),
     rules: bundle.rules.map(r => ({ id: r.id, scope: r.scope, file: r.file, frontmatter: r.frontmatter })),
     notices: (bundle.notices ?? []).map(n => ({ ...n })),
@@ -59,10 +56,9 @@ function isStrList(x: unknown): x is string[] {
 
 function validHookData(x: unknown): x is HookData {
   if (!isObj(x) || x['v'] !== HOOK_DATA_VERSION) return false
-  const { mcp, tools, routing, skills, agents, rules } = x
+  const { mcp, tools, skills, agents, rules } = x
   if (!isObj(mcp) || !isObj(mcp['servers']) || !Object.values(mcp['servers']).every(isObj)) return false
   if (!isObj(tools) || !Array.isArray(tools['tools'])) return false
-  if (!isObj(routing) || !Array.isArray(routing['categories'])) return false
   if (!Array.isArray(skills) || !skills.every(s => isObj(s) && typeof s['id'] === 'string' && typeof s['dir'] === 'string' && isObj(s['frontmatter']))) return false
   if (!Array.isArray(agents) || !agents.every(a => isObj(a) && typeof a['id'] === 'string' && typeof a['file'] === 'string' && isObj(a['frontmatter']))) return false
   if (!Array.isArray(rules) || !rules.every(r => isObj(r) && typeof r['id'] === 'string' && (r['scope'] === 'always' || r['scope'] === 'paths') && typeof r['file'] === 'string' && isObj(r['frontmatter']))) return false
@@ -118,7 +114,7 @@ export function hookBundle(repoRoot: string, load: (root: string) => CanonicalBu
     lazyProp(rule, 'body', () => docOf(b => b.rules, 'rule', r.id, 'body').body)
     return rule as RuleDoc
   })
-  const bundle = { root, mcp: data.mcp, tools: data.tools, routing: data.routing, skills, agents, rules, notices: data.notices ?? [], missing: data.missing, warnings: data.warnings }
+  const bundle = { root, mcp: data.mcp, tools: data.tools, skills, agents, rules, notices: data.notices ?? [], missing: data.missing, warnings: data.warnings }
   for (const field of LAZY_FIELDS) lazyProp(bundle, field, () => fullBundle(field)[field])
   return bundle as unknown as CanonicalBundle
 }

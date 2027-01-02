@@ -1,19 +1,17 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CatalogSkill } from '../../core/catalog'
 import { catalogMcp, catalogSkills } from '../../core/catalog'
 import type { BuracleConfig } from '../../core/config'
-import type { McpHealth, RoutingPolicy } from '../../core/policy/routing'
+import type { McpHealth } from '../../core/policy/routing'
 import { capabilityCard, mcpUnavailable } from '../../core/policy/routing'
-import type { CompiledTriggers, PromptRoute } from '../../core/policy/skill-router'
-import { compileTriggers, domainState, routePrompt, routeText } from '../../core/policy/skill-router'
+import type { PromptRoute, SkillIndex } from '../../core/policy/skill-router'
+import { indexSkills, routePrompt, routeText } from '../../core/policy/skill-router'
 import type { UsageLedger } from '../../core/policy/usage'
 import type { WorkspaceInfo } from '../../core/workspace'
 import { atomicWriteSync, ensureDirSync, readJsonSafeSync } from '../../engine/fsx'
 import * as paths from '../../engine/paths'
 import type { AdapterContext } from '../registry'
-import { projectDeps as readProjectDeps } from '../shared/project-deps'
-import { mcpHealth, readMcpHealth, readWorkspace as readSessionWorkspace, routingPolicy, saveWorkspace as saveSessionWorkspace } from '../shared/pipeline/index'
+import { mcpHealth, readMcpHealth, readWorkspace as readSessionWorkspace, saveWorkspace as saveSessionWorkspace } from '../shared/pipeline/index'
 import { HARNESS_REL } from './constants'
 import { H, isObj } from './hook-io'
 
@@ -22,7 +20,7 @@ export const readHealth = (nowMs: number = Date.now()): McpHealth => readMcpHeal
 export function capabilityCardText(ctx: AdapterContext, health: McpHealth = mcpHealth(ctx, H, Date.now())): string {
   const mcp = catalogMcp(ctx.canonical.mcp, H).filter(m => !mcpUnavailable(health[m.id]))
   const lsp = ctx.canonical.tools.tools.flatMap(t => (t.lsp !== undefined ? [t.lsp.id] : []))
-  return capabilityCard({ policy: routingPolicy(ctx), mcp, plugins: [], harness: H, lsp })
+  return capabilityCard({ mcp, plugins: [], harness: H, lsp })
 }
 
 export function pluginRoot(repoRoot: string, env: (name: string) => string | undefined): string {
@@ -36,47 +34,19 @@ export function pluginServers(root: string): string[] | undefined {
   return Object.keys(r.value['mcpServers']).sort()
 }
 
-export function availableServers(root: string, health: McpHealth, ctx: AdapterContext): string[] {
-  const installed = pluginServers(root) ?? catalogMcp(ctx.canonical.mcp, H).map(m => m.id)
-  return installed.filter(id => !mcpUnavailable(health[id]))
-}
-
 export const readWorkspace = (sid: string): WorkspaceInfo | undefined => readSessionWorkspace({ paths }, H, sid)
 export const saveWorkspace = (sid: string, info: WorkspaceInfo): void => { saveSessionWorkspace({ paths }, H, sid, info) }
 
-export function projectDeps(root: string | undefined): string[] | undefined {
-  if (root === undefined) return undefined
-  const deps = readProjectDeps(root)
-  return deps.length > 0 ? deps : undefined
-}
-
-export interface RouterData { compiled: CompiledTriggers; policy: RoutingPolicy; autoload?: boolean }
-
-export function routerData(ctx: AdapterContext): RouterData {
-  const strictness = ctx.config.routing.strictness
-  const policy: RoutingPolicy = { ...ctx.canonical.routing, strictness, ...(strictness === 'off' ? { categories: [] } : {}) }
-  const skills: CatalogSkill[] = catalogSkills(ctx.canonical.skills)
-  return { compiled: compileTriggers(skills, policy), policy, autoload: ctx.config.skills?.autoload !== false }
-}
+export const skillIndex = (ctx: AdapterContext): SkillIndex => indexSkills(catalogSkills(ctx.canonical.skills))
 
 export interface PromptRouting {
   route: PromptRoute
   text?: string
 }
 
-export function promptRouting(prompt: string, data: RouterData, o: { ledger: UsageLedger, available: readonly string[], deps?: readonly string[], pluginRoot: string }): PromptRouting {
-  const opts: Parameters<typeof routePrompt>[2] = { harness: H, loaded: Object.keys(o.ledger.skills), available: o.available }
-  if (o.deps !== undefined) opts.deps = o.deps
-  const domain = domainState(o.ledger, data.autoload)
-  if (domain !== undefined) opts.domain = domain
-  let route = routePrompt(prompt, data.compiled, opts)
-  const text = routeText(route, H, data.policy, { triggers: data.compiled, skillFile: id => join(o.pluginRoot, 'skills', id, 'SKILL.md') })
-  return text !== undefined ? { route, text } : { route }
-}
-
-export function memoryOnlyRouting(_signals: { recall: boolean, write: boolean }, _available: readonly string[], strictness: RoutingPolicy['strictness']): PromptRouting {
-  const route: PromptRoute = { invoked: [], load: [], candidates: [], categories: [] }
-  const text = routeText(route, H, { strictness, categories: [] })
+export function promptRouting(prompt: string, index: SkillIndex, o: { ledger: UsageLedger, pluginRoot: string }): PromptRouting {
+  const route = routePrompt(prompt, index, { harness: H, loaded: Object.keys(o.ledger.skills) })
+  const text = routeText(route, H, { index, skillFile: id => join(o.pluginRoot, 'skills', id, 'SKILL.md') })
   return text !== undefined ? { route, text } : { route }
 }
 

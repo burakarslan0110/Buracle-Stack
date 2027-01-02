@@ -7,10 +7,6 @@ import { defaultConfig, mergeConfig } from '../core/config'
 import { validateNotices, type Notice, type NoticeCatalog } from '../core/notices'
 import { validateTips, type Tip, type TipCatalog } from '../core/tips'
 import { validateHooksMatrix } from '../core/policy/hooks-matrix'
-import type { RoutingPolicy } from '../core/policy/routing'
-import { validateRoutingPolicy } from '../core/policy/routing'
-import type { SkillTriggerTable } from '../core/policy/skill-router'
-import { parseSkillTriggers, validateSkillTriggers } from '../core/policy/skill-router'
 import * as paths from './paths'
 import { parseYaml } from './yaml'
 
@@ -118,19 +114,6 @@ export function loadCanonicalSync(root: string = paths.canonicalDir()): Canonica
     if (rawHooks !== null && typeof rawHooks === 'object' && Array.isArray((rawHooks as { hooks?: unknown }).hooks)) hooks = rawHooks as HooksMatrix
     else problems.push('hooks.yaml: expected { hooks: [...] }')
   }
-  let routing: RoutingPolicy = { strictness: config.routing.strictness, categories: [] }
-  const rawRouting = readData('routing.yaml', false)
-  if (rawRouting !== undefined) {
-    const r = rawRouting as { strictness?: unknown, categories?: unknown }
-    if (rawRouting !== null && typeof rawRouting === 'object' && Array.isArray(r.categories)) routing = rawRouting as RoutingPolicy
-    else problems.push('routing.yaml: expected { strictness, categories: [...] }')
-  }
-  let triggers: SkillTriggerTable | undefined
-  const rawTriggers = readData('skill-triggers.yaml', false)
-  if (rawTriggers !== undefined) {
-    if (rawTriggers !== null && typeof rawTriggers === 'object' && !Array.isArray(rawTriggers)) triggers = parseSkillTriggers(rawTriggers).table
-    else problems.push('skill-triggers.yaml: expected a mapping with version, categories and domains')
-  }
   let statusline: StatuslineCatalog = {}
   const rawStatus = readData('statusline.yaml', false)
   if (rawStatus !== undefined) {
@@ -153,15 +136,6 @@ export function loadCanonicalSync(root: string = paths.canonicalDir()): Canonica
   }
 
   if (rawHooks !== undefined && hooks === rawHooks) for (const e of validateHooksMatrix(rawHooks)) warnings.push(`hooks.yaml: ${e}`)
-  if (rawRouting !== undefined && routing === rawRouting) for (const e of validateRoutingPolicy(rawRouting, Object.keys(mcp.servers))) warnings.push(`routing.yaml: ${e}`)
-
-  if (rawRouting !== undefined && routing.categories.length > 0) {
-    const ids = new Set(routing.categories.map(c => c.id))
-    for (const [id, s] of Object.entries(mcp.servers)) {
-      for (const cat of s.routing) if (!ids.has(cat)) warnings.push(`mcp.yaml: servers.${id}.routing references unknown category ${JSON.stringify(cat)}`)
-    }
-  }
-
   const docOf = (file: string): { frontmatter: Record<string, unknown>, body: string } | undefined => {
     try {
       return parseFrontmatter(readFileSync(join(root, file), 'utf8'))
@@ -211,24 +185,8 @@ export function loadCanonicalSync(root: string = paths.canonicalDir()): Canonica
     if (doc) agents.push({ id, file, frontmatter: doc.frontmatter, body: doc.body })
   }
 
-  if (triggers !== undefined) {
-    const known = {
-      skills: skills.map(s => ({ id: s.id, invocation: typeof s.frontmatter['invocation'] === 'string' ? s.frontmatter['invocation'] : undefined, userInvocable: s.frontmatter['user-invocable'] !== false })),
-      categories: routing.categories.map(c => c.id),
-    }
-    for (const e of validateSkillTriggers(rawTriggers, known)) warnings.push(`skill-triggers.yaml: ${e}`)
-    const table = triggers
-    // A skill carries its domain triggers (`domains:`), which every harness's router compiles from the skill list.
-    for (const s of skills) { const t = table.domains[s.id]; if (t !== undefined) s.triggers = t }
-    if (routing.categories.some(c => table.categories[c.id] !== undefined && c.triggers === undefined)) {
-      routing = { ...routing, categories: routing.categories.map(c => (table.categories[c.id] !== undefined && c.triggers === undefined ? { ...c, triggers: table.categories[c.id] } : c)) }
-    }
-  }
-
   if (problems.length > 0) throw new CanonicalError(root, problems)
-  const bundle: CanonicalBundle = { root, config, mcp, tools, hooks, routing, statusline, rules, skills, agents, notices, tips, missing, warnings }
-  if (triggers !== undefined) bundle.triggers = triggers
-  return bundle
+  return { root, config, mcp, tools, hooks, statusline, rules, skills, agents, notices, tips, missing, warnings }
 }
 
 export async function loadCanonical(root?: string): Promise<CanonicalBundle> {

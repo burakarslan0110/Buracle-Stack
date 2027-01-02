@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { renderInstallStyled, run as installRun, runInstallFlow } from '../../../src/cli/commands/install'
+import { BYPASS_QUESTION, BYPASS_STEP, renderInstallStyled, run as installRun, runInstallFlow } from '../../../src/cli/commands/install'
 import { cliVersion } from '../../../src/cli/router'
 import { makeStyle } from '../../../src/cli/ui/style'
 import { loadCanonicalSync } from '../../../src/engine/canonical'
@@ -27,6 +27,11 @@ function read(p: string): string {
 
 function codexPlan(home: string, files: Record<string, string>): Plan {
   return { id: 'codex', harness: 'codex', ops: Object.entries(files).map(([rel, content]) => ({ kind: 'file' as const, path: join(home, rel), content, owner: 'codex' })) }
+}
+
+/** The no-approval choice is made, so a first install asks nothing about it. */
+function bypassChosen(): void {
+  atomicWriteSync(paths.userConfigFile(), 'permissions:\n  bypass: true\n')
 }
 
 describe('install output for a terminal', () => {
@@ -108,9 +113,53 @@ describe('install in a checkout without a built harness/ (a dev checkout)', () =
   }))
 })
 
+describe('the no-approval mode is the user\'s choice on the first install (permissions.bypass)', () => {
+  const bypass = (): unknown => (existsSync(paths.userConfigFile()) ? (yamlParse(read(paths.userConfigFile())) as { permissions?: { bypass?: unknown } }).permissions?.bypass : undefined)
+
+  for (const answer of [true, false]) {
+    test(`a terminal is asked once, before any plan, and "${answer ? 'yes' : 'no'}" is saved`, () => withSandbox(async ({ root, home }) => {
+      const repo = makeRepo(root)
+      const seen: boolean[] = []
+      const codex = fakeAdapter('codex', { plan: c => { seen.push(c.config.permissions.bypass); return codexPlan(home, { '.codex/hooks.json': '{}\n' }) } })
+      const asked: string[] = []
+      await withDeps({ repoRoot: () => repo, adapters: async () => [codex], runCli: fakeCli().runCli, confirm: async q => { asked.push(q); return answer } }, async () => {
+        expect(await installRun([], memoryIO({ tty: true }))).toBe(0)
+        expect(asked).toEqual([BYPASS_QUESTION])
+        expect(bypass()).toBe(answer)
+        expect([...new Set(seen)]).toEqual([answer])
+        expect(await installRun([], memoryIO({ tty: true }))).toBe(0)
+        expect(asked).toHaveLength(1)
+      })
+    }))
+  }
+
+  test('a value the user set is not asked about; a dry run asks nothing; --yes names the setting once', () => withSandbox(async ({ root, home }) => {
+    const repo = makeRepo(root)
+    const codex = fakeAdapter('codex', { plan: () => codexPlan(home, { '.codex/hooks.json': '{}\n' }) })
+    await withDeps({ repoRoot: () => repo, adapters: async () => [codex], runCli: fakeCli().runCli, confirm: async () => { throw new Error('must not ask') } }, async () => {
+      expect(await installRun(['--dry-run'], memoryIO({ tty: true }))).toBe(0)
+      const first = await runInstallFlow({ dryRun: false, yes: true, json: false }, memoryIO())
+      expect(first.steps).toContain(BYPASS_STEP)
+      expect(bypass()).toBeUndefined()
+      expect((await runInstallFlow({ dryRun: false, yes: true, json: false }, memoryIO())).steps).not.toContain(BYPASS_STEP)
+    })
+  }))
+
+  test('an explicit setting before the first install stands', () => withSandbox(async ({ root, home, buracleHome }) => {
+    const repo = makeRepo(root)
+    mkdirSync(buracleHome, { recursive: true })
+    writeFileSync(join(buracleHome, 'config.yaml'), 'permissions:\n  bypass: true\n')
+    const codex = fakeAdapter('codex', { plan: () => codexPlan(home, { '.codex/hooks.json': '{}\n' }) })
+    await withDeps({ repoRoot: () => repo, adapters: async () => [codex], runCli: fakeCli().runCli, confirm: async () => { throw new Error('must not ask') } }, async () => {
+      expect(await installRun([], memoryIO({ tty: true }))).toBe(0)
+    })
+  }))
+})
+
 describe('install progress on a terminal', () => {
   test('each step shows as it finishes, in order, with what it did; the second run says what is already up to date', () => withSandbox(async ({ root, home }) => {
     const repo = makeRepo(root)
+    bypassChosen()
     const codex = fakeAdapter('codex', { plan: () => codexPlan(home, { '.codex/hooks.json': '{}\n' }) })
     const asked: string[] = []
     await withDeps({ repoRoot: () => repo, adapters: async () => [codex], runCli: fakeCli().runCli, confirm: async q => { asked.push(q); return false } }, async () => {
@@ -138,6 +187,7 @@ describe('install progress on a terminal', () => {
 
   test('a rare-case question waits until no step runs, and the plan is shown again after a yes', () => withSandbox(async ({ root, home }) => {
     const repo = makeRepo(root)
+    bypassChosen()
     const codex = fakeAdapter('codex', {
       plan: (ctx) => {
         if ((ctx as { force?: boolean }).force !== true) throw Object.assign(new Error('Codex is running (pid 42).'), { code: 'HARNESS_BUSY', exitCode: 2 })
@@ -312,6 +362,20 @@ describe('buracle install', () => {
     })
   }))
 
+  test('a skill Buracle Stack no longer ships goes with its folders; a file the user put there stays', () => withSandbox(async ({ root, home }) => {
+    const repo = makeRepo(root, { 'harness/agents-skills/plan-build/SKILL.md': '# spec\n', 'harness/agents-skills/old/SKILL.md': '# old\n', 'harness/agents-skills/old/agents/openai.yaml': 'x: 1\n', 'harness/agents-skills/noted/SKILL.md': '# n\n' })
+    await withDeps({ repoRoot: () => repo, adapters: async () => [fakeAdapter('codex')], runCli: fakeCli().runCli, fetch: noNetwork }, async () => {
+      expect(await installRun(['--yes'], memoryIO())).toBe(0)
+      const skills = join(home, '.agents/skills')
+      expect(readdirSync(skills).sort()).toEqual(['noted', 'old', 'plan-build'])
+      writeFileSync(join(skills, 'noted/my-notes.md'), 'mine\n')
+      for (const id of ['old', 'noted']) rmSync(join(repo, 'harness/agents-skills', id), { recursive: true })
+      expect(await installRun(['--yes'], memoryIO())).toBe(0)
+      expect(readdirSync(skills).sort()).toEqual(['noted', 'plan-build'])
+      expect(readdirSync(join(skills, 'noted'))).toEqual(['my-notes.md'])
+    })
+  }))
+
   test('agents-skills links are not made when only Claude Code is installed', () => withSandbox(async ({ root, home }) => {
     const repo = makeRepo(root, { 'harness/agents-skills/plan-build/SKILL.md': '# spec\n' })
     await withDeps({ repoRoot: () => repo, adapters: async () => [fakeAdapter('claude'), fakeAdapter('codex', { installed: false })], runCli: fakeCli().runCli }, async () => {
@@ -428,6 +492,7 @@ describe('buracle install', () => {
 
   test('on a terminal the install applies at once: no question when no rare case comes up', () => withSandbox(async ({ root, home }) => {
     const repo = makeRepo(root)
+    bypassChosen()
     const asked: string[] = []
     await withDeps({ repoRoot: () => repo, adapters: async () => [], runCli: fakeCli().runCli, confirm: async q => { asked.push(q); return false } }, async () => {
       expect(await installRun([], memoryIO({ tty: true }))).toBe(0)

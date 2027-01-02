@@ -39,12 +39,12 @@ curl -fsSL https://stack.buracle.dev/install.sh | bash
 Bugün Claude Code, yarın Codex, yan projede OpenCode kullanıyor olabilirsin. Her birinin kendi yapılandırma biçimi, kendi skill klasörü ve kendi hafızası var, zamanla birbirlerinden kopuyorlar. Buracle Stack tek bir kurulumu saklar ve onu Claude Code, Codex CLI, OpenCode, Oh My Pi, Qwen Code, Pi ve AGY CLI'a yazar.
 
 - Tek kurulum: skill'ler, kurallar, MCP sunucuları, hook'lar ve durum satırları `canonical/` içinde durur. `buracle install` her ajanın kendi biçimini yazar, dokunduğu her ajan için yedek, günlük ve geri alma kaydı tutar.
-- Skill'ler: 12 alan skill'i (backend, bulut, veri, DevOps, frontend, LLMOps, MLOps, gözlemlenebilirlik, performans, güvenlik, mimari ve test). İş birini gerektirdiğinde ajan o skill'e yönlendirilir. Bir ajana elle eklediğin skill'i `/share-skill` ile ötekilerle de paylaşabilirsin.
+- Skill'ler: yalnızca iş akışları ve onların çevresindeki araçlar. Buracle Stack hazır mühendislik kılavuzu getirmez, model kendi yargısını kullanır. Bir ajana elle eklediğin skill'i `/share-skill` ile ötekilerle de paylaşabilirsin.
 - Tek hafıza: bilgisayarındaki bir CortexDB dosyası. İçinde her proje için bir beyin, bir de sana ait bir beyin var. Bir ajanda verdiğin karar, ötekini açtığında da orada olur. Bir oturum, bittiğinde ya da 10 dakika sessiz kaldığında hafızaya alınır.
-- Kanıtla biten iş akışları: `/requirements` bulanık bir fikri onaylanmış bir PRD'ye çevirir. `/plan-build`, `/goal-build` ve `/bugfix` her davranış değişikliğine başarısız bir testle başlar, bağımsız bir incelemeden geçer ve sonuç kanıtlanınca biter. Çalışma boyutu, plan-build ve goal-build çalışmalarının süresine, kontrollerine, incelemelerine ve düzeltme turlarına sınır koyar. Bir bugfix'in bütçesi sabittir: 2 saat, bir inceleme ve bir düzeltme turu.
-- Orkestratörler: harness'lar Orca, herdr ve t3code içinde de çalışır, bir planın kulvarları orada ya da başka terminallerde yürüyebilir. `BURACLE_ORCHESTRATED=worker`, koordinatörüne rapor veren bir işçi oturumunu işaretler.
+- Kanıtla biten iş akışları: `/requirements` bulanık bir fikri onaylanmış bir PRD'ye çevirir. `/plan-build`, `/goal-build` ve `/bugfix` her davranış değişikliğine başarısız bir testle başlar, bağımsız bir incelemeden geçer ve sonuç kanıtlanınca biter. Bir çalışma, işin gerektirdiği kadar adım ve süre kullanır, onaylı bir plan da yarıda kalmaz.
+- Orkestratörler: harness'lar Orca, herdr ve t3code içinde de çalışır, bir planın kulvarları orada ya da başka terminallerde yürüyebilir. Kulvar özeti alan bir oturum, onu hangisi başlatmış olursa olsun koordinatörüne rapor veren bir işçi olarak çalışır.
 - Korumalar: hook'lar yıkıcı komutları engeller, geri alması zor komutlardan önce sorar ve gizli bilgileri maskeler. Böylece ajanlar onay penceresi beklemeden çalışır.
-- Araçlar: dokuz MCP sunucusu ve altı dil sunucusu. Yönlendirme her soruyu doğru araca gönderir.
+- Araçlar: dokuz MCP sunucusu ve altı dil sunucusu. Ajanlar bunları harness'ın yerleşik araçlarıyla birlikte, uygun gördükçe kullanır.
 - Buracle Stack Konsolu: hafızayı, plan incelemelerini ve iş akışı ayarlarını yönettiğin yerel bir web sayfası.
 
 ## Kurulum
@@ -100,7 +100,7 @@ Buracle Stack aşağıdaki projeleri kurar ve birbirine bağlar. Her projenin ke
 | [Bun](https://github.com/oven-sh/bun) | Buracle Stack'i çalıştırır | MIT |
 | [beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid) | Konsol'un inceleme sayfasındaki diyagramları çizer | MIT |
 
-Dil sunucuları Pyright, typescript-language-server, gopls, rust-analyzer, csharp-ls ve Eclipse JDT LS'tir. Araç takımına ripgrep, ast-grep, jq, GitHub CLI, Ruff, ShellCheck, golangci-lint, tmux, uv ve Node.js de eklenir.
+Dil sunucuları Pyright, typescript-language-server, gopls, rust-analyzer, csharp-ls ve Eclipse JDT LS'tir. Araç takımına ripgrep, ast-grep, jq, GitHub CLI, Ruff, ShellCheck, golangci-lint, Playwright CLI, tmux, uv ve Node.js de eklenir.
 
 ## Geliştirme
 

@@ -4,7 +4,6 @@ import type { HookId } from '../../../core/events'
 import type { Notice } from '../../../core/notices'
 import type { Tip } from '../../../core/tips'
 import type { PathRuleIndex } from '../../../core/policy/path-rules'
-import type { RoutingPolicy } from '../../../core/policy/routing'
 import type { StatusLayout } from '../../../core/status/model'
 
 export interface BakedHook { id: HookId; blocking: 'none' | 'deny' | 'stop'; failure: 'open' | 'closed' }
@@ -13,7 +12,6 @@ export interface BakedData {
   v: 1
   contentHash: string
   defaults: BuracleConfig
-  routing: RoutingPolicy
   mcp: CatalogMcp[]
   mcpIds: string[]
   skills: CatalogSkill[]

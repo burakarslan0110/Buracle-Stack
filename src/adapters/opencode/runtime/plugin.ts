@@ -10,11 +10,11 @@ import { bandSummary } from '../../../core/flow/band'
 import { flowDef } from '../../../core/flow/catalog'
 import { FOLD_AFTER_SEC } from '../../../core/flow/state'
 import type { FlowSource } from '../../../core/flow/record'
-import { capabilityCard, deliveredDomain, domainState, isGuardContinuation, questionAnswered, reviewerShellDenial, skillOf } from '../../../core/policy/index'
+import { capabilityCard, isGuardContinuation, questionAnswered, reviewerShellDenial, skillOf } from '../../../core/policy/index'
 import { opencodeOffServers } from '../../shared/native-off'
 import type { McpHealth } from '../../../core/policy/routing'
 import { mcpUnavailable } from '../../../core/policy/routing'
-import { ledgerCall, ledgerPrompt, markDomainNamed } from '../../../core/policy/usage'
+import { ledgerCall, ledgerForgetRules, ledgerPrompt } from '../../../core/policy/usage'
 import type { WriteGuardContext } from '../../../core/policy/write-guard'
 import { compactInstructions } from '../../../core/compact'
 import { CONTEXT_DEFAULTS, contextWarning, contextWatch, type ContextBand, type ContextBands } from '../../../core/status/context'
@@ -35,7 +35,7 @@ import type { AdapterContext } from '../../registry'
 import { consentGate } from '../../shared/consent-store'
 import { pathRuleSource } from '../../shared/path-rules'
 import {
-  markDelivered, mcpHealth, postTool, preCompact, preTool, prompt as promptEvent, readWorkspace, routingPolicy, saveWorkspace, sessionEnd, sessionStart, spool,
+  mcpHealth, postTool, preCompact, preTool, prompt as promptEvent, saveWorkspace, sessionEnd, sessionStart, spool,
   usageVerdict, writeGuardContext, type PipelineDeps, type UsagePlan, type UsageVerdict, type WorkspaceReaders,
 } from '../../shared/pipeline/index'
 import { realWriteTarget } from '../../shared/realpath'
@@ -52,7 +52,6 @@ import { editTexts, lspEditNotes, OPENCODE_H04_BUDGET_MS } from './checks'
 import { registerWorkflowCommands } from './commands'
 import type { PendingPrompt } from './delivery'
 import { addPending, deliveredPrompts, inboxUpdate, takeDelivered } from './delivery'
-import { projectDeps } from './deps'
 import type { ResolvedEnv } from './env'
 import { applyEnv, resolveEnv, runtimeConfigCache } from './env'
 import { answerHeld, type ConsentAskHost, type HeldAnswer } from './consent-ask'
@@ -69,7 +68,7 @@ import type { MemoryBridge } from './memory-bridge'
 import { draftNote, draftOnSwitch, notePlanText, OPENCODE_PLAN_AGENT, type PlanDraftState } from './plan-draft'
 import { noteReviewMessages, reviewNote, reviewProblems, subagentReport } from './review'
 import type { PromptRouteResult } from './routing'
-import { attachedSkills, availableServers, commandOfPrompt, compiledTriggers, routeUserPrompt, runTitle, withinBudget } from './routing'
+import { attachedSkills, bakedSkills, commandOfPrompt, routeUserPrompt, runTitle, withinBudget } from './routing'
 import type {
   ModelRef, OpenCodeEvent, PermissionEvaluation, ServerContext, ServerPluginDefinition, SessionCompactionEvent,
   SessionContextEvent, SessionPromptEvent, ShellCreateBefore, ToolExecuteAfter, ToolExecuteBefore, ToolResultShape, TuiToastVariant,
@@ -301,7 +300,7 @@ export class BuracleRuntime {
       refreshWorkspace: (info, ctx, now) => refreshWorkspaceInfo(info, indexSettings(ctx.config), now),
     }
     return {
-      harness: HARNESS, ctx: this.actx(), core, workspace, skills: this.baked.skills,
+      harness: HARNESS, ctx: this.actx(), core, workspace,
       // The session's capture decision (an injected one in tests) is what the pipeline reads as BURACLE_NO_CAPTURE.
       env: { ...process.env, BURACLE_NO_CAPTURE: capture && !runner ? undefined : '1' },
       ...(profile !== undefined ? { hostEnv: { ...process.env, ...profile } } : {}),
@@ -625,9 +624,9 @@ export class BuracleRuntime {
     return mcpHealth(this.actx(), HARNESS, this.now(), { nativeOff: this.nativeOff(), ...(paths.isValidSessionId(sid) ? { sid } : {}) })
   }
 
-  /** What the usage reminders (H24) judge of a call. */
-  private usagePlan(call: ToolCall, health: McpHealth): UsagePlan {
-    const plan: UsagePlan = { call, ledgerId: call.sessionId, available: availableServers(this.baked, health) }
+  /** What the usage step (H24) judges of a call. */
+  private usagePlan(call: ToolCall): UsagePlan {
+    const plan: UsagePlan = { call, ledgerId: call.sessionId }
     const read = call.kind === 'read' && call.paths.length > 0 && call.paths.every(p => existsSync(p))
     const rules = pathRuleSource(this.baked.pathRules, join(this.env.buracleHome, 'rules', 'paths'), { onRead: read, home: this.env.home })
     if (rules !== undefined) plan.pathRules = rules
@@ -645,7 +644,7 @@ export class BuracleRuntime {
 
   /**
    * tool.execute.before fires for every call, permission.evaluate only for the ones OpenCode asks about: the usage
-   * reminders (H24) count here, and the evaluation applies their verdict with the other steps of preTool.
+   * step (H24) counts here, and the evaluation applies its verdict with the other steps of preTool.
    */
   async onToolBefore(e: ToolExecuteBefore): Promise<void> {
     this.prunePending()
@@ -660,12 +659,12 @@ export class BuracleRuntime {
     const subagent = await this.subagentSession(s)
     const verdict = await d.step('H24 usage', {} as UsageVerdict, () => usageVerdict({ call, subagent }, {
       ...d,
-      usage: (c, health) => this.usagePlan(c, health),
+      usage: c => this.usagePlan(c),
       usageDone: async plan => {
         const skill = skillOf(plan.call, HARNESS)
         if (skill !== undefined) await this.skillLoaded(s, skill, this.now())
       },
-    }, this.health(e.sessionID)))
+    }))
     if (verdict.deny !== undefined || verdict.context !== undefined) this.verdicts.set(e.id, verdict)
   }
 
@@ -738,7 +737,6 @@ export class BuracleRuntime {
       writeTargets: c => (edit && c.paths.length > 0
         ? { paths: c.paths, contents: guard => guardedContents(opencodeChanges(c.tool, c.input, c.paths, c.cwd, guard.home), c.paths, guard.home, { realpath: realWriteTarget }) }
         : undefined),
-      nativeOff: () => this.nativeOff(),
       usage: () => undefined,
     })
     if (decision.action === 'allow') {
@@ -771,6 +769,9 @@ export class BuracleRuntime {
     const done = e.status === 'completed'
 
     const denied = verdict?.deny !== undefined || pending?.denied === true
+    // A path rule rides on the result of the edit it belongs to: an edit that did not run delivered none.
+    const unseen = denied || !done ? verdict?.rules : undefined
+    if (unseen !== undefined) await this.step('H24 path rules', undefined, () => { updateLedger(HARNESS, e.sessionID, l => ledgerForgetRules(l, unseen)) })
     if (!denied && s.parentID === null) this.receipts.tool(s.sid, e, { kind: cls.kind, paths: cls.paths, cwd, home: this.env.home, ...(cls.command !== undefined ? { command: cls.command } : {}) })
     if (e.status === 'completed') this.maskResult(e, cls.kind)
     else this.maskError(e, cls.kind)
@@ -824,9 +825,6 @@ export class BuracleRuntime {
       : cur !== undefined && cur.length > 0 ? [...cur]
       : [{ type: 'text' as const, text: stringifyOutput(e.result.output) }]
     e.result = { ...e.result, content: [...base, ...add] }
-    // The verdict's note reached the model with the result, also when no permission evaluation applied it.
-    const named = verdict?.context !== undefined ? verdict.named : undefined
-    if (named !== undefined) await this.step('H24 domain skills named', undefined, () => { markDelivered({ harness: HARNESS }, named) })
   }
 
   private maskResult(e: Extract<ToolExecuteAfter, { status: 'completed' }>, kind: ToolKind): void {
@@ -877,7 +875,7 @@ export class BuracleRuntime {
   private capabilityText(sid: string): string {
     const health = this.health(sid)
     const mcp = this.baked.mcp.filter(m => !mcpUnavailable(health[m.id]))
-    return capabilityCard({ policy: routingPolicy(this.actx()), mcp, plugins: this.baked.plugins, harness: HARNESS })
+    return capabilityCard({ mcp, plugins: this.baked.plugins, harness: HARNESS })
   }
 
   /**
@@ -938,13 +936,10 @@ export class BuracleRuntime {
     await this.step('prompt delivery', undefined, () => {
       const taken = takeDelivered(s.pending, messages)
       if (taken.length === 0) return
-      const delivered = deliveredPrompts(taken, compiledTriggers(this.baked), routingPolicy(this.actx()), readOnly)
+      const delivered = deliveredPrompts(taken, bakedSkills(this.baked), readOnly)
       const route = delivered.route
       if (route !== undefined) updateLedger(HARNESS, s.sid, l => ledgerPrompt(l, route, this.now()))
       s.pendingContext = withinBudget(delivered.parts)
-      // A domain skill counts as named only when its line survived the context budget.
-      const named = deliveredDomain(route, delivered.text, s.pendingContext)
-      if (named.length > 0) updateLedger(HARNESS, s.sid, l => markDomainNamed(l, named))
     })
   }
 
@@ -1001,19 +996,14 @@ export class BuracleRuntime {
 
   private async routeWords(s: SessionRuntime, e: SessionPromptEvent, words: string, command: string | undefined, at: number): Promise<PromptRouteResult> {
     const attached = attachedSkills(e.prompt.skills)
-    const deps = projectDeps(readWorkspace(this.actx(), HARNESS, s.sid)?.root)
     const ledger = loadLedger(HARNESS, s.sid)
-    const domain = domainState(ledger, this.cfg().skills?.autoload)
     const route = routeUserPrompt({
       text: words,
       ...(command !== undefined ? { command } : {}),
-      ...(domain !== undefined ? { domain } : {}),
       attached,
       loaded: Object.keys(ledger.skills),
-      available: availableServers(this.baked, this.health(s.sid)),
-      ...(deps.length > 0 ? { deps } : {}),
       known: await this.knownSkills(this.cwdOf(s)),
-    }, this.baked, this.cfg())
+    }, this.baked)
     if (route.attach.length > 0) e.prompt.skills = [...(Array.isArray(e.prompt.skills) ? e.prompt.skills : []), ...route.attach.map(id => ({ id }))]
     const title = runTitle(words)
     for (const workflow of route.workflows) {

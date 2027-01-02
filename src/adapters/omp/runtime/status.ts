@@ -156,7 +156,7 @@ export function createStatusTexts(host: StatusHost): StatusTexts {
     const out = [`Buracle Stack ${data.buracleVersion} · Oh My Pi${omp !== undefined ? ` ${omp}` : ''}`]
     out.push(`session ${sid ?? '-'} · ${ctx.mode} · config ${lc.source}`)
     out.push(`permissions: ${lc.config.permissions.bypass ? "bypass (tools.approvalMode yolo; Buracle Stack's guards and consent gate protect)" : 'the harness setting'}`)
-    out.push(`routing: ${lc.config.routing.strictness} · workflow band: ${lc.config.workflow.band ? 'on' : 'off'}`)
+    out.push(`workflow band: ${lc.config.workflow.band ? 'on' : 'off'}`)
     if (sid !== undefined) {
       const state = guarded('state', () => deps.state.load(sid))
       const plan = state?.plan

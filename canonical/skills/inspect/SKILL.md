@@ -56,8 +56,7 @@ user asks for one.
 | a third-party library's behavior at a boundary | context7 `resolve-library-id`, then `query-docs` for the installed version |
 | why it is like this, or since when | `memory_search` for decisions and gotchas, then `git log -S`, `git log -G`, `git blame -L` |
 
-Read files with the harness's read tool, not `cat`, `head` or `sed`. Never `grep -r` or
-`find … | xargs grep`. Prefer one `codegraph_explore` call that returns a call path over many file
+These are suggestions; another tool that answers the question is fine. Prefer one `codegraph_explore` call that returns a call path over many file
 reads. Command patterns are in [references/evidence.md](references/evidence.md).
 MCP tools may be deferred. Load codegraph, semble and buracle-memory tools with the harness's tool
 search before concluding that they are unavailable.
@@ -77,7 +76,7 @@ current with `buracle flow`; the calls are cheap and best effort, so a failing o
 
 1. `buracle flow start inspect --title "<the question>"`. Run `git status --porcelain=v1 -uall`
    and `git rev-parse --short HEAD`. Keep both for Phase 6.
-2. Memory pass: `memory_search` on the topic (at most 2 queries), `memory_get` for at most 2 memories.
+2. Memory pass: `memory_search` on the topic, `memory_get` for the useful hits.
    Notes are dated leads, never the answer; cite their ids if they shape the investigation.
 
 ## Phase 1: Frame
@@ -172,7 +171,7 @@ that caused it; do not try to clean it up without asking. Then `buracle flow end
 | the path crosses into code you cannot see (a service, a binary) | stop at the boundary, describe the contract you can observe, mark the rest not verified |
 | evidence conflicts | report both sides with citations and name the source that controls the current execution; confidence at most Medium |
 | the question is really "fix this" | answer the question, then suggest the `bugfix` skill |
-| budget runs out (about 25 tool calls without convergence) | report what is established, Low or Medium confidence, and the exact missing hop |
+| new searches teach nothing more and the answer is still open | report what is established, Low or Medium confidence, and the exact missing hop |
 
 ## Example
 

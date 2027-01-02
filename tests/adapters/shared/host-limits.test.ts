@@ -49,6 +49,7 @@ const FALLBACK_TESTS: Readonly<Record<string, { file: string, title: string }>> 
   'agy.no-subagent-result': { file: 'tests/adapters/agy/plugin.test.ts', title: 'AGY: H19 is an unsupported cell, because PostToolUse carries no subagent result' },
   'agy.no-session-end': { file: 'tests/adapters/shared/new-harness-groundwork.test.ts', title: 'AGY: PreCompact and SessionEnd are null in the event map, and the compaction hooks are unsupported cells' },
   'pi.no-subagents': { file: 'tests/adapters/pi/rules-commands.test.ts', title: 'Pi has no review agent file: only the extension, mcp.json and AGENTS.md are written' },
+  'pi.background-wait': { file: 'tests/workflow/work-wait.test.ts', title: 'the command is refused and the turn goes on in the foreground, so no session is left hanging' },
   'pi.no-path-rules': { file: 'tests/adapters/pi/rules-commands.test.ts', title: 'it holds every always rule, the command line and the path rule pointer' },
   'omp.companion-shell': { file: 'tests/adapters/parity.test.ts', title: 'second opinion (plan.reviews.companion): every host can run it read-only; omp runs it without a shell, with the diff in its prompt' },
 }
@@ -141,6 +142,9 @@ describe('host limits (PARITY-10)', () => {
     // 0.172.0: only shorter copies follow HookEventsToml; the full run follows HookHandlerConfig.
     const handlerRun = CODEX_HOOK_EVENTS.replace('struct HooksTomlHookEventsToml', 'HookHandlerConfig')
     expect(probeMisses(`${shorter}\u0000${handlerRun}`, p)).toEqual([])
+    // 0.180.0: the full run follows the memory versions, and a struct with two other fields inside holds a copy too.
+    const versionRun = CODEX_HOOK_EVENTS.replace('struct HooksTomlHookEventsToml', 'MemoryVersionv1v2')
+    expect(probeMisses(`${shorter}\u0000${versionRun}`, p)).toEqual([])
     expect(probeClosers(handlerRun.replace('PostToolUsePreCompact', 'PostToolUsePostToolUseFailurePreCompact'), p)).toEqual(['Failure'])
     expect(probeClosers(CODEX_HOOK_EVENTS.replace('PostToolUsePreCompact', 'PostToolUsePostToolUseFailurePreCompact'), p)).toEqual(['Failure'])
     expect(probeClosers(CODEX_HOOK_EVENTS.replace('SubagentStopStop', 'SubagentStopStopToolError'), p)).toEqual(['ToolError'])
@@ -155,7 +159,7 @@ describe('host limits (PARITY-10)', () => {
       const r = l.recheck ?? ''
       expect({ id: l.id, dated: /\b20\d\d-\d\d-\d\d\b/.test(r), sourced: /https?:\/\/\S+|\b[\w/-]+\.(?:rs|ts|md|mdx)\b/.test(r) }).toEqual({ id: l.id, dated: true, sourced: true })
     }
-    expect(HOST_LIMITS.filter(l => l.kind !== 'native')).toHaveLength(24)
+    expect(HOST_LIMITS.filter(l => l.kind !== 'native')).toHaveLength(25)
   })
 
   test('every limit and partial record names the test that proves its fallback, and that file holds the test', () => {

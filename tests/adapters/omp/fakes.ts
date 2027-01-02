@@ -141,7 +141,6 @@ export function testDeps(overrides: Partial<ExtensionDeps> = {}): { deps: Partia
     policy: {
       checkBash: () => notImplemented('checkBash'),
       checkWrite: () => notImplemented('checkWrite'),
-      routeTool: () => notImplemented('routeTool'),
       capabilityCard: () => notImplemented('capabilityCard'),
       checkQuestion: () => notImplemented('checkQuestion'),
       detectIntent: () => notImplemented('detectIntent'),
@@ -205,7 +204,6 @@ export function planState(over: Partial<NonNullable<SessionState['plan']>> = {},
 export function testGenerated(over: Partial<OmpGenerated> = {}): OmpGenerated {
   return {
     v: 1, buracleVersion: '0.1.0', config: defaultConfig(),
-    routing: { strictness: 'enforce', categories: [{ id: 'web-search', intent: 'web search', prefer: ['web-search'], fallback: [], deny_builtin: ['web_search'] }] },
     mcp: [
       { id: 'buracle-memory', description: 'Memory', transport: 'stdio', critical: true, routing: ['memory'], harnesses: ['omp'] },
       { id: 'context7', description: 'Library docs', transport: 'stdio', critical: true, routing: ['library-docs'], harnesses: ['omp'] },

@@ -33,6 +33,7 @@ export const piProfile: HarnessProfile = {
     readOnly: { name: "Pi's plan mode", leave: 'leave plan mode' },
     approval: false,
   },
+  wakesOnWork: false,
   mcp: {
     prefix: 'mcp__',
     separator: '__',

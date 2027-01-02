@@ -287,11 +287,9 @@ function claudeModEvents(register: string): Set<string> {
 }
 
 describe('parity: every user-invocable skill is a workflow on every harness', () => {
-  test('the catalog: eleven workflows; the protocol skills memory and buracle and the domain skills are not user-invocable (PLAN §2.2)', async () => {
+  test('the catalog: eleven workflows; the protocol skills memory and buracle are not user-invocable (PLAN §2.2)', async () => {
     const { canonical } = await built()
-    const domains = Object.keys(canonical.triggers?.domains ?? {})
-    expect(domains.length).toBe(12)
-    expect(protocolSkills(canonical)).toEqual(['buracle', 'memory', ...domains].sort())
+    expect(protocolSkills(canonical)).toEqual(['buracle', 'memory'])
     const workflows = ['plan-build', 'goal-build', 'bugfix', 'requirements', 'research', 'inspect', 'dead-code', 'project-rules', 'new-skill', 'ab-test', 'share-skill']
     expect(workflows.filter(id => !userInvocable(canonical).includes(id))).toEqual([])
   })

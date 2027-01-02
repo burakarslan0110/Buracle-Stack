@@ -109,8 +109,8 @@ describe('the CLI as a process', () => {
   test('build --check, config get and doctor config terminate and print JSON', () => withSandbox(async ({ home, buracleHome }) => {
     mkdirSync(home, { recursive: true })
     const env = { HOME: home, BURACLE_HOME: buracleHome }
-    const cfg = await procRun(['bun', 'src/cli/main.ts', 'config', 'get', 'routing.strictness'], { cwd: REAL_REPO, env, timeoutMs: 30_000 })
-    expect(cfg).toMatchObject({ code: 0, stdout: 'enforce\n', timedOut: false })
+    const cfg = await procRun(['bun', 'src/cli/main.ts', 'config', 'get', 'statusline.style'], { cwd: REAL_REPO, env, timeoutMs: 30_000 })
+    expect(cfg).toMatchObject({ code: 0, stdout: 'buracle\n', timedOut: false })
     const build = await procRun(['bun', 'src/cli/main.ts', 'build', '--check', '--json'], { cwd: REAL_REPO, env, timeoutMs: 60_000 })
     expect(build.timedOut).toBe(false)
     expect([0, 1]).toContain(build.code)

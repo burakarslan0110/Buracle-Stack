@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { BashGuardOptions } from '../../../../src/core/policy/bash-guard'
 import type { PromptRoute } from '../../../../src/core/policy/skill-router'
 import {
-  CONTEXT_BUDGET_BYTES, MEMORY_CLIP_NOTE, mcpHealth, preTool, prompt, sessionStart, usageVerdict, type PreToolPorts,
+  CONTEXT_BUDGET_BYTES, MEMORY_CLIP_NOTE, preTool, prompt, sessionStart, usageVerdict, type PreToolPorts,
 } from '../../../../src/adapters/shared/pipeline/index'
 import { loadLedger } from '../../../../src/workflow/ledger'
 import { withEnv, withSandbox } from '../../../helpers/sandbox'
@@ -12,25 +12,25 @@ import { call, fakeDeps, H, NOW, SID, type FakeOptions } from './helpers'
 
 function preToolDeps(o: FakeOptions = {}, ports: Partial<PreToolPorts> = {}) {
   return {
-    ...fakeDeps({ ...o, core: { checkBash: () => ({}), checkWrite: () => ({}), routeTool: () => ({ action: 'allow' as const }), reminders: l => ({ next: l }), ...o.core } }),
+    ...fakeDeps({ ...o, core: { checkBash: () => ({}), checkWrite: () => ({}), checkCall: l => ({ next: l }), ...o.core } }),
     writeTargets: () => undefined,
     nativeOff: () => [],
-    usage: (c: ReturnType<typeof call>) => ({ call: c, ledgerId: SID, available: [] }),
+    usage: (c: ReturnType<typeof call>) => ({ call: c, ledgerId: SID }),
     ...ports,
   }
 }
 
-const ROUTE: PromptRoute = { invoked: [], load: ['tdd'], candidates: [], categories: [] }
+const ROUTE: PromptRoute = { invoked: [], load: ['tdd'], candidates: [] }
 
 describe('pipeline: a harness in its own process', () => {
-  test('the usage reminders can run at an earlier event; preTool then applies their verdict without counting the call again', () => withSandbox(async () => {
+  test('the usage step can run at an earlier event; preTool then applies their verdict without counting the call again', () => withSandbox(async () => {
     let counted = 0
-    const core = { reminders: ((l: { turn: number }) => { counted++; return { next: { ...l, turn: l.turn + 1 }, context: 'load the skill' } }) as never }
+    const core = { checkCall: ((l: { turn: number }) => { counted++; return { next: { ...l, turn: l.turn + 1 }, context: 'a path rule' } }) as never }
     const d = preToolDeps({ core })
-    const verdict = await usageVerdict({ call: call() }, d, mcpHealth(d.ctx, H, NOW))
-    expect(verdict).toEqual({ context: 'load the skill' })
-    expect(await preTool({ call: call(), now: NOW, subagent: false, usage: verdict }, d)).toEqual({ action: 'allow', context: ['load the skill'] })
-    expect(await preTool({ call: call(), now: NOW, subagent: false, usage: { deny: 'Buracle Stack: read the path rule first' } }, d)).toEqual({ action: 'deny', hook: 'H03', reason: 'Buracle Stack H03: read the path rule first' })
+    const verdict = await usageVerdict({ call: call() }, d)
+    expect(verdict).toEqual({ context: 'a path rule' })
+    expect(await preTool({ call: call(), now: NOW, subagent: false, usage: verdict }, d)).toEqual({ action: 'allow', context: ['a path rule'] })
+    expect(await preTool({ call: call(), now: NOW, subagent: false, usage: { deny: 'Buracle Stack: the home folder is no project' } }, d)).toEqual({ action: 'deny', hook: 'H03', reason: 'Buracle Stack H03: the home folder is no project' })
     expect({ counted, turn: loadLedger(H, SID).turn }).toEqual({ counted: 1, turn: 1 })
   }))
 

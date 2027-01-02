@@ -16,6 +16,7 @@ import { addedTextOf, OMP_H04_BUDGET_MS, removedTextOf } from './checks'
 import { registerUtilityCommands } from './commands'
 import { registerCompaction } from './compaction'
 import { fenceActiveTools, fenceToolCall } from './companion-fence'
+import { laneWorkerSession } from '../../shared/lane-session'
 import { judgeWithConsent, type ConsentNeed } from '../../shared/pi-family/consent-ask'
 import { heldConsentNeed } from '../../shared/pi-family/consent-held'
 import { CODE_EXECUTION_TOOLS, defaultDeps, emptyGenerated, type ExtensionDeps } from './deps'
@@ -32,7 +33,7 @@ import { isModelPrompt, PROMPT_MESSAGE_TYPE } from './prompt'
 import { approvingResult, capturePlans, planFileOf, planSavedNote, type PlanSignal, type SavedPlan } from './plan-capture'
 import { contextCheck, NOTICE_MESSAGE_TYPE } from './session-notes'
 import { reviewAgentOf, reviewProblems, reviewYieldReason, yieldReport } from './review'
-import { availableServers, isDeviceWrite, type PromptRouting } from './routing'
+import { isDeviceWrite, type PromptRouting } from './routing'
 import { resumedSession, telemetryOf } from './session-facts'
 import { createStatusTexts } from './status'
 import { planModeOn, registerStopGuard } from './stop'
@@ -140,9 +141,9 @@ export function createBuracleExtension(data: OmpGenerated = emptyGenerated(), ov
           const verdict = guard(code, language, await writeGuardContext(d, ctx.cwd), extraDeny !== undefined ? { extraDeny } : {})
           const hook = verdict.hook === 'H02' ? 'H02' : 'H01'
           if (verdict.deny) return { reason: denyReason(hook, verdict.deny), hook }
-          // A subagent's cell, or the main session's when it is a dispatched lane worker (BURACLE_ORCHESTRATED=worker).
+          // A subagent's cell, or the main session's when it is a dispatched lane worker.
           const lane = !isMain(ctx) ? corePolicy.subagentCodeDenial(code, language)
-            : corePolicy.laneWorker(process.env) ? corePolicy.subagentCodeDenial(code, language, 'worker') : undefined
+            : laneWorkerSession(H, sessionOf(ctx), process.env) ? corePolicy.subagentCodeDenial(code, language, 'worker') : undefined
           if (lane !== undefined) return { reason: lane, hook: 'H01' }
         } catch (e) {
           report('H01 guard', e, 'blocked')
@@ -208,10 +209,9 @@ export function createBuracleExtension(data: OmpGenerated = emptyGenerated(), ov
         writeTargets: c => (edit && c.paths.length > 0
           ? { paths: c.paths, contents: guard => ompWriteContents(c.tool, c.input, c.paths, c.cwd, guard.home, guard.realpath) }
           : undefined),
-        nativeOff: () => ompOffServers(cwd),
-        usage: (c, health) => {
+        usage: c => {
           if (lsid === undefined) return undefined
-          const plan: UsagePlan = { call: c, ledgerId: lsid, available: availableServers(data.mcp, health) }
+          const plan: UsagePlan = { call: c, ledgerId: lsid }
           const edits = edit ? editsFor(c, targets) : undefined
           if (edits !== undefined) plan.edits = edits
           return plan
@@ -366,7 +366,7 @@ export function createBuracleExtension(data: OmpGenerated = emptyGenerated(), ov
         ...pipe(sid, lc),
         routePrompt: async () => {
           if (text === '') return undefined
-          routed = host.route(sid, literalSkill ? literalSkillAsk(text) : text, lc)
+          routed = host.route(sid, literalSkill ? literalSkillAsk(text) : text)
           return { route: routed.route, deferred: true, ...(routed.text !== undefined ? { text: routed.text } : {}) }
         },
         ...(wf !== undefined ? { typedWorkflow: wf.workflow } : {}),
@@ -422,8 +422,7 @@ export function createBuracleExtension(data: OmpGenerated = emptyGenerated(), ov
     /** The capability card (H15) with the servers that are up for this session. */
     const card = (ctx: OmpContext): string => {
       const health = healthFor(spoolSid(ctx), ctx.cwd)
-      const policy = { ...data.routing, strictness: liveOrDefaults().config.routing.strictness }
-      return deps.policy.capabilityCard({ policy, mcp: data.mcp.filter(s => !mcpUnavailable(health[s.id])), plugins: data.plugins, harness: H })
+      return deps.policy.capabilityCard({ mcp: data.mcp.filter(s => !mcpUnavailable(health[s.id])), plugins: data.plugins, harness: H })
     }
 
     const openSession = (sid: string, ctx: OmpContext, source: string, previous?: string): Promise<void> => host.openSession(sid, ctx, source, {

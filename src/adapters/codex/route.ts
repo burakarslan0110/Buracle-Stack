@@ -1,7 +1,6 @@
 import type * as CoreNs from '../../core/index'
 import type { Harness } from '../../core/events'
 import type { BuracleConfig } from '../../core/config'
-import type { McpHealth, RoutingPolicy } from '../../core/policy/routing'
 import type { PathRuleSource } from '../../core/policy/path-rules'
 import type { PromptRoute } from '../../core/policy/skill-router'
 import type { UsageLedger } from '../../core/policy/usage'
@@ -24,19 +23,10 @@ export function knownServers(ctx: Pick<AdapterContext, 'canonical'>): string[] {
   try { return Object.keys(ctx.canonical.mcp.servers) } catch { return [] }
 }
 
-export function availableServers(ctx: Pick<AdapterContext, 'canonical'>, core: CoreFns, health: McpHealth): string[] {
-  return core.catalogMcp(ctx.canonical.mcp, H).filter(m => !core.mcpUnavailable(health[m.id])).map(m => m.id)
-}
-
-export function routeUserPrompt(prompt: string, o: { ctx: Pick<AdapterContext, 'canonical' | 'config'>, core: CoreFns, policy: RoutingPolicy, ledger: UsageLedger, available: readonly string[], deps: readonly string[] }): { route: PromptRoute, text?: string } {
-  const compiled = o.core.compileTriggers(o.core.catalogSkills(o.ctx.canonical.skills), o.policy)
-  const domain = o.core.domainState(o.ledger, o.ctx.config.skills?.autoload)
-  let route = o.core.routePrompt(prompt, compiled, { harness: H, loaded: Object.keys(o.ledger.skills), available: o.available, deps: o.deps, ...(domain !== undefined ? { domain } : {}) })
-  if (o.ctx.config.routing.strictness === 'off') {
-    route = { ...route, categories: [] }
-    delete route.libs
-  }
-  const text = o.core.routeText(route, H, o.policy, { triggers: compiled })
+export function routeUserPrompt(prompt: string, o: { ctx: Pick<AdapterContext, 'canonical'>, core: CoreFns, ledger: UsageLedger }): { route: PromptRoute, text?: string } {
+  const index = o.core.indexSkills(o.core.catalogSkills(o.ctx.canonical.skills))
+  const route = o.core.routePrompt(prompt, index, { harness: H, loaded: Object.keys(o.ledger.skills) })
+  const text = o.core.routeText(route, H, { index })
   return text !== undefined ? { route, text } : { route }
 }
 

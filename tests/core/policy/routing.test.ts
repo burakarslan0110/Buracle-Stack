@@ -1,112 +1,95 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse as parseYaml } from 'yaml'
 import type { Harness, ToolCall } from '../../../src/core/events'
 import { HARNESSES, classifyTool, parseMcpName } from '../../../src/core/events'
-import { harnessProfile } from '../../../src/core/harness/index'
 import type { CatalogMcp } from '../../../src/core/catalog'
 import { catalogMcp, catalogSkills } from '../../../src/core/catalog'
-import type { McpHealth, RoutingPolicy } from '../../../src/core/policy/routing'
-import {
-  CAPABILITY_CARD_MAX_LINES, capabilityCard, harnessMcpPattern, harnessMcpToolName, isDocsUrl, mcpHealthOf, mcpUnavailable, parseRouteRef, routeTool, validateRoutingPolicy,
-} from '../../../src/core/policy/routing'
+import { CAPABILITY_CARD_MAX_LINES, capabilityCard, harnessMcpPattern, harnessMcpToolName, mcpHealthOf, mcpUnavailable } from '../../../src/core/policy/routing'
+import { checkCall, emptyLedger } from '../../../src/core/policy/usage'
 import { loadCanonicalSync } from '../../../src/engine/canonical'
 import * as paths from '../../../src/engine/paths'
 
 const CANON = paths.canonicalDir()
-const POLICY = parseYaml(readFileSync(join(CANON, 'routing.yaml'), 'utf8')) as RoutingPolicy
 const MCP_IDS = ['buracle-memory', 'chrome-devtools', 'codegraph', 'context7', 'grep', 'semble', 'web-fetch', 'web-search']
 
 function call(harness: Harness, tool: string, input: Record<string, unknown>): ToolCall {
   return { harness, sessionId: 's', cwd: '/repo', tool, input, ...classifyTool(harness, tool, input, '/repo', MCP_IDS) }
 }
-// Pi has no built-in web search or fetch tool, so the loops below run over the hosts that have one.
-const WEB_SEARCH: Partial<Record<Harness, string>> = { claude: 'WebSearch', codex: 'web_search', opencode: 'websearch', omp: 'web_search', qwen: 'web_search', agy: 'search_web' }
-const WEB_SEARCH_HOSTS = HARNESSES.filter(h => Object.values(harnessProfile(h).tools.kinds).includes('web_search'))
-const WEB_FETCH: Partial<Record<Harness, string>> = { claude: 'WebFetch', opencode: 'webfetch', omp: 'fetch', qwen: 'web_fetch', agy: 'read_url_content' }
-const withStrictness = (s: RoutingPolicy['strictness']): RoutingPolicy => ({ ...POLICY, strictness: s })
+const WEB: Array<[Harness, string, Record<string, unknown>]> = [
+  ['claude', 'WebSearch', { query: 'x' }], ['claude', 'WebFetch', { url: 'https://docs.rs/serde' }],
+  ['codex', 'web_search', { query: 'x' }],
+  ['opencode', 'websearch', { query: 'x' }], ['opencode', 'webfetch', { url: 'https://docs.rs/serde' }],
+  ['omp', 'web_search', { query: 'x' }], ['omp', 'fetch', { url: 'https://docs.rs/serde' }], ['omp', 'read', { path: 'https://docs.rs/serde' }],
+  ['qwen', 'web_search', { query: 'x' }], ['qwen', 'web_fetch', { url: 'https://docs.rs/serde' }],
+  ['agy', 'search_web', { query: 'x' }], ['agy', 'read_url_content', { url: 'https://docs.rs/serde' }],
+]
 
-describe('canonical/routing.yaml', () => {
-  test('uses exactly the category ids mcp.yaml refers to', () => {
-    const bundle = loadCanonicalSync(CANON)
-    const fromMcp = new Set(Object.values(bundle.mcp.servers).flatMap(s => s.routing))
-    expect(POLICY.categories.map(c => c.id).sort()).toEqual([...fromMcp].sort())
-    expect([...fromMcp].sort()).toEqual(['browser', 'code-examples', 'code-search', 'code-structure', 'language-server', 'library-docs', 'memory', 'web-fetch', 'web-search'])
-    expect(bundle.warnings).toEqual([])
-  })
+/** Text that turns a preference into a duty, in the rules every session reads and in the workflows. */
+const FORCING = /\bstrict(?:ly)?\b(?! (?:mode|on)\b)|\buse first\b|\b(?:is|are|be) denied\b|\brouted tools?\b|\btool routing\b|\bMCP first\b|\btraining memory is not a source\b|\bnever write (?:signatures|code)\b.*\bmemory\b/i
 
-  test('validates, and every mcp: entry names a server that lists the category', () => {
-    const bundle = loadCanonicalSync(CANON)
-    expect(validateRoutingPolicy(POLICY, Object.keys(bundle.mcp.servers))).toEqual([])
-    for (const cat of POLICY.categories) {
-      const first = parseRouteRef(cat.prefer[0] as string)
-      expect(first?.kind).toBe('mcp')
-      if (first?.kind === 'mcp') expect(bundle.mcp.servers[first.server]?.routing).toContain(cat.id)
+function markdown(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.md')).map(f => join(dir, f)).sort()
+}
+
+describe('tools are the agent\'s choice', () => {
+  test('a built-in web search or page fetch passes the usage check on every harness that has one, with no note', () => {
+    for (const [h, tool, input] of WEB) {
+      const r = checkCall(emptyLedger(), call(h, tool, input), {})
+      expect({ h, tool, deny: r.deny, context: r.context }).toEqual({ h, tool, deny: undefined, context: undefined })
     }
   })
 
-  test('default strictness matches buracle.yaml', () => {
-    expect(POLICY.strictness).toBe(loadCanonicalSync(CANON).config.routing.strictness)
-  })
-
-  test('agrees with the prose routing table in rules/always/tooling.md', () => {
+  test('the always-loaded rules are a preference list: no duty to use a tool, and a missing server is no problem', () => {
+    for (const file of markdown(join(CANON, 'rules', 'always'))) {
+      for (const line of readFileSync(file, 'utf8').split('\n')) expect({ file, line, forces: FORCING.test(line) }).toEqual({ file, line, forces: false })
+    }
     const tooling = readFileSync(join(CANON, 'rules', 'always', 'tooling.md'), 'utf8')
     for (const id of MCP_IDS) expect(tooling).toContain(`\`${id}\``)
-    expect(tooling).toContain('Tool routing (strict)')
+    expect(tooling).toContain('Consider only the tools in your own tool list')
+    expect(tooling.length).toBeLessThan(2_500)
   })
 
-  test('every category has an English one-line reminder for the prompt router and the usage reminders', () => {
-    for (const cat of POLICY.categories) {
-      expect({ id: cat.id, ok: typeof cat.reminder === 'string' && cat.reminder.length > 20 && cat.reminder.length <= 200 && !cat.reminder.endsWith('.') }).toEqual({ id: cat.id, ok: true })
-      expect(cat.reminder).not.toMatch(/[ğüşıöçĞÜŞİÖÇ]/)
+  test('the workflow skills and the path rules suggest tools and force none', () => {
+    const files = [...['plan-build', 'goal-build', 'bugfix', 'requirements', 'research', 'inspect', 'dead-code'].flatMap(id => markdown(join(CANON, 'skills', id))), ...markdown(join(CANON, 'rules', 'paths'))]
+    for (const file of files) {
+      const hits = readFileSync(file, 'utf8').split('\n').filter(l => /\brouted tools?\b|\btool routing\b|\bMCP first\b|route tools strictly|never write signatures|when Buracle Stack denies a call, switch/i.test(l))
+      expect({ file, hits }).toEqual({ file, hits: [] })
     }
   })
 
-  test('tooling.md is English and states the index and routing-note rules; their detail is in the working-rules reference', () => {
-    const tooling = readFileSync(join(CANON, 'rules', 'always', 'tooling.md'), 'utf8')
-    expect(tooling).not.toMatch(/[ğüşıöçĞÜŞİÖÇ]/)
-    for (const needle of ['`buracle index ensure --cwd <root>`', 'Buracle Stack routing for this prompt']) {
-      expect(tooling.toLowerCase()).toContain(needle.toLowerCase())
-    }
-    const detail = readFileSync(join(CANON, 'skills', 'buracle', 'references', 'working-rules.md'), 'utf8')
-    expect(detail).not.toMatch(/[ğüşıöçĞÜŞİÖÇ]/)
-    for (const needle of ['`buracle index ensure --cwd <root>`', 'never conclude that codegraph is unusable', 'codegraph `projectPath`', 'semble `repo`', '`/<id>`', '`$<id>` on Codex', 'Buracle Stack routing for this prompt', 'decide YES or NO']) {
-      expect(detail.toLowerCase()).toContain(needle.toLowerCase())
+  test('no skill, agent or rule names a run budget, a run size or a round limit', () => {
+    for (const file of ['skills', 'agents', 'rules'].flatMap(d => markdown(join(CANON, d)))) {
+      const hits = readFileSync(file, 'utf8').split('\n').filter(l => /plan set size|plan budget|flow budget|--grant\b|\brun size\b|round[- ]limit outcome|budget'?s cap/i.test(l))
+      expect({ file, hits }).toEqual({ file, hits: [] })
     }
   })
 })
 
-describe('validateRoutingPolicy', () => {
-  test('reports malformed policies', () => {
-    expect(validateRoutingPolicy(null)).toEqual(['(root): expected a mapping'])
-    const errs = validateRoutingPolicy({
-      strictness: 'sometimes', extra: 1,
-      categories: [
-        { id: 'Bad Id', intent: '', prefer: [], fallback: ['nope:x'], deny_builtin: ['mcp'], nudge: '' },
-        { id: 'a', intent: 'x', prefer: ['mcp:ghost/tool'], fallback: ['builtin:teleport'], deny_builtin: 'web_search' },
-        { id: 'a', intent: 'x', prefer: ['cli:rg'], fallback: [], deny_builtin: [] },
-      ],
-    }, MCP_IDS).join('\n')
-    for (const needle of ['strictness', '(root).extra', 'kebab-case', 'intent', 'prefer: must name', 'fallback[0]', 'deny_builtin[0]', 'nudge', 'unknown MCP server "ghost"', 'unknown tool kind', 'deny_builtin: expected a list', 'duplicate "a"']) {
-      expect(errs).toContain(needle)
+describe('mcpHealthOf', () => {
+  test('a failed start keeps a server down only until its `until`', () => {
+    const now = Date.UTC(2026, 9, 10, 12, 0, 0)
+    const raw = {
+      v: 1, checked_at: '2026-10-10T11:00:00.000Z',
+      mcp: {
+        'web-search': { status: 'down', source: 'launch', error: 'exited with code 1 while starting', until: new Date(now + 60_000).toISOString() },
+        'web-fetch': { status: 'down', source: 'launch', until: new Date(now - 1).toISOString() },
+        context7: { status: 'down', error: 'handshake failed' },
+        semble: 'ok', codegraph: { status: 'bogus' }, grep: { status: 'down', until: 'not a date' },
+      },
     }
+    expect(mcpHealthOf(raw, now)).toEqual({ 'web-search': 'down', 'web-fetch': 'unknown', context7: 'down', semble: 'ok', grep: 'down' })
+    expect(mcpHealthOf(raw, now + 60_000)['web-search']).toBe('unknown')
+    expect(mcpHealthOf({ servers: { a: true, b: { ok: false } } }, now)).toEqual({ a: 'ok', b: 'down' })
+    expect(mcpHealthOf({ v: 1, checked_at: 'x', a: 'down', b: 'unknown' }, now)).toEqual({ a: 'down', b: 'unknown' })
+    expect(mcpHealthOf(null, now)).toEqual({})
   })
 
-  test('reminder and triggers are optional category keys with a shape', () => {
-    const base = { id: 'a', intent: 'x', prefer: ['cli:rg'], fallback: [], deny_builtin: [] }
-    expect(validateRoutingPolicy({ strictness: 'enforce', categories: [{ ...base, reminder: 'use rg', triggers: { topic: ['x'], not: ['y'], deps: ['api'] } }] })).toEqual([])
-    const errs = validateRoutingPolicy({ strictness: 'enforce', categories: [{ ...base, reminder: '', triggers: { topic: 'x', ask: ['y'] } }] }).join('\n')
-    for (const needle of ['reminder: expected one line', 'triggers.topic: expected a list', 'triggers.ask: unknown key']) expect(errs).toContain(needle)
-  })
-
-  test('parseRouteRef grammar', () => {
-    expect(parseRouteRef('mcp:context7/query-docs')).toEqual({ kind: 'mcp', server: 'context7', tool: 'query-docs' })
-    expect(parseRouteRef('mcp:chrome-devtools')).toEqual({ kind: 'mcp', server: 'chrome-devtools' })
-    expect(parseRouteRef('cli:rg')).toEqual({ kind: 'cli', name: 'rg' })
-    expect(parseRouteRef('builtin:web_search')).toEqual({ kind: 'builtin', tool: 'web_search' })
-    expect(parseRouteRef('skill:plan-build')).toEqual({ kind: 'skill', id: 'plan-build' })
-    for (const bad of ['context7', 'mcp:', 'cli:rg/x', 'mcp:a b', 'x:y']) expect(parseRouteRef(bad)).toBeUndefined()
+  test('off and down are unavailable', () => {
+    expect(mcpUnavailable('off')).toBe(true)
+    expect(mcpUnavailable('down')).toBe(true)
+    expect(mcpUnavailable('ok')).toBe(false)
+    expect(mcpUnavailable(undefined)).toBe(false)
   })
 })
 
@@ -130,184 +113,10 @@ describe('harness MCP tool names', () => {
   })
 })
 
-describe('routeTool: built-in web tools', () => {
-  test('enforce denies a built-in web search while web-search is healthy, naming the MCP tool per harness', () => {
-    for (const h of WEB_SEARCH_HOSTS) {
-      const d = routeTool(call(h, WEB_SEARCH[h] as string, { query: 'bun 1.4 release notes' }), POLICY, { 'web-search': 'ok', context7: 'ok' })
-      expect(d.action).toBe('deny')
-      if (d.action !== 'deny') continue
-      expect(d.hook).toBe('H03')
-      expect(d.reason).toContain(harnessMcpToolName(h, 'web-search', 'search'))
-      expect(d.reason).toContain(harnessMcpToolName(h, 'context7', 'resolve-library-id'))
-    }
-  })
-
-  test('unknown health counts as available; down allows the built-in with a fallback note', () => {
-    const c = call('claude', 'WebSearch', { query: 'x' })
-    expect(routeTool(c, POLICY, {}).action).toBe('deny')
-    const down = routeTool(c, POLICY, { 'web-search': 'down', 'web-fetch': 'down' })
-    expect(down.action).toBe('allow')
-    expect(down.action === 'allow' ? down.context?.join(' ') : '').toContain('fallback')
-  })
-
-  test('web-search down: a built-in web search goes to web-fetch first (a search results page), the built-in only when web-fetch is down too', () => {
-    const cat = POLICY.categories.find(c => c.id === 'web-search')
-    expect([...(cat?.prefer ?? []), ...(cat?.fallback ?? [])]).toEqual(['mcp:web-search/search', 'mcp:web-fetch/fetch_url', 'builtin:web_search'])
-    for (const h of WEB_SEARCH_HOSTS) {
-      const c = call(h, WEB_SEARCH[h] as string, { query: 'bun 1.4 changelog' })
-      const d = routeTool(c, POLICY, { 'web-search': 'down' })
-      expect({ h, action: d.action }).toEqual({ h, action: 'deny' })
-      if (d.action === 'deny') {
-        expect(d.reason).toContain(harnessMcpToolName(h, 'web-fetch', 'fetch_url'))
-        expect(d.reason).not.toContain(harnessMcpToolName(h, 'web-search', 'search'))
-      }
-      const both = routeTool(c, POLICY, { 'web-search': 'down', 'web-fetch': 'down' })
-      expect({ h, action: both.action }).toEqual({ h, action: 'allow' })
-      expect(both.action === 'allow' ? both.context?.join(' ') : '').toContain('the built-in web search is allowed as a fallback')
-    }
-    const nudge = routeTool(call('claude', 'WebSearch', { query: 'x' }), withStrictness('nudge'), { 'web-search': 'down' })
-    const text = nudge.action === 'allow' ? nudge.context?.join(' ') ?? '' : ''
-    expect(text).toContain('mcp__plugin_buracle_web-fetch__fetch_url')
-    expect(text).toContain('search results page')
-  })
-
-  test('a server that is off counts as unavailable: its fallback built-in is allowed with a note that says "off", and web-search falls back to web-fetch first', () => {
-    for (const h of ['claude', 'opencode', 'omp'] as const) {
-      const fetch = routeTool(call(h, WEB_FETCH[h] as string, { url: 'https://example.com/blog/post' }), POLICY, { 'web-fetch': 'off' })
-      expect({ h, action: fetch.action }).toEqual({ h, action: 'allow' })
-      const note = fetch.action === 'allow' ? fetch.context?.join(' ') ?? '' : ''
-      expect(note).toContain('MCP server is off')
-      expect(note).not.toContain('is down')
-    }
-    for (const h of WEB_SEARCH_HOSTS) {
-      const search = call(h, WEB_SEARCH[h] as string, { query: 'bun 1.4 changelog' })
-      const viaFetch = routeTool(search, POLICY, { 'web-search': 'off' })
-      expect({ h, action: viaFetch.action }).toEqual({ h, action: 'deny' })
-      if (viaFetch.action === 'deny') expect(viaFetch.reason).toContain(harnessMcpToolName(h, 'web-fetch', 'fetch_url'))
-      const both = routeTool(search, POLICY, { 'web-search': 'off', 'web-fetch': 'off' })
-      expect({ h, action: both.action }).toEqual({ h, action: 'allow' })
-      const mixed = routeTool(search, POLICY, { 'web-search': 'off', 'web-fetch': 'down' })
-      expect(mixed.action === 'allow' ? mixed.context?.join(' ') ?? '' : '').toMatch(/web-fetch.*is down[\s\S]*web-search.*is off|web-search.*is off[\s\S]*web-fetch.*is down/)
-    }
-    const docs = call('claude', 'WebFetch', { url: 'https://bun.sh/docs/api/spawn' })
-    expect(routeTool(docs, POLICY, { context7: 'off', 'web-fetch': 'off' }).action).toBe('allow')
-    expect(mcpUnavailable('off')).toBe(true)
-    expect(mcpUnavailable('down')).toBe(true)
-    expect(mcpUnavailable('ok')).toBe(false)
-    expect(mcpUnavailable(undefined)).toBe(false)
-  })
-
-  test('built-in fetch follows web-fetch health; claude.ai pages need the built-in session', () => {
-    for (const h of ['claude', 'opencode', 'omp'] as const) {
-      const d = routeTool(call(h, WEB_FETCH[h] as string, { url: 'https://docs.example.com/x' }), POLICY, { 'web-fetch': 'ok' })
-      expect(d.action).toBe('deny')
-      if (d.action === 'deny') expect(d.reason).toContain(harnessMcpToolName(h, 'web-fetch', 'fetch_url'))
-    }
-    const down = { 'web-fetch': 'down' } as const
-    expect(routeTool(call('claude', 'WebFetch', { url: 'https://docs.example.com/x' }), POLICY, down).action).toBe('allow')
-    expect(routeTool(call('claude', 'WebFetch', { url: 'https://claude.ai/code/artifact/123' }), POLICY, {}).action).toBe('allow')
-    expect(routeTool(call('omp', 'read', { path: 'https://docs.example.com/x' }), POLICY, {}).action).toBe('deny')
-    const blog = routeTool(call('claude', 'WebFetch', { url: 'https://example.com/blog/post' }), POLICY, down)
-    expect(blog.action).toBe('allow')
-    expect(blog.action === 'allow' ? blog.context?.join(' ') : '').toContain('allowed as a fallback')
-  })
-
-  test('web-fetch down: the built-in fetch is allowed as the fallback with the note; a documentation page still names context7', () => {
-    const cat = POLICY.categories.find(c => c.id === 'web-fetch')
-    expect([...(cat?.prefer ?? []), ...(cat?.fallback ?? [])]).toEqual(['mcp:web-fetch/fetch_url', 'builtin:web_fetch'])
-    for (const h of ['claude', 'opencode', 'omp'] as const) {
-      const d = routeTool(call(h, WEB_FETCH[h] as string, { url: 'https://example.com/blog/post' }), POLICY, { 'web-fetch': 'down' })
-      expect({ h, action: d.action }).toEqual({ h, action: 'allow' })
-      expect(d.action === 'allow' ? d.context?.join(' ') : '').toContain('allowed as a fallback')
-    }
-    const docs = routeTool(call('claude', 'WebFetch', { url: 'https://docs.rs/serde' }), POLICY, { 'web-fetch': 'down' })
-    expect(docs.action === 'allow' ? docs.context?.join(' ') : '').toContain('mcp__plugin_buracle_context7__resolve-library-id')
-  })
-
-  test('library documentation pages go to context7 first', () => {
-    for (const url of ['https://zod.readthedocs.io/en/latest/', 'https://docs.python.org/3/library/re.html', 'https://www.npmjs.com/package/zod', 'https://pypi.org/project/httpx/', 'https://pkg.go.dev/net/http', 'https://docs.rs/serde', 'https://developer.mozilla.org/en-US/docs/Web/API/fetch']) {
-      expect({ url, docs: isDocsUrl(url) }).toEqual({ url, docs: true })
-    }
-    for (const url of ['https://example.com/docs', 'https://github.com/colinhacks/zod', 'https://www.npmjs.com/', 'not a url']) expect({ url, docs: isDocsUrl(url) }).toEqual({ url, docs: false })
-    for (const h of ['claude', 'opencode', 'omp'] as const) {
-      const d = routeTool(call(h, WEB_FETCH[h] as string, { url: 'https://docs.rs/serde' }), POLICY, { 'web-fetch': 'ok', context7: 'ok' })
-      expect(d.action).toBe('deny')
-      if (d.action === 'deny') {
-        expect(d.hook).toBe('H03')
-        expect(d.reason).toContain('library documentation')
-        expect(d.reason).toContain(harnessMcpToolName(h, 'context7', 'resolve-library-id'))
-        expect(d.reason).toContain(harnessMcpToolName(h, 'web-fetch', 'fetch_url'))
-      }
-    }
-    const fallback = routeTool(call('claude', 'WebFetch', { url: 'https://docs.rs/serde' }), POLICY, { 'web-fetch': 'down' })
-    expect(fallback.action).toBe('allow')
-    expect(fallback.action === 'allow' ? fallback.context?.[0] : '').toContain('mcp__plugin_buracle_context7__resolve-library-id')
-    const noDocs = routeTool(call('claude', 'WebFetch', { url: 'https://docs.rs/serde' }), POLICY, { context7: 'down' })
-    expect(noDocs.action === 'deny' ? noDocs.reason : '').not.toContain('context7')
-    const nudge = routeTool(call('claude', 'WebFetch', { url: 'https://docs.rs/serde' }), withStrictness('nudge'), {})
-    expect(nudge.action === 'allow' ? nudge.context?.[0] : '').toContain('library documentation')
-  })
-
-  test('nudge allows with guidance; off allows silently', () => {
-    const c = call('claude', 'WebSearch', { query: 'x' })
-    const nudge = routeTool(c, withStrictness('nudge'), {})
-    expect(nudge.action).toBe('allow')
-    expect(nudge.action === 'allow' ? nudge.context?.[0] : '').toContain('mcp__plugin_buracle_web-search__search')
-    expect(routeTool(c, withStrictness('off'), {})).toEqual({ action: 'allow' })
-  })
-
-  test('MCP calls and other tools are never routed', () => {
-    const mcp = call('claude', 'mcp__plugin_buracle_web-search__search', { query: 'x' })
-    expect(mcp.kind).toBe('mcp')
-    expect(routeTool(mcp, POLICY, {})).toEqual({ action: 'allow' })
-    expect(routeTool(call('claude', 'Read', { file_path: 'a.ts' }), POLICY, {})).toEqual({ action: 'allow' })
-    expect(routeTool(call('claude', 'Edit', { file_path: 'a.ts' }), POLICY, {})).toEqual({ action: 'allow' })
-  })
-
-  test('health.json: a failed start keeps a server down only until its `until`; then the MCP route holds again', () => {
-    const now = Date.UTC(2026, 9, 10, 12, 0, 0)
-    const raw = {
-      v: 1, checked_at: '2026-10-10T11:00:00.000Z',
-      mcp: {
-        'web-search': { status: 'down', source: 'launch', error: 'exited with code 1 while starting', until: new Date(now + 60_000).toISOString() },
-        'web-fetch': { status: 'down', source: 'launch', until: new Date(now - 1).toISOString() },
-        context7: { status: 'down', error: 'handshake failed' },
-        semble: 'ok', codegraph: { status: 'bogus' }, grep: { status: 'down', until: 'not a date' },
-      },
-    }
-    const health = mcpHealthOf(raw, now)
-    expect(health).toEqual({ 'web-search': 'down', 'web-fetch': 'unknown', context7: 'down', semble: 'ok', grep: 'down' })
-    const search = call('claude', 'WebSearch', { query: 'bun 1.4 changelog' })
-    const redirected = routeTool(search, POLICY, health)
-    expect(redirected.action === 'deny' ? redirected.reason : '').toContain('mcp__plugin_buracle_web-fetch__fetch_url')
-    const again = routeTool(search, POLICY, mcpHealthOf(raw, now + 60_000))
-    expect(again.action === 'deny' ? again.reason : '').toContain('mcp__plugin_buracle_web-search__search')
-    expect(mcpHealthOf({ servers: { a: true, b: { ok: false } } }, now)).toEqual({ a: 'ok', b: 'down' })
-    expect(mcpHealthOf({ v: 1, checked_at: 'x', a: 'down', b: 'unknown' }, now)).toEqual({ a: 'down', b: 'unknown' })
-    expect(mcpHealthOf(null, now)).toEqual({})
-  })
-
-  test('a custom category can redirect to a healthy fallback server', () => {
-    const policy: RoutingPolicy = { strictness: 'enforce', categories: [{ id: 'x', intent: 'x', prefer: ['mcp:web-search/search'], fallback: ['mcp:grep/searchGitHub', 'builtin:web_search'], deny_builtin: ['web_search'] }] }
-    const health: McpHealth = { 'web-search': 'down', grep: 'ok' }
-    const d = routeTool(call('claude', 'WebSearch', { query: 'x' }), policy, health)
-    expect(d.action === 'deny' ? d.reason : '').toContain('mcp__plugin_buracle_grep__searchGitHub')
-  })
-})
-
-describe('routeTool: shell and eval calls', () => {
-  test('a shell command and omp eval are never routed', () => {
-    expect(routeTool(call('claude', 'Bash', { command: 'grep -r foo src' }), POLICY, {})).toEqual({ action: 'allow' })
-    expect(routeTool(call('claude', 'Monitor', { command: 'grep -r ERROR logs', description: 'x', timeout_ms: 1 }), POLICY, {})).toEqual({ action: 'allow' })
-    expect(routeTool(call('omp', 'eval', { language: 'js', code: 'x' }), POLICY, {})).toEqual({ action: 'allow' })
-    expect(validateRoutingPolicy({ ...POLICY, categories: [{ ...(POLICY.categories[0] as RoutingPolicy['categories'][number]), prefer: ['builtin:eval'] }] })).toEqual([])
-  })
-})
-
 describe('capabilityCard (H15)', () => {
   const bundle = loadCanonicalSync(CANON)
-  const card = (h: Harness, extra: Partial<{ mcp: CatalogMcp[], plugins: string[], policy: RoutingPolicy }> = {}): string =>
-    capabilityCard({ policy: extra.policy ?? POLICY, mcp: extra.mcp ?? catalogMcp(bundle.mcp, h), plugins: extra.plugins ?? [], harness: h })
+  const card = (h: Harness, extra: Partial<{ mcp: CatalogMcp[], plugins: string[] }> = {}): string =>
+    capabilityCard({ mcp: extra.mcp ?? catalogMcp(bundle.mcp, h), plugins: extra.plugins ?? [], harness: h })
 
   test('fits in 30 lines for every harness with the real catalog', () => {
     expect(CAPABILITY_CARD_MAX_LINES).toBe(30)
@@ -321,7 +130,7 @@ describe('capabilityCard (H15)', () => {
     const plugins: Record<Harness, string[]> = { claude: [], codex: [], opencode: [], omp: [], qwen: [], pi: [], agy: [] }
     for (const h of HARNESSES) {
       const mcp = catalogMcp(bundle.mcp, h)
-      const c = capabilityCard({ policy: POLICY, mcp, plugins: plugins[h], harness: h, ...(h === 'claude' ? { lsp } : {}) })
+      const c = capabilityCard({ mcp, plugins: plugins[h], harness: h, ...(h === 'claude' ? { lsp } : {}) })
       const lines = c.split('\n')
       expect({ h, lines: lines.length, fits: lines.length <= CAPABILITY_CARD_MAX_LINES }).toEqual({ h, lines: lines.length, fits: true })
       for (const m of mcp) expect({ h, server: m.id, listed: lines.some(l => l.startsWith(`- ${m.id}${m.critical ? '' : '*'}: `)) }).toEqual({ h, server: m.id, listed: true })
@@ -329,24 +138,23 @@ describe('capabilityCard (H15)', () => {
       expect({ h, skillLines: lines.filter(l => l.startsWith('Skills')).length }).toEqual({ h, skillLines: 1 })
       expect(c).not.toContain('more lines omitted')
     }
-    const claude = capabilityCard({ policy: POLICY, mcp: catalogMcp(bundle.mcp, 'claude'), plugins: plugins.claude, harness: 'claude', lsp })
+    const claude = capabilityCard({ mcp: catalogMcp(bundle.mcp, 'claude'), plugins: plugins.claude, harness: 'claude', lsp })
     expect(claude).toContain('Language servers (LSP tool: definitions, references, hover, diagnostics): ')
-    expect(claude.split('\n')[0]).toBe('Buracle Stack capabilities (Claude Code). Tool routing is enforced: follow "Tool routing (strict)" in your rules. Buracle Stack names the skills and MCP servers each prompt calls for and holds a few calls until the right tool has run; when it denies a call, use the tool the denial names.')
+    expect(claude.split('\n')[0]).toBe('Buracle Stack capabilities (Claude Code). Which tool to use is your choice; "Tools" in your rules says what each one is good at.')
   })
 
-  test('lists installed servers, says how skills start and load in the harness, and points to the routing rules', () => {
+  test('lists installed servers, says how skills start and load in the harness, and points to the tool list', () => {
     const c = card('claude')
-    expect(c).toContain('Tool routing (strict)')
+    expect(c).toContain('Which tool to use is your choice')
     expect(c).toContain('mcp__plugin_buracle_<server>__<tool>')
     expect(c).toContain('Skills: the user starts a workflow with /<id>; you load the others with the Skill tool as buracle:<id>.')
     for (const id of MCP_IDS) expect(c).toContain(`- ${id}`)
     expect(c).not.toContain('Plugins:')
     expect(card('claude', { plugins: ['lint-lsp@acme-market'] })).toContain('Plugins: lint-lsp')
-    expect(capabilityCard({ policy: POLICY, mcp: [], plugins: [], harness: 'claude', lsp: ['typescript', 'pyright', 'gopls'] })).toContain('Language servers (LSP tool: definitions, references, hover, diagnostics): gopls, pyright, typescript')
+    expect(capabilityCard({ mcp: [], plugins: [], harness: 'claude', lsp: ['typescript', 'pyright', 'gopls'] })).toContain('Language servers (LSP tool: definitions, references, hover, diagnostics): gopls, pyright, typescript')
     expect(card('omp')).not.toContain('chrome-devtools')
     expect(card('codex')).toContain('Skills: the user starts a workflow with $<id>; you load one by reading ~/.agents/skills/<id>/SKILL.md.')
     expect(card('omp')).toContain('Skills: the user starts a workflow with /<id>; you load one by reading skill://<id>.')
-    expect(c).toContain('Buracle Stack names the skills and MCP servers each prompt calls for')
   })
 
   test('no skill is listed: the harness lists its skills itself; the catalog still marks the workflows that start on request', () => {
@@ -357,7 +165,7 @@ describe('capabilityCard (H15)', () => {
       expect(c).not.toContain(`- ${s.id}: `)
     }
     expect(skills.filter(s => s.invocation === 'explicit').map(s => s.id)).toEqual(['bugfix', 'dead-code', 'goal-build', 'inspect', 'plan-build', 'requirements', 'share-skill'])
-    expect(card('codex').split('\n').filter(l => /skill/i.test(l)).length).toBe(2)
+    expect(card('codex').split('\n').filter(l => /skill/i.test(l)).length).toBe(1)
   })
 
   test('OpenCode v2: skills load through the skill tool; non-critical servers sit behind Code Mode', () => {
@@ -378,11 +186,8 @@ describe('capabilityCard (H15)', () => {
     expect(card('omp')).toMatch(/^- grep\*: /m)
   })
 
-  test('does not repeat the routing table of tooling.md', () => {
-    const c = card('claude')
-    expect(c).not.toContain('| Need |')
-    expect(c).not.toContain('Fallback')
-    for (const cat of POLICY.categories) expect(c).not.toContain(cat.intent)
+  test('does not repeat the table of tooling.md', () => {
+    expect(card('claude')).not.toContain('| Need |')
   })
 
   test('is deterministic: input order and duplicates do not change the text', () => {
@@ -393,11 +198,6 @@ describe('capabilityCard (H15)', () => {
     expect(card('claude')).toBe(card('claude'))
   })
 
-  test('reflects strictness in one line', () => {
-    expect(card('claude', { policy: { ...POLICY, strictness: 'nudge' } })).toContain('advisory')
-    expect(card('claude', { policy: { ...POLICY, strictness: 'off' } })).toContain('off')
-  })
-
   test('compacts long catalogs instead of exceeding the limit', () => {
     const mcp: CatalogMcp[] = Array.from({ length: 30 }, (_, i) => ({ id: `srv-${String(i).padStart(2, '0')}`, description: 'A server.', transport: 'stdio', critical: true, routing: [], harnesses: ['claude'] }))
     const c = card('claude', { mcp })
@@ -406,9 +206,9 @@ describe('capabilityCard (H15)', () => {
   })
 
   test('works with empty inputs', () => {
-    const c = capabilityCard({ policy: POLICY, mcp: [], plugins: [], harness: 'codex' })
+    const c = capabilityCard({ mcp: [], plugins: [], harness: 'codex' })
     expect(c.split('\n')).toEqual([c.split('\n')[0] as string, 'Skills: the user starts a workflow with $<id>; you load one by reading ~/.agents/skills/<id>/SKILL.md.'])
     expect(c).toStartWith('Buracle Stack capabilities (Codex). ')
-    expect(c).toContain('Tool routing (strict)')
+    expect(c).toContain('Which tool to use is your choice')
   })
 })

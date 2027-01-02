@@ -211,15 +211,15 @@ describe('validatePlan: finding codes', () => {
     expect(codes(validatePlan(FEATURE.replace('Clients get 429.', '<!-- fill me -->'), { strict: true }))).toEqual(['unfilled'])
   })
 
-  test('strict build checks: criteria count, oracle, false pass, task count', () => {
+  test('strict build checks: criteria count, oracle, false pass', () => {
     const build = `---\ncreated: 2026-10-08\nstatus: PENDING\napproved: false\nworktree: false\ntype: Build\nrounds: 0\n---\n# B\n\n## Acceptance Criteria\n| # | Criterion | Evidence | Status |\n|---|---|---|---|\n| C1 | a | b | open |\n| C2 (oracle) | a | b | open |\n\n## Tasks\n\n### Task 1: t\n\n**Objective:** o\n\n- [ ] Task 1 done\n`
     expect(validatePlan(build)).toEqual([])
-    expect(codes(validatePlan(build, { strict: true })).sort()).toEqual(['criteria-count', 'missing-false-pass', 'task-count'])
+    expect(codes(validatePlan(build, { strict: true })).sort()).toEqual(['criteria-count', 'missing-false-pass'])
     const twoOracles = build.replace('| C1 | a |', '| C1 (oracle) | a |')
     expect(codes(validatePlan(twoOracles, { strict: true }))).toContain('oracle-count')
   })
 
-  test('strict build counts: the split rule outranks a band, so 7 criteria and 8 tasks pass; only too few or far too many warn', () => {
+  test('strict build counts: only too few criteria warn; no number of tasks or criteria is too many', () => {
     const run = (criteria: number, tasks: number): string => {
       const rows = Array.from({ length: criteria }, (_, i) => `| C${i + 1}${i === 0 ? ' (oracle)' : ''} | claim ${i + 1} | check | open |`)
       const cards = Array.from({ length: tasks }, (_, i) => `### Task ${i + 1}: t${i + 1}\n\n**Objective:** o (C1).\n\n- [ ] Task ${i + 1} done\n`)
@@ -228,9 +228,8 @@ describe('validatePlan: finding codes', () => {
     expect(codes(validatePlan(run(7, 8), { strict: true }))).toEqual([])
     expect(codes(validatePlan(run(10, 12), { strict: true }))).toEqual([])
     expect(codes(validatePlan(run(2, 3), { strict: true }))).toEqual(['criteria-count'])
-    const tooMany = validatePlan(run(11, 13), { strict: true })
-    expect(codes(tooMany)).toEqual(['criteria-count', 'task-count'])
-    expect(tooMany[0]?.message).toContain('never merge or drop a real criterion')
+    expect(codes(validatePlan(run(25, 40), { strict: true }))).toEqual([])
+    expect(codes(validatePlan(run(3, 1), { strict: true }))).toEqual([])
   })
 
   test('planCriteria reads the C-rows of the criteria table: verdict, oracle mark and line', () => {

@@ -1,5 +1,5 @@
 import type { StopInput } from '../../core/events'
-import { backgroundWait } from '../../core/plan/background'
+import { backgroundWait, liveWork } from '../../core/plan/background'
 import { RUNAWAY_PER_CHAIN, RUNAWAY_PER_PLAN, type StopGuardResult } from '../../core/plan/state'
 import { log } from '../../engine/log'
 import type { AdapterContext } from '../registry'
@@ -37,6 +37,8 @@ export async function stop(p: Record<string, unknown>, sid: string, ctx: Adapter
   if (last !== undefined) input.lastMessage = last
   // Claude Code names the session's background work in the payload, so a stop that waits for it goes through.
   if (backgroundWait(last, p['background_tasks'], p['session_crons'])) input.backgroundWait = true
+  const live = liveWork(p['background_tasks'], p['session_crons'])
+  if (live !== undefined) input.liveWork = live
   const r = await stopEvent(input, {
     ...pd,
     readOnly: () => p['permission_mode'] === 'plan',

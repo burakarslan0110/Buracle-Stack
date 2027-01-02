@@ -64,7 +64,7 @@ describe('one update for the toolchain, the system tools and the skills', () => 
   }
 
   test('the tools kind checks the toolchain\'s own language servers against their registry; a package shared with an MCP server shows once, under mcp', () => withSandbox(async ({ root, buracleHome }) => {
-    // A 3-day release wait (update.minReleaseAgeDays), so the 1-day-old 1.1.405 is held back; by default there is none.
+    // A 3-day release wait (update.minReleaseAgeDays), so the 1-day-old 1.1.405 is held back.
     mkdirSync(buracleHome, { recursive: true })
     writeFileSync(join(buracleHome, 'config.yaml'), 'update:\n  minReleaseAgeDays: 3\n')
     const repo = makeRepo(root)
