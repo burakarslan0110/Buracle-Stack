@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { LOGO } from '../../../src/cli/ui/style'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkSummary, run as updateRun } from '../../../src/cli/commands/update'
@@ -434,10 +435,10 @@ if (argv[0] === 'outdated') console.log(${q(RG_OUTDATED)})`)
   }), 60_000)
 })
 
-describe('update in a terminal: one header line, the shared symbols; a pipe keeps its bytes', () => {
+describe('update in a terminal: the logo on top, the shared symbols; a pipe keeps its bytes', () => {
   const strip = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
 
-  test('the header goes first, once, and the tally carries its symbol at the margin', () => withSandbox(async ({ root }) => {
+  test('the logo goes first, once, and the tally carries its symbol at the margin', () => withSandbox(async ({ root }) => {
     const repo = makeRepo(root)
     const bin = join(root, 'bin')
     fakeExe(join(bin, 'brew'), `if (argv[0] === 'outdated') console.log(${q(RG_OUTDATED)})`)
@@ -445,7 +446,8 @@ describe('update in a terminal: one header line, the shared symbols; a pipe keep
       await withEnv({ PATH: narrowPath(bin), ...{ TERM: 'xterm-256color', NO_COLOR: undefined, FORCE_COLOR: undefined, COLORTERM: undefined } }, async () => {
         const io = memoryIO({ tty: true, liveErr: true, ttyOut: true })
         expect(await updateRun(['tools'], io)).toBe(0)
-        expect(strip(io.err()).split('\n').find(l => l.trim() !== '')).toBe(`  ◉ buracle stack v${cliVersion()} · update`)
+        expect(strip(io.err())).toStartWith(`\n${LOGO.map(l => `  ${l}`.trimEnd()).join('\n')}\n  v${cliVersion()}  ·  update\n`)
+        expect(strip(io.err() + io.out()).split(LOGO[2] as string)).toHaveLength(2)
         expect(strip(io.out())).toBe('\n  ✔ 1 updated · 0 skipped · 0 failed\n')
       })
     })

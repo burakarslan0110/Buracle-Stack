@@ -4,7 +4,7 @@ description: The buracle commands grouped by when you need them, each with a one
 order: 9
 ---
 
-Run `buracle` in a terminal to open a menu: Install or repair (`i`), Update (`u`), Health check (`d`), Memory (`m`, opens the Console) and Quit (`q`). The commands below are the ones you run yourself, grouped by when you need them. Every command takes `--json` and `--help`, and `buracle help <command>` explains one. The skills you start inside a harness, such as `/plan-build`, are on the [Use cases](flows.md) page.
+Run `buracle` in a terminal to open a menu: Install or repair (`i`), Update (`u`), Health check (`d`), Memory (`m`, opens the Console) and Quit (`q`). Each choice shows its key, and the key runs it at once. The line under the logo tells how many updates wait and when the last check ran, and while updates wait the menu opens on Update. The commands below are the ones you run yourself, grouped by when you need them. Every command takes `--json` and `--help`, and `buracle help <command>` explains one. The skills you start inside a harness, such as `/plan-build`, are on the [Use cases](flows.md) page.
 
 ## First setup
 

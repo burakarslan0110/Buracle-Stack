@@ -3,6 +3,23 @@
 Buracle Stack follows [semantic versioning](https://semver.org). CI publishes every release on `main` with a tag
 `v<version>` and the install script attached; the GitHub release notes list each change.
 
+## Unreleased
+
+### Changed
+
+- The `buracle` menu shows the key of every choice, opens on Update while updates wait, and goes around at both ends of
+  the list. Each description fits a 40-column terminal. Without color it writes plain ASCII only.
+- The logo is always there: in a low or narrow window its icon stands over or beside the choices, where one line of text
+  stood before. Install, Update, Health check and Memory start with the same logo at the same place. Without color
+  (`NO_COLOR`) the header stays one line of plain text.
+- The line under the logo tells how many updates wait and when the last check ran. Before, it said "All good" without a
+  check, and also when a check had failed.
+
+### Fixed
+
+- Text pasted into the menu no longer runs a choice by its letters, in every terminal with bracketed paste.
+- The menu keeps its new size after the terminal is resized. Before, the next key drew it at the old size.
+
 ## 1.3.0
 
 ### Added

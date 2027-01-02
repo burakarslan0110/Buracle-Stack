@@ -491,6 +491,8 @@ async function uiCommand(p: Parsed, io: CommandIO, json: boolean): Promise<numbe
     for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(sig, () => { void served.stop().then(() => process.exit(0)) })
     await new Promise<never>(() => {  })
   }
+  const { progressSteps } = await import('../ui/steps')
+  progressSteps(io, json).title('memory')
   const { buracleArgv } = await import('../../usage/bar-info')
   const r = await ui.ensureUi(buracleArgv(), { port })
   if (r === undefined) {

@@ -31,8 +31,9 @@ export interface Terminal {
   close(): void
 }
 
-const ENTER_SCREEN = '\u001b[?1049h\u001b[?25l'
-const LEAVE_SCREEN = '\u001b[?1049l\u001b[?25h'
+// The alternate screen, no cursor, and bracketed paste: the terminal marks a paste, and the key decoder drops it.
+const ENTER_SCREEN = '\u001b[?1049h\u001b[?25l\u001b[?2004h'
+const LEAVE_SCREEN = '\u001b[?2004l\u001b[?1049l\u001b[?25h'
 const RESET_REGION = '\u001b[r'
 const DEFAULT_SIZE = { columns: 100, rows: 30 } as const
 const SIGNAL_NUMBER = { SIGHUP: 1, SIGTERM: 15 } as const

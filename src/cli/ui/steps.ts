@@ -1,5 +1,5 @@
 import { cliVersion, type CommandIO } from '../router'
-import { commandHeader, MARGIN, sectionHeading } from './frame'
+import { commandHeader, MARGIN, screenHeader, sectionHeading } from './frame'
 import { liveList, type LiveList, type Outcome } from './live'
 import { sectionMode } from './sections'
 import { styleFor } from './style'
@@ -19,21 +19,23 @@ export interface Steps {
 
 const quiet = (list: LiveList): Steps => ({ live: false, list, title() {}, section() {}, start() {}, done() {}, stop() {} })
 
-// The command's header line goes first: on stderr above the live steps, else on stdout when that is a terminal.
+// The command's header (the logo, or one line without color) goes first: on stderr above the live steps, else on stdout when that is a terminal.
 export function progressSteps(io: Pick<CommandIO, 'stdout' | 'stderr' | 'flags'>, silent: boolean): Steps {
   const live = !silent && !io.flags.json && sectionMode(io.stderr).live
   const st = styleFor({ isTTY: live })
   const columns = io.stderr.columns ?? 100
+  const size = { columns, rows: io.stderr.rows ?? 30 }
   const list = liveList(io.stderr, st, { tty: live, columns })
   if (!live) {
     const steps = quiet(list)
     if (silent || io.flags.json || io.stdout.isTTY !== true) return steps
-    return { ...steps, title: command => { io.stdout.write(`\n${commandHeader(styleFor(io.stdout), cliVersion(), command)}\n`) } }
+    const size = { columns: io.stdout.columns ?? 100, rows: io.stdout.rows ?? 30 }
+    return { ...steps, title: command => { io.stdout.write(`${screenHeader(styleFor(io.stdout), cliVersion(), command, size).join('\n')}\n`) } }
   }
   return {
     live,
     list,
-    title: command => list.note(`\n${commandHeader(st, cliVersion(), command)}\n`),
+    title: command => list.note(`${screenHeader(st, cliVersion(), command, size).join('\n')}\n`),
     section: title => list.note(sectionHeading(st, title, columns - 1)),
     start: (id, label) => list.start(id, label),
     done: (id, outcome, label) => list.finish(id, outcome, label),

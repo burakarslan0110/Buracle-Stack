@@ -67,7 +67,7 @@ export interface Style {
   accent(s: string): string
   muted(s: string): string
   link(text: string, url: string): string
-  sym: { ok: string, warn: string, err: string, info: string, dot: string, arrow: string, bullet: string, pointer: string, line: string }
+  sym: { ok: string, warn: string, err: string, info: string, dot: string, arrow: string, bullet: string, pointer: string, line: string, sep: string, updown: string }
 }
 
 export function mix(from: Rgb, to: Rgb, t: number): Rgb {
@@ -103,8 +103,8 @@ export function makeStyle(level: ColorLevel, opts: { unicode?: boolean } = {}): 
     muted: s => fg(PALETTE.gray, s),
     link: (text, url) => (level === 0 ? text : `\u001b]8;;${url}\u001b\\${text}\u001b]8;;\u001b\\`),
     sym: uni
-      ? { ok: '✔', warn: '▲', err: '✖', info: 'ℹ', dot: '●', arrow: '→', bullet: '•', pointer: '❯', line: '─' }
-      : { ok: '+', warn: '!', err: 'x', info: 'i', dot: '*', arrow: '->', bullet: '-', pointer: '>', line: '-' },
+      ? { ok: '✔', warn: '▲', err: '✖', info: 'ℹ', dot: '●', arrow: '→', bullet: '•', pointer: '❯', line: '─', sep: '·', updown: '↑↓' }
+      : { ok: '+', warn: '!', err: 'x', info: 'i', dot: '*', arrow: '->', bullet: '-', pointer: '>', line: '-', sep: '-', updown: 'Up/Down' },
   }
 }
 

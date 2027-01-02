@@ -4,7 +4,7 @@ description: Ne zaman gerektiğine göre gruplanmış buracle komutları, her bi
 order: 9
 ---
 
-Terminalde `buracle` çalıştırınca bir menü açılır: Install or repair (`i`), Update (`u`), Health check (`d`), Memory (`m`, Konsolu açar) ve Quit (`q`). Aşağıdaki komutları sen çalıştırırsın ve hepsi ne zaman gerektiğine göre gruplanmıştır. Her komut `--json` ve `--help` alır, `buracle help <command>` de tek bir komutu açıklar. Harness içinde başlattığın `/plan-build` gibi skill'ler [Kullanım senaryoları](flows.md) sayfasında.
+Terminalde `buracle` çalıştırınca bir menü açılır: Install or repair (`i`), Update (`u`), Health check (`d`), Memory (`m`, Konsolu açar) ve Quit (`q`). Her seçeneğin tuşu yanında yazar ve o tuş seçeneği hemen çalıştırır. Logonun altındaki satır kaç güncelleme beklediğini ve son kontrolün ne zaman yapıldığını söyler. Bekleyen güncelleme varken menü Update seçili açılır. Aşağıdaki komutları sen çalıştırırsın ve hepsi ne zaman gerektiğine göre gruplanmıştır. Her komut `--json` ve `--help` alır, `buracle help <command>` de tek bir komutu açıklar. Harness içinde başlattığın `/plan-build` gibi skill'ler [Kullanım senaryoları](flows.md) sayfasında.
 
 ## İlk kurulum
 

@@ -29,7 +29,7 @@ describe('key decoder', () => {
 
   test('unknown CSI sequences are swallowed whole and never leak as characters', () => {
     const d = createKeyDecoder({ now: () => 0 })
-    expect(d.feed(`a${ESC}[2;3Rb${ESC}[200~${ESC}[?1;2c${ESC}[3~${ESC}OPq`)).toEqual([ch('a'), ch('b'), ch('q')])
+    expect(d.feed(`a${ESC}[2;3Rb${ESC}[?1;2c${ESC}[3~${ESC}OPq`)).toEqual([ch('a'), ch('b'), ch('q')])
     expect(d.pending()).toBe(false)
   })
 
@@ -88,6 +88,55 @@ describe('key decoder', () => {
     expect(d.pending()).toBe(false)
   })
 
+  test('a bracketed paste is no key, Enter and escape sequences in it included, and keys around it still work', () => {
+    const d = createKeyDecoder({ now: () => 0 })
+    expect(d.feed(`j${ESC}[200~buracle doctor\r${ESC}[A${ESC}[201~k`)).toEqual([ch('j'), ch('k')])
+    expect(d.feed(`${ESC}[200~u${ESC}[201~${ESC}[200~i${ESC}[201~`)).toEqual([])
+    expect(d.feed('q')).toEqual([ch('q')])
+  })
+
+  test('a paste split at any point between two reads leaks nothing, also when the reads are far apart', () => {
+    const paste = `${ESC}[200~buracle update\r${ESC}[201~`
+    const inside = `${ESC}[200~`.length
+    for (let at = inside; at < paste.length; at++) {
+      const d = createKeyDecoder({ now: () => 0 })
+      expect(d.feed(paste.slice(0, at), 0)).toEqual([])
+      expect(d.pending()).toBe(false)
+      expect(d.flush()).toEqual([])
+      expect(d.feed(`${paste.slice(at)}j`, 1000)).toEqual([ch('j')])
+    }
+    for (let at = 1; at < inside; at++) {
+      const d = createKeyDecoder({ now: () => 0 })
+      expect(d.feed(paste.slice(0, at), 0)).toEqual([])
+      // The reader's timer runs between the reads. A lone ESC is the Escape key by then, so only the rest may come late.
+      if (at > 1) expect(d.flush()).toEqual([])
+      expect(d.feed(`${paste.slice(at)}j`, at > 1 ? 1000 : 5)).toEqual([ch('j')])
+    }
+  })
+
+  test('a kept start of a paste that does not go on is dropped, and the next key counts (Alt+[ and then q)', () => {
+    for (const start of ['[', '[2', '[200']) {
+      const d = createKeyDecoder({ now: () => 0 })
+      expect(d.feed(`${ESC}${start}`, 0)).toEqual([])
+      expect(d.flush()).toEqual([])
+      expect(d.feed('q', 1000)).toEqual([ch('q')])
+      expect(d.pending()).toBe(false)
+    }
+    const d = createKeyDecoder({ now: () => 0 })
+    expect(d.feed(`${ESC}[2`, 0)).toEqual([])
+    expect(d.flush()).toEqual([])
+    expect(d.feed('00', 1000)).toEqual([])
+    expect(d.flush()).toEqual([])
+    expect(d.feed(`~u\r${ESC}[201~j`, 2000)).toEqual([ch('j')])
+  })
+
+  test('Ctrl-C on its own ends a paste whose end never came', () => {
+    const d = createKeyDecoder({ now: () => 0 })
+    expect(d.feed(`${ESC}[200~abc`)).toEqual([])
+    expect(d.feed('\u0003')).toEqual(['ctrl-c'])
+    expect(d.feed('j')).toEqual([ch('j')])
+  })
+
   test('text decodes by code point; other control characters are dropped', () => {
     const d = createKeyDecoder({ now: () => 0 })
     expect(d.feed('ıİ日\u{1F600}\u0001 G?')).toEqual([ch('ı'), ch('İ'), ch('日'), ch('\u{1F600}'), ch(' '), ch('G'), ch('?')])
@@ -139,7 +188,7 @@ function fakeTerminal(size: { columns?: number, rows?: number } = {}) {
 describe('terminal', () => {
   test('open turns raw mode on, enters the alternate screen and hides the cursor', () => {
     const f = fakeTerminal()
-    expect(f.writes).toEqual(['\u001b[?1049h\u001b[?25l'])
+    expect(f.writes).toEqual(['\u001b[?1049h\u001b[?25l\u001b[?2004h'])
     expect(f.events).toEqual(['raw on', 'resume'])
     expect(f.reading()).toBe(true)
   })
@@ -200,7 +249,7 @@ describe('terminal', () => {
     f.events.length = 0
     f.term.close()
     f.term.close()
-    expect(f.writes).toEqual(['\u001b[r\u001b[?1049l\u001b[?25h'])
+    expect(f.writes).toEqual(['\u001b[r\u001b[?2004l\u001b[?1049l\u001b[?25h'])
     expect(f.events).toEqual(['raw off', 'pause'])
     expect(f.listeners()).toBe(0)
     expect(await waiting).toBe('ctrl-c')
@@ -210,12 +259,12 @@ describe('terminal', () => {
     const term = fakeTerminal()
     term.writes.length = 0
     term.signal('SIGTERM')
-    expect(term.writes).toEqual(['\u001b[r\u001b[?1049l\u001b[?25h'])
+    expect(term.writes).toEqual(['\u001b[r\u001b[?2004l\u001b[?1049l\u001b[?25h'])
     expect(term.listeners()).toBe(0)
     expect(term.exits).toEqual([143])
     const hup = fakeTerminal()
     hup.signal('SIGHUP')
-    expect(hup.writes.at(-1)).toBe('\u001b[r\u001b[?1049l\u001b[?25h')
+    expect(hup.writes.at(-1)).toBe('\u001b[r\u001b[?2004l\u001b[?1049l\u001b[?25h')
     expect(hup.exits).toEqual([129])
   })
 })

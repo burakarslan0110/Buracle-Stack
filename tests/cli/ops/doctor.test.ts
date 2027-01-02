@@ -15,7 +15,7 @@ import type { ToolSpec } from '../../../src/core/catalog'
 import { run as runProcess } from '../../../src/engine/proc'
 import * as paths from '../../../src/engine/paths'
 import { styledReport } from '../../../src/cli/commands/doctor'
-import { makeStyle, stripAnsi } from '../../../src/cli/ui/style'
+import { LOGO, makeStyle, stripAnsi } from '../../../src/cli/ui/style'
 import { symlinkSync } from 'node:fs'
 import { shimContent } from '../../../src/engine/update/install-core'
 import { mcpHealthMap, probeHttp, probeServers, probeStdio, readHealth, writeHealth } from '../../../src/engine/update/mcp'
@@ -209,7 +209,7 @@ describe('buracle doctor', () => {
     })
   }), 60_000)
 
-  test('in a terminal the report starts with one header line; a pipe and --json get none; NO_COLOR writes no escape code', () => withSandbox(async ({ root }) => {
+  test('in a terminal the report starts with the logo, once; a pipe and --json get none; NO_COLOR writes no escape code', () => withSandbox(async ({ root }) => {
     const repo = makeRepo(root)
     const header = `  buracle stack v${cliVersion()} · doctor config`
     const first = (s: string) => stripAnsi(s).split('\n').find(l => l.trim() !== '')
@@ -217,8 +217,9 @@ describe('buracle doctor', () => {
     await withDeps({ repoRoot: () => repo, adapters: async () => [], now: () => Date.parse('2026-10-08T00:00:00Z') }, () => withEnv({ TERM: 'xterm-256color', NO_COLOR: undefined, FORCE_COLOR: undefined, COLORTERM: undefined }, async () => {
       const live = memoryIO({ liveErr: true, ttyOut: true })
       await doctorRun(['config'], live)
-      expect(first(live.err())).toBe(header.replace('  buracle stack', '  ◉ buracle stack'))
-      expect(count(live.err()) + count(live.out())).toBe(1)
+      expect(stripAnsi(live.err())).toStartWith(`\n${LOGO.map(l => `  ${l}`.trimEnd()).join('\n')}\n  v${cliVersion()}  ·  doctor config\n`)
+      expect(stripAnsi(live.err() + live.out()).split(LOGO[2] as string)).toHaveLength(2)
+      expect(count(live.err()) + count(live.out())).toBe(0)
       const piped = memoryIO()
       await doctorRun(['config'], piped)
       expect(count(piped.out()) + count(piped.err())).toBe(0)

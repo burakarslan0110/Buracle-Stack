@@ -1,5 +1,5 @@
 import { textWidth, truncateToWidth } from '../../core/status/format'
-import { clean, fitLine, footerLine, headerLines, MARGIN, type Hint, type Summary } from './frame'
+import { BESIDE_ICON, besideIcon, fitLine, footerLine, headerKind, headerLines, MARGIN, nameLine, SIDE_GAP_ROWS, statusLine, type Hint, type Summary } from './frame'
 import type { Key } from './keys'
 import type { Style } from './style'
 import { padEnd } from './style'
@@ -8,11 +8,12 @@ export type MenuAction = { kind: 'run'; argv: string[] } | { kind: 'quit' }
 
 export interface MenuItem { id: string; label: string; does: string; key: string; action: MenuAction }
 
+// Each `does` fits a 40-column line whole: below the width that shows them all, the selected one stands under the list.
 export const MENU: readonly MenuItem[] = [
-  { id: 'install', label: 'Install or repair', does: 'set Buracle Stack up in your agents, or repair it', key: 'i', action: { kind: 'run', argv: ['install'] } },
-  { id: 'update', label: 'Update', does: 'look for new versions and apply them, step by step', key: 'u', action: { kind: 'run', argv: ['update'] } },
-  { id: 'doctor', label: 'Health check', does: 'check every part and see how to fix what is broken', key: 'd', action: { kind: 'run', argv: ['doctor'] } },
-  { id: 'memory', label: 'Memory', does: 'open the Buracle Stack Console in your browser', key: 'm', action: { kind: 'run', argv: ['mem', 'ui', '--open'] } },
+  { id: 'install', label: 'Install or repair', does: 'set up your agents, or repair them', key: 'i', action: { kind: 'run', argv: ['install'] } },
+  { id: 'update', label: 'Update', does: 'find new versions and apply them', key: 'u', action: { kind: 'run', argv: ['update'] } },
+  { id: 'doctor', label: 'Health check', does: 'check every part and show the fixes', key: 'd', action: { kind: 'run', argv: ['doctor'] } },
+  { id: 'memory', label: 'Memory', does: 'open the Console in your browser', key: 'm', action: { kind: 'run', argv: ['mem', 'ui', '--open'] } },
   { id: 'quit', label: 'Quit', does: '', key: 'q', action: { kind: 'quit' } },
 ]
 
@@ -21,29 +22,30 @@ export interface MenuView {
   columns: number
   rows: number
   selected: number
-  message?: string
   summary: Summary
 }
 
 const GAP = '  '
-// The margin, the pointer and the space after it.
-const ROW_INDENT = MARGIN.length + 2
+// The pointer and a space, the one-letter key and the gap after it.
+const ROW_HEAD = 2 + 1 + GAP.length
 const LABEL_WIDTH = Math.max(...MENU.map(i => textWidth(i.label)))
 const DOES_WIDTH = Math.max(...MENU.map(i => textWidth(i.does)))
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(Math.max(n, lo), hi)
+const wrap = (n: number): number => (n + MENU.length) % MENU.length
 const copy = (a: MenuAction): MenuAction => (a.kind === 'run' ? { kind: 'run', argv: [...a.argv] } : { ...a })
 
-const HINTS: readonly Hint[] = [{ key: '↑↓', word: 'move', drop: 1 }, { key: 'enter', word: 'choose' }, { key: 'q', word: 'quit' }]
+const hints = (st: Style): readonly Hint[] => [{ key: st.sym.updown, word: 'move', drop: 1 }, { key: 'enter', word: 'choose' }, { key: 'q', word: 'quit' }]
 
-// Every description beside its label, or none: when they do not all fit, the selected one goes below the list.
-const descriptionsFit = (width: number): boolean => ROW_INDENT + LABEL_WIDTH + GAP.length + DOES_WIDTH <= width
+// Every description beside its label, or none: when they do not all fit, the selected one goes below the list. `width` is
+// what the list has for itself.
+const descriptionsFit = (width: number): boolean => ROW_HEAD + LABEL_WIDTH + GAP.length + DOES_WIDTH <= width
 
 function itemLines(st: Style, selected: number, width: number): string[] {
   const inline = descriptionsFit(width)
   return MENU.map((item, i) => {
     const on = i === selected
-    const head = `${MARGIN}${on ? st.accent(st.sym.pointer) : ' '} ${padEnd(on ? st.bold(item.label) : item.label, LABEL_WIDTH)}`
+    const head = `${on ? st.accent(st.sym.pointer) : ' '} ${st.accent(item.key)}${GAP}${padEnd(on ? st.bold(item.label) : item.label, LABEL_WIDTH)}`
     return `${head}${inline && item.does !== '' ? `${GAP}${st.muted(item.does)}` : ''}`.trimEnd()
   })
 }
@@ -53,33 +55,41 @@ export function renderMenu(st: Style, view: MenuView): string[] {
   // The last column stays empty.
   const width = Math.max(0, view.columns - 1)
   const selected = clamp(view.selected, 0, MENU.length - 1)
-  const header = headerLines(st, view)
-  const items = itemLines(st, selected, width)
-  const message = clean(view.message)
-  const does = descriptionsFit(width) ? '' : MENU[selected]?.does ?? ''
-  const note = message !== '' ? `${MARGIN}${truncateToWidth(message, width - MARGIN.length)}`
-    : does !== '' ? `${MARGIN}${st.muted(truncateToWidth(does, width - MARGIN.length))}` : ''
-  // The header never goes (from 40 by 10 it always fits); under it the roomiest list layout that fits wins.
+  const side = headerKind(view.columns, view.rows, st.level) === 'side'
+  const listWidth = width - (side ? BESIDE_ICON : MARGIN.length)
+  const items = itemLines(st, selected, listWidth)
+  const does = descriptionsFit(listWidth) ? '' : MENU[selected]?.does ?? ''
+  const note = does === '' ? '' : `${MARGIN}${st.muted(truncateToWidth(does, width - MARGIN.length))}`
   const room = view.rows - 1
+  const layouts = side ? sideLayouts(st, view, items, note, width) : stackedLayouts(st, view, items, note)
+  // The roomiest layout that fits wins. Below the size the menu opens at (after a resize), the list alone keeps the
+  // selected choice in view.
   const start = clamp(selected - room + 1, 0, Math.max(0, items.length - room))
-  const layouts: string[][] = [[...items, '', note], [...items, note], items].map(body => [...header, ...body])
-  // Below the size the menu opens at (after a resize), the list alone keeps the selected choice in view.
-  const lines = layouts.find(l => l.length <= room) ?? items.slice(start, start + Math.max(0, room))
+  const lines = layouts.find(l => l.length <= room) ?? items.slice(start, start + Math.max(0, room)).map(l => `${MARGIN}${l}`)
   while (lines.length < room) lines.push('')
-  return [...lines, footerLine(st, HINTS, width)].map(l => fitLine(l, width))
+  return [...lines, footerLine(st, hints(st), width)].map(l => fitLine(l, width))
+}
+
+function stackedLayouts(st: Style, view: MenuView, items: readonly string[], note: string): string[][] {
+  const header = headerLines(st, view)
+  const list = items.map(l => `${MARGIN}${l}`)
+  return [[...list, '', note], [...list, note], list].map(body => [...header, ...body])
+}
+
+// A low window: the icon is six lines high, as the name and the five choices beside it are.
+function sideLayouts(st: Style, view: MenuView, items: readonly string[], note: string, width: number): string[][] {
+  const top = besideIcon(st, [nameLine(st, view.version), ...items])
+  const status = statusLine(st, view.summary, width)
+  return [...(view.rows >= SIDE_GAP_ROWS ? [['', ...top, '', status, '', note]] : []), [...top, '', status, note], [...top, status, note], [...top, status], top]
 }
 
 export function menuStep(view: MenuView, key: Key): { view: MenuView; action?: MenuAction } {
-  const at = (selected: number): MenuView => {
-    const next: MenuView = { ...view, selected: clamp(selected, 0, MENU.length - 1) }
-    delete next.message
-    return next
-  }
+  const at = (selected: number): MenuView => ({ ...view, selected: clamp(selected, 0, MENU.length - 1) })
   const current = at(view.selected)
   const char = typeof key === 'object' ? key.char : undefined
   if (key === 'ctrl-c' || key === 'escape' || char === 'q') return { view: current, action: { kind: 'quit' } }
-  if (key === 'up' || char === 'k') return { view: at(current.selected - 1) }
-  if (key === 'down' || char === 'j') return { view: at(current.selected + 1) }
+  if (key === 'up' || char === 'k') return { view: at(wrap(current.selected - 1)) }
+  if (key === 'down' || char === 'j') return { view: at(wrap(current.selected + 1)) }
   if (key === 'home' || key === 'pageup' || char === 'g') return { view: at(0) }
   if (key === 'end' || key === 'pagedown' || char === 'G') return { view: at(MENU.length - 1) }
   const index = key === 'enter' ? current.selected : MENU.findIndex(i => i.key === char)
@@ -87,6 +97,7 @@ export function menuStep(view: MenuView, key: Key): { view: MenuView; action?: M
   return item === undefined ? { view: current } : { view: at(index), action: copy(item.action) }
 }
 
+/** The menu as it opens: on Update when updates wait, else on the first choice. */
 export function initialMenu(version: string, summary: Summary, size: { columns: number; rows: number }): MenuView {
-  return { version, columns: size.columns, rows: size.rows, selected: 0, summary }
+  return { version, columns: size.columns, rows: size.rows, selected: summary.updates > 0 ? MENU.findIndex(i => i.id === 'update') : 0, summary }
 }

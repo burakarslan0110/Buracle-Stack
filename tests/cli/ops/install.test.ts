@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { join, resolve } from 'node:path'
 import { BYPASS_QUESTION, BYPASS_STEP, renderInstallStyled, run as installRun, runInstallFlow } from '../../../src/cli/commands/install'
 import { cliVersion } from '../../../src/cli/router'
-import { makeStyle } from '../../../src/cli/ui/style'
+import { LOGO, makeStyle } from '../../../src/cli/ui/style'
 import { loadCanonicalSync } from '../../../src/engine/canonical'
 import { atomicWriteSync } from '../../../src/engine/fsx'
 import { yamlParse } from '../../../src/engine/merge'
@@ -53,19 +53,22 @@ describe('install output for a terminal', () => {
   }))
 })
 
-describe('install starts with one header line in a terminal', () => {
+const logoTop = `\n${LOGO.map(l => `  ${l}`.trimEnd()).join('\n')}\n  v${cliVersion()}  ·  install\n`
+
+describe('install starts with its header in a terminal', () => {
   const strip = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\]8;;[^\u001b]*\u001b\\/g, '')
   const firstLine = (s: string): string => strip(s).split('\n').find(l => l.trim() !== '') ?? ''
   const headers = (s: string): number => strip(s).split('\n').filter(l => /^ {2}(◉ )?buracle stack v\S+ · /.test(l)).length
 
-  test('live steps put the wordmark, the version and the command first, once; a pipe gets no header', () => withSandbox(async ({ root, home }) => {
+  test('live steps put the logo, the version and the command first, once; a pipe gets no header', () => withSandbox(async ({ root, home }) => {
     const repo = makeRepo(root)
     const codex = fakeAdapter('codex', { plan: () => codexPlan(home, { '.codex/hooks.json': '{}\n' }) })
     await withDeps({ repoRoot: () => repo, adapters: async () => [codex], runCli: fakeCli().runCli, confirm: async () => false }, () => withEnv({ TERM: 'xterm-256color', NO_COLOR: undefined, FORCE_COLOR: undefined, COLORTERM: undefined }, async () => {
       const live = memoryIO({ tty: true, liveErr: true, ttyOut: true })
       expect(await installRun([], live)).toBe(0)
-      expect(firstLine(live.err())).toBe(`  ◉ buracle stack v${cliVersion()} · install`)
-      expect(headers(live.err()) + headers(live.out())).toBe(1)
+      expect(strip(live.err())).toStartWith(logoTop)
+      expect(strip(live.err() + live.out()).split(LOGO[2] as string)).toHaveLength(2)
+      expect(headers(live.err()) + headers(live.out())).toBe(0)
       const piped = memoryIO()
       expect(await installRun([], piped)).toBe(0)
       expect(headers(piped.err()) + headers(piped.out())).toBe(0)
@@ -175,7 +178,7 @@ describe('install progress on a terminal', () => {
       expect(rest[4]).toBe('✔ Codex: 1 change')
       expect(rest[5]).toMatch(/^✔ Memory (ready|checked \(see the next steps\))$/)
       expect(rest).toHaveLength(6)
-      expect(first.err().replace(/\u001b\[[0-9;]*m/g, '')).toStartWith(`\n  ◉ buracle stack v${cliVersion()} · install\n`)
+      expect(first.err().replace(/\u001b\[[0-9;]*m/g, '')).toStartWith(logoTop)
       expect(read(join(home, '.codex/hooks.json'))).toBe('{}\n')
       expect(first.out()).not.toContain('Rebuilt the generated files (')
 
