@@ -1,4 +1,8 @@
 notices:
+  - id: 1.3.0-no-budgets-free-tools
+    since: 1.3.0
+    until: 1.4.0
+    message: "Buracle Stack 1.3.0: runs have no size or budget any more, and the agent chooses its tools, the built-in web search included. `plan.size` and `routing` leave your config.yaml at the install, and the 12 domain skills are gone. A plan can wait for CI or a deploy. Details: stack.buracle.dev."
   - id: 1.2.0-guards-and-budgets
     since: 1.2.0
     until: 1.3.0
